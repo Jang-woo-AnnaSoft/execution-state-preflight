@@ -145,13 +145,18 @@ It puts what the model was doing back under people's responsibility. Whether som
 
 ---
 
-## Three rules
+## Six rules
 
-- Every value and condition entering an execution is **checked against a declared source.** Not being prohibited is not a ground for execution.
-- **Where it came from is written into the record.** The source and the place in the original text are kept, so anyone other than the gate can check them again. Blocked executions and checks that did not run are recorded too.
-- What cannot be confirmed is not made up by the model; it **comes back as a blank to whoever can fill it.** What the user can answer goes to the user, what the system can look up goes to the system, and what was never declared goes to whoever declares it.
+These six answer two things a model does on its own: it fills a blank with a plausible value, and when blocked, it takes another route. This does not deal with why models hallucinate. When they do, the result is a stop, not a run, and the record shows what was wrong.
 
-The rules are declared by whoever holds the knowledge, not by one team for everything as before. The provider declares the tool's conditions, the user declares limits and preferences, and the adopting system declares the rules common to every execution.
+They are what [following the specification](./LICENSE.md#following-the-specification) asks for. The adopt example does them, when every tool goes through it and its records are kept in a store that lasts.
+
+1. **Everything that enters an execution comes from a declared source, and the source is recorded with it.** The action comes only from the user's words in this request; values and conditions, from the sources declared for them. The call's arguments and what the model says are not a source. The place in the original text is kept too, so anyone other than the gate can check it again. Not being prohibited is not a ground for execution. So asking again, changing the arguments, or claiming the user approved does not change the verdict.
+2. **A value not yet confirmed is UNKNOWN.** The model does not fill it.
+3. **Each condition is declared by whoever holds it**, not by one team for everything: the provider declares the tool's conditions, the user limits and preferences, the adopting system the rules common to every execution.
+4. **Code, not the model, decides whether each condition holds.**
+5. **Every call to a tool goes through the gate, and the run follows the decision record.** Blocked executions and checks that did not run are recorded too.
+6. **What cannot be confirmed comes back as a blank to whoever can fill it**, and is recorded with that party. What the user can answer goes to the user, what the system can look up goes to the system, and what was never declared goes to whoever declares it.
 
 **Rules left in a prompt are forgotten as the conversation grows, and gone when the conversation changes.** So these rules live in a checklist outside the model, and code does the counting.
 
