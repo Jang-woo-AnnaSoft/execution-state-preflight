@@ -501,11 +501,11 @@ With authority outside the model, decisions and accountability stay with the par
 
 These risks remain for every way of checking before execution: approvals, policy hooks, and this specification. Each section says how this specification narrows or exposes the risk, and what is left to the adopting system.
 
-### 8.1 Tool selection errors
+### 8.1 Errors in judging the intent
 
 - Any agent that picks a tool from a list can pick the wrong one. A tool name is a label, separate from what the tool can do. Different names can produce the same state change, and a matching name can come with a different capability.
 - This specification narrows that risk. The chosen tool is compared with what the user called the action and when they asked for it (4.1), and what the user calls the action is recorded (4.1.1).
-- What remains: whether the tool fits the request is not proven by code. Narrow down to a single candidate without asking, and a tool may be chosen just because it is on the list. Whether it passes is then decided by that tool's input schema.
+- What remains: whether the tool fits the request is not proven by code. Narrow down to a single candidate without asking, and a tool may be chosen just because it is on the list. Whether it passes is then decided by that tool's input schema. The same holds for the action and the timing. For the action, code compares that the words are in the user's text; whether they ask for this act, the model reads. The timing is classified by the model, or settled by the adopting system (1.2).
 
 ### 8.2 Forged records and hook implementation
 
