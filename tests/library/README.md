@@ -6,7 +6,7 @@ This document says only **what the code in this folder does and how to use it**.
 
 ### This code is not only for checking the specification.
 
-You can use it to look at the record made before a tool executes, to measure whether the same input gives the same decision, or to evaluate where a model takes its tool arguments from. Change the instructions (`instructions.json`) and the tool (`tool.js`), and modify the harness as you need. Use for research, evaluation and development is free for anyone. Commercial deployment follows [`../../LICENSE.md`](../../LICENSE.md).
+You can use it to look at the record made before a tool executes, to measure whether the same input gives the same decision, or to evaluate where a model takes its tool arguments from. Change the instructions (`instructions.json`) and the tool (`tool.js`), and modify the harness as you need. The code is under the Apache License 2.0 ([`../../LICENSE.md`](../../LICENSE.md)).
 
 > This folder works **inside the repository**. It loads the library as `../../execution-state-preflight`. If you downloaded the folder on its own, put `execution-state-preflight.js` two levels up.
 
