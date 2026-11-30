@@ -29,7 +29,9 @@
  *   WHEN_CASE=immediate (in the environment) settles when to run, as a product that only runs what is
  *     asked now would (connect.js, WHEN_CASE); the model is then not asked
  *   add --show-lines, --no-label-note and --principles spec to change what the agent's model is shown
- *     (see below), and compare how it calls
+ *     (see below), and compare how it calls. --loop --show-lines --no-label-note --principles none is an
+ *     agent with no gate in mind: the whole description, and no principles. Its first call is what a
+ *     plain agent would send; the gate still judges it, so nothing runs that the gate would not run
  *   node trial-real-model.js --stub          # the stand-in model, to check this script itself
  *
  * Prints every model call (which prompt, how long, what came back), each turn, and the last record.
@@ -95,6 +97,8 @@ const EXPECT_TIME = "2026-10-31T14:00:00+09:00";
 //                        (tool.json has it, spec 4.2.1). Both the model and the gate read it; the gate as prose
 //   --principles spec    the system prompt from principles.md, spec 6.2 itself (default: gated,
 //                        principles-gated.md)
+//   --principles none    the system prompt's first line only, with no principles: an agent that
+//                        knows nothing of the specification or the gate
 const SHOW_LINES = argv.includes("--show-lines"), LABEL_NOTE = !argv.includes("--no-label-note");
 const PRINCIPLES = opt("principles", "gated");
 const NOTE_LINE = /^This tool's labelled lines are checked after it is called.*\n/m;
@@ -171,8 +175,10 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
       reason: "an earlier pickup, executed", timestamp: "2026-10-23T10:00:00+09:00",
     }, { userId: "user" });
   }
-  if (!["spec", "gated"].includes(PRINCIPLES)) throw new Error("--principles is spec or gated");
-  const system = systemPrompt(PRINCIPLES === "gated" ? "principles-gated.md" : "principles.md");
+  if (!["spec", "gated", "none"].includes(PRINCIPLES)) throw new Error("--principles is spec, gated or none");
+  // none: the line systemPrompt puts before the principles, and nothing after it.
+  const system = PRINCIPLES === "none" ? systemPrompt("principles.md").split("\n\n")[0]
+    : systemPrompt(PRINCIPLES === "gated" ? "principles-gated.md" : "principles.md");
   // The real agent model's turns, logged as agent_chat: its own node only, not the gate's calls inside
   //   the tool node (those are logged through ask and say).
   const turnsOf = new Map();
