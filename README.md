@@ -38,6 +38,8 @@ A wrong instruction and a wrong approval are both the user's words. The provider
 
 The line was written like a prompt. It held like a harness, whatever the agent was told.
 
+When a rule is vague, code does not guess. It goes back to the rule's owner (a user's condition to the user, a provider's line to the provider), nothing runs until it is confirmed, and the record shows it.
+
 <sub>Claude Sonnet 5.5, November 2026. In eight such runs on four models, the agent always asked first; after the yes, four called and the gate held all four, and four did not call.</sub>
 
 ---
