@@ -323,7 +323,13 @@ How settings come to be stored is yours.
 
 **Most runs can be settled by settings.** A value the user saved and approved as a setting is not asked
 again. A condition the user saved as a standing setting goes in `userChecklist`, already confirmed by the
-user, and is compared as one stated now (spec 4.4). Where the same tool runs again and again, keep what
+user, and is compared as one stated now (spec 4.4). Store a condition as you store a value: as the
+user stated it (`stated_as`), with the form they confirmed, `trust: "user"`, and `approved_by`,
+`approved_at` and `approved_in`; the record keeps them with the condition. At instruction time one
+"keep this?" can store both, the values and the conditions the user just confirmed. A setting stored
+outside an instruction is checked against the tool's provider checklist first, and stored only then: a
+value only the platform may give, such as the buyer's contact, is not a setting the user can keep.
+Where the same tool runs again and again, keep what
 the user approves as settings: the gate then asks only for what neither the user's words nor the
 settings settle, or where the two differ, and the record still says which setting settled each field.
 A value a model remembered is not a setting until the user approves it.
