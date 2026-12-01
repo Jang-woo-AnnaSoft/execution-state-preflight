@@ -35,7 +35,7 @@ either: there is no date parser.
 
 | | v1 (`../library/`) | v2 (this folder) |
 |---|---|---|
-| The provider's conditions | `tool.js` `CONDITIONS`, not wired in arm C | Labelled lines in the tool's `description`, in words ([`tool.json`](./tool.json)) |
+| The provider's conditions | `tool.js` `CONDITIONS`, not wired in arm C | Labelled lines in words, in the tool's checklist document ([`adopt-example/checklist/schedule_pickup.md`](../../adopt-example/checklist/schedule_pickup.md)) |
 | How a condition is checked | (not checked) | The form a model wrote from the line's words the first time the gate read it, kept under those words, and shown in every record with what it checks. Nobody approves it |
 | Who may give a value | `tool.js` `ALLOWED_SOURCES`, through a hook | A labelled line: `[Required]` for a value only the platform gives, `[Verify]` for one only the seller gives |
 | Values settled at execution | `tool.js` `SETTLED_AT_EXECUTION`, through a hook | The `[Verify]` line on the time: the buyer's app request counts, inside the seller's range |
@@ -46,9 +46,11 @@ either: there is no date parser.
 | What the hooks do | Locate words, decide what the rules mean, convert time words | Locate words, write forms, read a value in its declared form for the seller to approve, read the seller's replies, hand the schemas to the validator |
 | Where the definition and the measurements come from | Handed in by the arm | Read by the gate through its ports: the definition once the tool is called, each measurement with the values the gate settled |
 
-`tool.json` is a standard MCP tool definition, and nothing in it is an extension: MCP has no field
-for conditions, so they are lines of the description, as spec 4.2.1 proposes, and the input schema
-holds only what JSON Schema itself checks.
+`tool.json` is a standard MCP tool definition, and nothing in it is an extension: its description says
+what the tool does, and the input schema holds only what JSON Schema itself checks. MCP has no field
+for conditions, so they are in a checklist document beside it, which only the gate reads (spec 4.2.1).
+The tests read it as an adopter's gate does: [`gate-tool.js`](./gate-tool.js) is `tool.json` with the
+documents of `adopt-example/checklist/`, through `connect.js`'s own `withChecklist`.
 
 ## The provider's checklist
 
@@ -68,8 +70,8 @@ ask: the model asks, and code holds the answer to what was shown.
 **Reading the lines.** A line that starts with a bracketed word is a condition, and the word is its
 label. This is matching, not interpretation. A word the library does not know, such as a typo like
 `[Requried]`, is held for definition repair, not dropped as prose. The label starts its line: list, quote and heading
-marks, emphasis, escaped or full-width brackets before or around it are layout, not part of the rule. Only
-the tool's description is read: a labelled line in an argument's description is prose.
+marks, emphasis, escaped or full-width brackets before or around it are layout, not part of the rule. The
+checklist documents and the tool's description are read: a labelled line in an argument's description is prose.
 
 **How a line is checked.** A sentence cannot be compared as it stands (spec 3.3). The first time the
 gate reads a line, a model puts it into a form code can compare. The gate keeps that form under the
@@ -155,7 +157,7 @@ over-eager one also quotes the seller's limits.
 
 - that it holds only the files an adopter keeps; that its `tool.json` is the tool these tests run;
 - that its `connect.js`, as shipped, fails closed: no server, no definition; no measurement, no run;
-- that the definition is read from `tool.json` by default, or from the files in `TOOLS_FILE`, run after run; and that the MCP connection kept as comments is still code;
+- that the definition is read from `tool.json` by default, or from the files in `TOOLS_FILE`, and its rules from `checklist/`, or `CHECKLIST_DIR`, run after run; that the model's list carries none of the documents; and that the MCP connection kept as comments is still code;
 - that start, ask, reply and execute run end to end;
 - that the executing step starts from the record: the arguments are the record's, nothing runs when the
   record cannot be read back, and the result is written back;
