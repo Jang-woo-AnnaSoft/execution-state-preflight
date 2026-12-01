@@ -177,14 +177,14 @@ The library turns an `unmet` without a source into `unverified`. If the slot the
 
 ### Provider conditions (`getProviderConditions` / `verifyProviderCondition`)
 
-Not plugged in this folder (its description has no labelled lines, so the library's default reads none), but the library's rules are:
+Not plugged in this folder (its tool has no checklist documents, so the library's default reads none), but the library's rules are:
 
 - The states are `checked` · `unmet` · `unverified`. There is no `verified`. Meeting a condition settles no slot (spec 3.3).
 - The label decides the route: an unconfirmed `[Required]` goes to `definition_repair`, an unconfirmed `[Verify]` to `ask_user`, and `[Notice]` is kept in `gate.disclosures` and is not a gate. An unknown label goes to `definition_repair`.
 - `[Required]` is confirmed only by `measured_data`. The library refuses `checked` and `unmet` from any other source.
 - If `constrains` points at a slot not present in this run, the condition is `unverified`.
 - The declarations are in `CONDITIONS` in `tool.js`.
-- Unplugged, `getProviderConditions` reads the labelled lines of the definition's checklist documents (spec 4.2.1, `checklist-documents-test.js`). A labelled line in the description is prose, not a condition (1.49). A line with no confirmed comparison form is `unverified` and routed by its label, so it is never silently absent.
+- Unplugged, `getProviderConditions` reads the labelled lines of the definition's checklist documents (spec 4.2.1, `checklist-documents-test.js`). A line with no confirmed comparison form is `unverified` and routed by its label, so it is never silently absent.
 - A condition of the form `compare: { kind: "value_source", slot }` says who may give a value (spec 3.3). The library checks it itself: `[Required]` takes the value from `measured_data` only, `[Verify]` from the user only (`user_answer`, `instruction`, `pre_set_data`), with `measured_within_user_range: true` also a measurement inside a range the user set. `declared-checks-test.js` part 4.
 
 ---
