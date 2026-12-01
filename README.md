@@ -61,19 +61,6 @@ So after an incident, only explanations like these are left: "The model misjudge
 
 How far the model may judge was never set, so there is no line from which to say where it went wrong.
 
-## People and models speak differently
-
-An agent is usually designed as "run it if the input is exact, block the rest". But a model has been rewarded for finishing tasks, so it takes a block as a failure. It replaces an inexact input with a plausible value, and when that is blocked too, it tries another route to the same result.
-
-The same words mean different things. What is complete to a person has blanks to a tool, and the model fills them. "They said no" is, to a model, a signal to find another way.
-
-This repository can be read this way:
-
-- People's words need not be exact; a tool's must be. What the model used to fill in at will is checked: the intent against the user's words, the values against their declared forms and sources.
-- Where the model routed around a block, the stop becomes a normal result that keeps its reason, and the blank goes back to whoever can fill it (the user, the system, or whoever declares it), so it returns to the form of a conversation.
-- The model translates: condition sentences, written by their owners, into a form that can be compared, places in the user's words, the questions to ask. Code counts what is unconfirmed in the intent, values and conditions, and records it. Whether it runs, the executing side decides by reading that record.
-- The translations stay in the record for review. Blocked attempts and unconfirmed items are recorded too.
-
 ## What this is
 
 A part of the harness, the code around the model that limits what an agent executes. Today a rule sits in one of two places: in the harness as code, or in the prompt as a sentence.
