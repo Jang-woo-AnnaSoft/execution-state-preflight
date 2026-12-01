@@ -39,7 +39,7 @@
  *   //   form was declined: nothing ran, and the question stays open), "call_failed", "tool_error"
  *   // Several calls in one message: r.waiting has each one that waits, with its question, and
  *   //   r.question.message shows them all; a form's answers then go by call ({ [tool_call_id]: fields }).
- *   //   r.results has how each call ended; with several, r.status is "several". As agent.js reports it.
+ *   //   r.results has how each call ended; with several, r.status is "several". As tests/adopt/demo-agent.js reports it.
  *
  * Or from a terminal: node judge-only-example.js "Set up the pickup for LST-2291, 2pm this Saturday,
  * Hongdae station lockers."

@@ -20,12 +20,12 @@
  * The agent needs a checkpointer: interrupt() does not run without one.
  */
 
-const { createMiddleware, ToolMessage, HumanMessage, AIMessage } = require("langchain");
+const { createMiddleware, ToolMessage, HumanMessage, AIMessage, tool } = require("langchain");
 const { interrupt, Command } = require("@langchain/langgraph");
 const { withLangGraph } = require("@langchain/langgraph/zod");
 const { z } = require("zod");
-const { createJudge, writeQuestion, writeStop, answerSchema, afterCall, messagesFor } = require("./judge-only");
-const { whyNotReady } = require("./judge-only-example");   // the executing side's own reading of the record
+const { createJudge, writeQuestion, writeStop, answerSchema, afterCall, messagesFor, toolsForModel } = require("./judge-only");
+const { whyNotReady, systemPrompt } = require("./judge-only-example");   // the executing side's own reading of the record
 const defaultConnect = require("./connect");
 
 const textOf = m => (typeof m?.content === "string" ? m.content
@@ -115,7 +115,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
   return createMiddleware({
     name: "PreflightMiddleware",
     // preflightCalls: what the gate asked and was answered inside each call, by tool call id.
-    // preflightLast: how the latest judged call ended, for the app (agent.js reports it). n counts them.
+    // preflightLast: how the latest judged call ended, for the app (tests/adopt/demo-agent.js reports it). n counts them.
     // preflightResults: how each judged call ended, by tool call id: the app reads those of the model's
     //   last message, one for each call it made.
     // Calls the model makes in one message run side by side, and each writes both in the same step: they
@@ -240,4 +240,32 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
   });
 }
 
-module.exports = { preflightMiddleware, segmentsFor, humanMessage };
+// Your declared tools (MCP tool definitions) as LangChain tools, one line each: tool(fn, { name,
+//   description, schema: inputSchema }). The model sees them without the provider's labelled lines
+//   (toolsForModel); the gate reads the full definition itself. Each calls connect.callTool with the
+//   arguments the middleware hands it, which are the record's. A server's request for more input, or a
+//   tool's reported failure, is not a result: nothing ran as asked.
+async function langChainTools(connect) {
+  const listed = await connect.listTools();
+  return toolsForModel(listed).map(t => tool(async args => {
+    const result = await connect.callTool(t.name, args);
+    if (result && typeof result === "object" && result.inputRequired) {
+      throw Object.assign(new Error("the tool asked for more input instead of completing"), { kind: "input_required", serverRequests: result.inputRequired });
+    }
+    if (result && typeof result === "object" && result.isError === true) {
+      throw Object.assign(new Error((result.content ?? []).map(c => c?.text ?? "").join(" ").trim() || "the tool reported an error"), { kind: "tool_error" });
+    }
+    const text = Array.isArray(result?.content) ? result.content.map(c => c?.text ?? "").join("\n").trim() : "";
+    return text || JSON.stringify(result ?? null);
+  }, { name: t.name, description: t.description ?? "", schema: t.inputSchema ?? { type: "object", properties: {} } }));
+}
+
+/**
+ * @param userChecklist  (on start) the user's standing settings, already confirmed by the user: items
+ *                       with a JSON Schema the slot's value must satisfy (spec 3.3, 4.4). See README.
+ * @param callbacks      LangChain callbacks for every run, to watch the model's turns (optional)
+ */
+
+// systemPrompt (judge-only-example.js): an assistant that uses its tools, and principles-gated.md, for
+//   createAgent's systemPrompt.
+module.exports = { preflightMiddleware, segmentsFor, humanMessage, langChainTools, systemPrompt };
