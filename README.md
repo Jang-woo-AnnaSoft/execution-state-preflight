@@ -1,6 +1,8 @@
 **Write conditions in your own words. Code checks them right before the AI acts, and records why.**\
 From a tool's requirements to regulatory rules, company and team policies, and personal boundaries — each defined by the party responsible for it.
 
+Written like a CLAUDE.md or AGENTS.md. The model may follow those; code checks these, every time.
+
 
 # execution-state-preflight
 
@@ -67,7 +69,7 @@ A part of the harness, the code around the model that limits what an agent execu
 
 **Written like a prompt. Enforced like a harness.**
 
-Rules go in md files, written like a CLAUDE.md or AGENTS.md. Those files are context the model may follow; these the model never reads, and code checks them line by line right before a tool runs. The agent's model is given the tool as it always was: in our runs, the same first call with or without being told about the gate.
+Rules go in md files. The model never reads them; code checks them line by line right before a tool runs. The agent's model is given the tool as it always was: in our runs, the same first call with or without being told about the gate.
 
 | | Harness code today (usually) | A prompt | This repository |
 |---|---|---|---|
