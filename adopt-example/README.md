@@ -9,8 +9,8 @@ from that record. Start with LangChain's `createAgent`: `middleware.js` does thi
 of your own, `judge-only-example.js` shows how. Only the second keeps the executing party outside the
 agent's graph, as the specification describes (spec 3.5).
 
-There are two ways in. What you write (`tool.json`) and what you connect (`connect.js`) are the same in
-both.
+There are two ways in. What you write (`tool.json`, `checklist/`) and what you connect (`connect.js`) are
+the same in both.
 
 | | LangChain `createAgent` (recommended) | Your own loop |
 |---|---|---|
@@ -37,7 +37,8 @@ The gate asks about the time, the stand-in user answers yes, and the tool runs.
 
 | File | What you do |
 |---|---|
-| [`tool.json`](./tool.json) | **Write.** Your declaration of the tool, as an MCP tool definition: name, rules in words, input schema |
+| [`tool.json`](./tool.json) | **Write.** Your declaration of the tool, as an MCP tool definition: name, what it does, input schema |
+| [`checklist/`](./checklist/) | **Write.** The rules, in md documents: one named after each tool, and any for the company or a team. Only the gate reads them |
 | [`connect.js`](./connect.js) | **Fill in.** Your model, your tools, your system's values, your storage |
 | [`principles-gated.md`](./principles-gated.md) | Goes into your agent's system prompt (both flows put it there). What the model needs to know when a gate judges its calls (spec 6.2, last paragraph) |
 | [`principles.md`](./principles.md) | The specification's 6.2 as prompt sentences, for a model with no gate (`systemPrompt("principles.md")`) |
@@ -53,33 +54,33 @@ way: the middleware reads the record with its `whyNotReady`.
 You also need the library, [`execution-state-preflight.js`](../execution-state-preflight.js): one
 file, no dependencies. Copy it next to this folder or into it.
 
-## 1. Declare the tool: `tool.json`
+## 1. Declare the tool: `tool.json` and `checklist/`
 
-You build the tool, so you are its provider (spec 4.2), and you write its rules. They go in the
-tool's definition, which the agent's model and the gate both read from `tool.json`, on every run. The
-gate reads it itself, once the model has called the tool.
+You build the tool, so you are its provider (spec 4.2), and you write its rules. The tool and its
+rules are read from two places, on every run, by two readers:
 
-`tool.json` is an MCP tool definition: `name`, `description` and `inputSchema`, as a provider
-registers a tool on an MCP server. The same file serves if you move the tool to a server later. In
-the agent it becomes a LangChain tool in one line, `tool(fn, { name, description, schema: inputSchema })`
-(`langChainTools` in `middleware.js` does it for each declared tool). In the JSON, the description is one string; its lines are separated by `\n`. The tests
-run this same tool, from [`tests/adopt/tool.json`](../tests/adopt/tool.json),
-and check that the two are the same.
+- **`tool.json`, for the model.** An MCP tool definition: `name`, `description` and `inputSchema`, as
+  a provider registers a tool on an MCP server. The description says what the tool does, and nothing
+  else; the input schema holds the forms only (each value's `type`, its `format` or `pattern` where it
+  has one, and which values are required). In the agent it becomes a LangChain tool in one line,
+  `tool(fn, { name, description, schema: inputSchema })` (`langChainTools` in `middleware.js` does it
+  for each declared tool). The same file serves if you move the tool to a server later.
+- **`checklist/`, for the gate.** The rules, in md documents, one rule per line, each line starting
+  with its label. Write it like a CLAUDE.md. The model never sees it: the gate reads it, once the
+  model has called the tool (`readToolDefinition` hands it over with the definition). So a model that
+  does not know the labels has none to misread as conditions to meet before it calls (spec 4.2.1).
 
-Two places, and nothing else:
+Write each line so it can be judged: what is checked, where it is read from, and what passes, as a
+condition in code would need (spec 4.2.1). A line need not say how to ask: the model asks, and code
+holds the answer to what was shown. The tests run this same tool and the same documents, from
+[`tests/adopt/tool.json`](../tests/adopt/tool.json) and this folder, and check that the two
+declarations are the same.
 
-- **The description, in words.** What the tool does, and then each rule on a line of its own,
-  starting with a label. Write each line so it can be judged: what is checked, where it is read
-  from, and what passes, as a condition in code would need (spec 4.2.1). A line need not say how to ask:
-  the model asks, and code holds the answer to what was shown. Say once, in a line without a label,
-  that the labelled lines are checked after the call and before it runs: a model that does not know
-  the labels reads them as conditions to meet before it calls, and then does not call (spec 4.2.1).
-- **The input schema, forms only.** Each value's `type`, and its `format` or `pattern` where it has
-  one, and which values are required.
+`checklist/schedule_pickup.md`:
 
 ```
-Schedule an in-person pickup for a marketplace item. The buyer sees it at once. Times are in the time zone of the seller's account region.
-This tool's labelled lines are checked after it is called and before it runs. [Required] must hold, and the platform confirms it from its own data; it is not asked of the user, and the user's approval does not satisfy it. [Verify] needs the user: what they said, or their approval when asked. [Notice] is told to the user, and is not asked. Call it with what the user said; what is missing is asked or checked then.
+# schedule_pickup
+
 [Required] The sale must be agreed, as shown by the order status. Only the status "agreed" means agreed.
 [Required] The listing must be the seller's own, as shown by the listing's owner on the platform.
 [Verify] The item is the listing the seller names.
@@ -95,8 +96,13 @@ This tool's labelled lines are checked after it is called and before it runs. [R
   anywhere else counts only once the user approves it.
 - `[Notice]` is shown to the user and blocks nothing.
 
-A label starts its line, in the tool's description. A list marker, a quote or heading mark, or emphasis
-before it changes nothing. A labelled line anywhere else, such as an argument's description, is prose.
+A label starts its line. A list marker, a quote or heading mark, or emphasis before it changes nothing.
+
+**Whose rules, by the document's name.** A document named after a tool (`schedule_pickup.md`) holds
+that tool's rules. Any other (`company.md`, `Ateam.md`) holds rules for every tool, and its lines for
+one tool only go under a heading with that tool's name. None overrides another: every line that
+applies is checked, and the record names the document each came from (`provider_checklist[].document`,
+`tool_definition.documents`).
 
 Build the tool itself from the same declaration, and connect it in `connect.js` (`TOOLS`). Changing a
 rule is changing its line: there is no code to change and nothing to redeploy on the agent's side.
@@ -113,17 +119,19 @@ each read for the listing the gate settled:
 
 Until they are connected, the `[Required]` lines are unverified and nothing runs.
 
-**Several tools?** One file each, listed in `TOOLS_FILE`, separated by commas.
+**Several tools?** One file each, listed in `TOOLS_FILE`, separated by commas, and a checklist document
+named after each.
 
-**A tool on someone else's MCP server?** Its provider writes the rules in the tool's description on
-the server. `connect.js` keeps the MCP connection as comments: uncomment it and the gate reads the
-definition from the server's list. A `[Required]` line can be checked only if your system can
+**A tool on someone else's MCP server?** How a server hands over its checklist documents is not set
+yet (spec 4.2.1). Until it is, write the rules for that tool in your own `checklist/`: the record
+names your document as theirs. `connect.js` keeps the MCP connection as comments: uncomment it and
+the gate reads the definition from the server's list, with your documents beside it. A `[Required]` line can be checked only if your system can
 measure what it names, which is often data on the provider's side.
 
 **A rule from alignment or governance?** Those stay as they are, and each decides its own rules in its
-own layer. To apply one to a tool at execution, write it in that tool's description as a line. A rule
-for one user goes in that user's checklist; a rule for every tool goes in the principles the model is
-given, and, where it needs checking, in the provider checklist of each tool it concerns (spec 7.2).
+own layer. To apply one at execution, write it as a line in a checklist document under its owner's
+name: `company.md` for every tool, under a tool's heading for one. A rule for one user goes in that
+user's checklist; a rule the model should know first goes in the principles it is given too (spec 7.2).
 
 ## 2. How a line is checked
 
@@ -158,7 +166,7 @@ be compared by code, the same way every time: no model judges at run time whethe
 | What | In `connect.js` | What you put there |
 |---|---|---|
 | Model | `ask`, `say`, `chat` | Your chat model, chosen by `MODEL="provider:model"`. Install that provider's package. `ask` answers the gate in the shape it asks for (LangChain's `withStructuredOutput`), `say` writes the words of a question in plain text. With Anthropic, through its structured outputs (`method: "jsonSchema"`), as Anthropic recommends: Claude Opus 5.5 and Sonnet 5.5 refuse a forced tool call. Those take at most 24 optional keys and 16 keys with a union type in a request; the shape for reading a tool's fields has neither, however many fields the tool has. OpenAI's strict structured outputs take a shape only when every key is required, so every key in the gate's shapes is: a key that does not apply is `null` |
-| The tools' definitions | `listTools`, `readToolDefinition` | Nothing: they read `tool.json` (or the files in `TOOLS_FILE`). For an MCP server, uncomment the MCP connection |
+| The tools' definitions | `listTools`, `readToolDefinition` | Nothing: they read `tool.json` (or the files in `TOOLS_FILE`), and `readToolDefinition` adds the documents in `checklist/` (or `CHECKLIST_DIR`). For an MCP server, uncomment the MCP connection |
 | Your system's values | `MEASUREMENTS` | Calls to your own APIs. The gate calls one when it needs it, with the values it has settled (`values.item_id`). Never from the conversation |
 | Who wrote what | `labelInput(message)` | Your input path marks what the user typed. Pasted or quoted text, other people's messages and tool output are untrusted |
 | The provider's notices | `notify(lines)` | How your app shows a `[Notice]` line to the user before the tool runs, when no question carried it. As shipped it prints them. With no `notify`, a run that has a notice to show and nothing to show it with does not execute |
@@ -189,7 +197,7 @@ faster model for the gate shortens that wait: split the model in `connect.js` as
 model. How well words are located, conditions put into a form and questions written does: a smaller
 model may ask more often, or put a condition into a form that holds back a request it should let
 through. Before you settle on one, check the records it writes rather than the translations: each
-labelled line has its own entry in `provider_checklist`, and each condition the user stated one in
+labelled line has its own entry in `provider_checklist`, with its document, and each condition the user stated one in
 `user_checklist`, with its verdict (`status`: `checked`, `unmet`, `unverified` …) and the source that
 settled it. A line with no entry, or an entry with no verdict, was not checked.
 
@@ -279,17 +287,13 @@ breaking one leaves a record that is right about an execution that was not.
    back** with `judge.recordResult`, as a record of its own (spec 6.4): executed, failed, or read and
    not run. Only an executed record is what a later run may carry values from.
 6. **Tell your model how its calls are judged, and what happened to each.** Give it
-   `principles-gated.md` as its system prompt, and keep the line in the description that says when
-   the labelled lines are checked (section 1). A model that does not know the labels reads them as
-   conditions to meet before calling: with a real model and the lines alone, it did not call, and
-   asked the user for a fact only the system could check; with both, it called at once and left the
-   asking to the gate. Show the gate's answer, a question, a stop or a run, as the result of the
+   `principles-gated.md` as its system prompt, and never the checklist documents (section 1). With
+   the rules in the description and no principles, a real model did not call, and asked the user for
+   a fact only the system could check. Show the gate's answer, a question, a stop or a run, as the result of the
    model's call (`messagesFor`, `afterCall` in `judge-only.js`), with `r.settled` when it asks: the
    values the gate already holds that the call does not carry as they are, so the model does not ask
    for them itself: a real model shown the gate's reason
-   as its own words took it back, on the next turn, as made up. Where you hand the model its tool
-   list yourself you may also take the labelled lines out (`judge.toolsForModel`); a host that lists
-   a server's tools itself shows the whole description. The gate reads the full definition either way.
+   as its own words took it back, on the next turn, as made up.
 7. **Show the provider's notices before the tool runs** (spec 3.3). They go with every question. When
    a run asks nothing, `judge.notices(record)` gives the ones not yet shown: show them (`notify`), then
    call the tool, and `recordResult` records which were told. A run that has a notice to show and no
@@ -332,7 +336,7 @@ whether a run reaches execution shows only once the asking is wired in. Each rou
 
 [`middleware.js`](./middleware.js) does the agent's side of section 4 for you, in the shape of
 LangChain's own human-in-the-loop middleware (`per_call`). It also gives you your declared tools as
-LangChain tools (`langChainTools`: the model sees them without the labelled lines, and a server's
+LangChain tools (`langChainTools`: the declaration only, never the checklist documents, and a server's
 request for more input or a tool's reported failure becomes an error of its kind) and the system
 prompt with `principles-gated.md` (`systemPrompt`).
 
