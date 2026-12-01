@@ -303,7 +303,7 @@ Every intent, value, and condition item is registered in an external checklist, 
 
 - Slots are created when each of the three checklists is obtained. The act and the timing of the fixed checklist come before tool selection; its tool item is compared once the tool is settled. The provider checklist comes from the tool's declarations once the tool is settled. The user checklist comes from the trusted segments of the instruction once the execution unit is settled.
 - The user checklist can grow until execution. The user is still in the conversation until the call starts and can add conditions while answering.
-- A condition the user approved in advance as a standing setting also enters the user checklist. The adopting system loads it at instruction time, and it is compared the same way as a condition stated in this instruction (5.2).
+- A condition the user approved in advance as a standing setting also enters the user checklist. The adopting system loads it at instruction time, and it is compared the same way as a condition stated in this instruction (5.2). A condition stated in an instruction or an answer can become a standing setting when the user agrees to store it. The system stores it as the user stated it, with its confirmed form; the model does not. As with a pre-set value, who approved it, when, and where are kept with it (5.2). A value or a condition stored outside an instruction is checked against the tool's provider checklist first, and stored only then.
 - When the tool changes, the execution unit changes. The new unit's checklists are obtained anew, and the earlier unit's records are left as they are.
 
 ### 4.5 Resolution routes for unconfirmed state
