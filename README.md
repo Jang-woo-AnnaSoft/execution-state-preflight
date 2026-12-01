@@ -84,7 +84,7 @@ This repository can be read this way:
 - People's words need not be exact; a tool's must be. What the model used to fill in at will is checked: the intent against the user's words, the values against their declared forms and sources.
 - Where the model routed around a block, the stop becomes a normal result that keeps its reason, and the blank goes back to whoever can fill it (the user, the system, or whoever declares it), so it returns to the form of a conversation.
 - The model translates: condition sentences, written by their owners, into a form that can be compared, places in the user's words, the questions to ask. Code counts what is unconfirmed in the intent, values and conditions, and records it. Whether it runs, the executing side decides by reading that record.
-- The translations stay in the record for review. Blocked attempts and unconfirmed items are recorded too. After an incident the question changes from "why did the model put this value in?" to "which source settled this slot, and if it was empty, whose part was it?"
+- The translations stay in the record for review. Blocked attempts and unconfirmed items are recorded too.
 
 ## What this is
 
@@ -92,7 +92,7 @@ A part of the harness, the code around the model that limits what an agent execu
 
 **Written like a prompt. Enforced like a harness.**
 
-Rules go in md files, written like a CLAUDE.md or AGENTS.md. Those files are context the model may follow; these the model never reads, and code checks them line by line right before a tool runs. The agent's model is given the tool as it always was, so it calls it as it would without this repository: in our runs, the same first call with or without being told about the gate.
+Rules go in md files, written like a CLAUDE.md or AGENTS.md. Those files are context the model may follow; these the model never reads, and code checks them line by line right before a tool runs. The agent's model is given the tool as it always was: in our runs, the same first call with or without being told about the gate.
 
 | | Harness code today (usually) | A prompt | This repository |
 |---|---|---|---|
@@ -101,8 +101,6 @@ Rules go in md files, written like a CLAUDE.md or AGENTS.md. Those files are con
 | How the rules are written | Code, configuration, policy files | Sentences | Sentences: labelled lines in checklist documents (the tool's, the company's, a team's), the user's own words, the adopting system's principles |
 | Who holds the run to them | Code | The model, which decides whether to follow | Code, before the tool runs |
 | When a rule is vague or missing | Nothing, until someone writes the code | The model fills in the rest and runs | The run stops, and the rule goes back to whoever wrote it |
-
-What is checked widens from the form of values and conditions to where each value came from, the conditions and the intent. Each part of the responsibility gets a name, and rules are no longer written as code one by one.
 
 Nothing unknown is filled in: it runs only with values found in the user's words or the system's data, or settled by asking. Failures and blocks are recorded, not hidden. A tool declared to go through the gate does not run without a verdict.
 
@@ -120,8 +118,6 @@ It splits the judgments the model was carrying implicitly into items, and gives 
 | Under which conditions it must not run | The provider's declared conditions, the user's limits, the adopting system's common rules |
 | Whether everything is confirmed | Code that counts the unconfirmed items |
 | Whether it may run | The executing party, reading the record |
-
-The model is left to translate conditions into a form that can be compared, find places in the original text, write the words that ask the user, and judge whether the tool fits the request; that judgment is recorded as a judgment. Counting the unconfirmed items and deciding whether it runs is done by code.
 
 ## Where the gaps show
 
@@ -149,7 +145,7 @@ After an incident the question changes. Not "why did it put in this value?" but 
 
 ## How it works
 
-- **Every verdict is recorded.** Each value's source, the conditions confirmed, and what was blocked or did not run. What is kept is not the inside of the model but the record of the verdict.
+- **Every verdict is recorded.** Each value's source, the conditions confirmed, and what was blocked or did not run.
 - **If someone's part was missing, write it then and there, as a sentence.** One labelled line in a checklist document is enough; no agent code to change or redeploy. From then on, code checks that line on every execution.
 
 ```text
@@ -165,7 +161,7 @@ You already know how. It is the advice you have heard for prompts: be clear, and
 One thing changes. In a prompt, a vague line still runs: the AI fills in the rest. Here, a line that cannot be judged stops the run and goes back to whoever wrote it. What follows from that:
 
 - **It needs a label.** A line without one is a sentence the model reads; the gate does not check it.
-- **For a `[Required]` line, the system must be able to measure what it names.** Until that measurement is connected, the line stays unverified and **nothing runs.** This is intended: what cannot be checked does not pass.
+- **For a `[Required]` line, the system must be able to measure what it names.** Until that measurement is connected, the line stays unverified and **nothing runs.**
 - **A changed line is translated again, and approvals given before the change are not used in the next verdict.**
 
 ## Limits every agent shares
@@ -187,14 +183,12 @@ These six answer two things a model does on its own: it fills a blank with a pla
 
 They are what [following the specification](./LICENSE.md#following-the-specification) asks for. The adopt example does them, when every tool goes through it and its records are kept in a store that lasts.
 
-1. **Everything that enters an execution comes from a declared source, and the source is recorded with it.** The action comes only from the user's words in this request; values and conditions, from the sources declared for them. The call's arguments and what the model says are not a source. The place in the original text is kept too, so anyone other than the gate can check it again. Not being prohibited is not a ground for execution. So asking again, changing the arguments, or claiming the user approved does not change the verdict.
+1. **Everything that enters an execution comes from a declared source, and the source is recorded with it.** The action comes only from the user's words in this request; values and conditions, from the sources declared for them. The call's arguments and what the model says are not a source. The place in the original text is kept too. Not being prohibited is not a ground for execution. Asking again, changing the arguments, or claiming the user approved does not change the verdict.
 2. **A value not yet confirmed is UNKNOWN.** The model does not fill it.
 3. **Each condition is declared by whoever holds it**, not by one team for everything: the provider declares the tool's conditions, the user limits and preferences, the adopting system the rules common to every execution. A company's or a team's rules are files of their own, so the rules in force can be listed, and a rule's history is its file's history.
 4. **Code, not the model, decides whether each condition holds.**
 5. **Every call to a tool goes through the gate, and the run follows the decision record.** Blocked executions and checks that did not run are recorded too.
 6. **What cannot be confirmed comes back as a blank to whoever can fill it**, and is recorded with that party. What the user can answer goes to the user, what the system can look up goes to the system, and what was never declared goes to whoever declares it.
-
-**Rules left in a prompt are forgotten as the conversation grows, and gone when the conversation changes.** So these rules live in a checklist outside the model, and code does the counting.
 
 Security research asks where values come from as well. [CaMeL](https://arxiv.org/abs/2503.18813), [FIDES](https://arxiv.org/abs/2505.23643), [PACT](https://arxiv.org/abs/2605.11039) and [ROPE](https://arxiv.org/abs/2608.27496) track the origin of each argument and keep untrusted data out of sensitive arguments; some, like ROPE, go as far as requiring a confirmed origin. What differs here is that no attack is assumed. Without any attack, the model still fills in what is missing.
 
@@ -204,11 +198,11 @@ Security research asks where values come from as well. [CaMeL](https://arxiv.org
 
 The rules an execution needs, split by who declares them. This split is the core of the design (spec §4). The fixed checklist settles the intent, the provider's the values and conditions, and the user's the range of those values and conditions. Every item in all three is checked and recorded as its own slot.
 
-**Fixed** — which tool, and when it runs. Tool-independent, applied the same way to every execution. It settles the execution unit. Today it is not recorded, and a misreading leads to a bypass.
+**Fixed** — which tool, and when it runs. Tool-independent, applied the same way to every execution. It settles the execution unit.
 
-**Provider** — per tool. Values sit in the MCP input schema or inside the agent. Conditions have to be declared separately. Today they vary from agent to agent, and an MCP server's conditions are not applied before execution.
+**Provider** — per tool. Values sit in the MCP input schema or inside the agent. Conditions have to be declared separately.
 
-**User** — intent, limits, preferences. Changes with the user's environment rather than the tool, and differs from user to user. Today all of it is left to the model's judgment.
+**User** — intent, limits, preferences. Changes with the user's environment rather than the tool, and differs from user to user.
 
 ## Writing the provider's checklist
 
@@ -230,8 +224,6 @@ Each condition goes on a labelled line of its own in a checklist document: an md
 | Model | Translates the lines into a comparable form, asks the user, finds the answers in the user's words, and tells the user why it stopped |
 | System | Reads the facts from real APIs; code decides pass or fail and records it |
 
-From outside, a model's "I checked" cannot be told apart from a real check. So the model translates, asks, finds and tells, and code decides.
-
 ---
 
 ## The code
@@ -252,7 +244,7 @@ Two gates. Neither produces a value or a justification, and neither executes —
 
 A search order, not a ranking by trustworthiness. Text the user did not write cannot settle a value on its own; how the user's words are labelled is in [adopt example, section 3](./adopt-example/README.md#3-connect-your-system-connectjs).
 
-**You do not have to run all of it. Apply it only to irreversible executions, and only the parts that fit (spec 1.2).** Where everything runs at once, there is no "when" to check; where your product fixes the tool for each act, there is no choosing among tools. What your product already decides can be decided in code. What stays is the frame: the run follows the record, every value has a source, what cannot be confirmed does not run, and the gate is on every path to the tool.
+**You do not have to run all of it. Apply it only to irreversible executions, and only the parts that fit (spec 1.2).** What stays is the frame: the run follows the record, every value has a source, what cannot be confirmed does not run, and the gate is on every path to the tool.
 
 ---
 
@@ -337,9 +329,9 @@ To call the library without `judge-only.js`, see [the adopt example](./adopt-exa
 
 ## Why this exists
 
-A tool's input schema defines the shape of the values it needs. It does not say why a value is needed, who asked for the execution, or whether the execution may run right now. The gap is not MCP's — it shows up anywhere natural language turns into execution, and when one owner has both sides it is invisible and the rules end up scattered across prompts and code.
+A tool's input schema defines the shape of the values it needs. It does not say why a value is needed, who asked for the execution, or whether the execution may run right now.
 
-**If you build the agent and the tool together, you are still the tool provider.** Sharing an owner removes the protocol, not the role. The failure mode of same-ownership is not that the declaration lands in the wrong place; it is that **nobody plays the provider role at all.**
+**If you build the agent and the tool together, you are still the tool provider.**
 
 So, a proposal for tool providers: declare conditions in a checklist document, each on a labelled line ([Writing the provider's checklist](#writing-the-providers-checklist)). A hint the model may or may not follow becomes a condition checked before execution. Where one party builds the agent and the tool, it can be done today; how the documents travel with a tool on an MCP server is left to that protocol (spec 4.2.1).
 
