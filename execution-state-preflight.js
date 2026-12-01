@@ -373,6 +373,33 @@ function labelledLines(description) {
   return String(description ?? "").split("\n").map(readLabelLine).filter(Boolean);
 }
 
+// [CHECKLIST DOCUMENTS] The provider's conditions, kept apart from the tool's description (4.2.1): the
+//   description is what the model reads to choose and call a tool, the documents are what the gate reads
+//   to rule on it. A definition may carry checklist: [{ document, text }], every document the adopting
+//   system keeps (its file name, and its text). Which lines apply to a tool is the specification's rule,
+//   so it is read here, not by each adopter: a document named after the tool (schedule_pickup.md) applies
+//   whole; any other (company.md, a team's) applies by its lines before its first heading, and by the
+//   lines under a heading that is the tool's name. All of them apply; none overrides another.
+//   A heading is a line of #s and words that is not itself a labelled line.
+const documentBase = name => String(name ?? "").replace(/^.*[\\/]/, "").replace(/\.md$/i, "");
+function checklistLines(toolName, documents) {
+  const out = [];
+  for (const d of Array.isArray(documents) ? documents : []) {
+    const whole = documentBase(d?.document) === toolName;
+    let under = null;
+    for (const line of String(d?.text ?? "").split("\n")) {
+      const l = readLabelLine(line);
+      if (!l) {
+        const m = /^\s*#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
+        if (m) under = m[1].trim();
+        continue;
+      }
+      if (whole || under === null || under === toolName) out.push({ ...l, document: String(d.document) });
+    }
+  }
+  return out;
+}
+
 // The tools as the agent's model is given them: the provider's labelled lines taken out of each
 //   description. Those lines are the gate's to read, from the full definition (readToolDefinition). A
 //   model that sees them judges them: with a real model, it held back the call over a [Required] line
@@ -923,12 +950,29 @@ function normalizeProviderLabel(label) {
 //   list legitimately means "this tool declares no conditions" — unlike getRequiredFields, where a
 //   missing schema and required: [] had to be told apart.
 // NOTE: the id is the line's hash, so it survives reordering and changes when the wording does.
+//   [CHECKLIST DOCUMENTS] The lines of the definition's checklist documents that apply to this tool come
+//   after the description's, each with declared_in "checklist" and the document it came from. The id is
+//   the line's hash either way, so a line moved from the description into a document keeps its id; the
+//   same line in a second document is told apart by that document.
 function getProviderConditions(mcpTool) {
   const tool = mcpTool?.name ?? "tool";
-  return labelledLines(mcpTool?.description).map(l => ({
-    id: `${tool}:${ruleHash(`[${l.label}] ${l.text}`)}`,
+  const ids = new Set();
+  const idOf = (line, document) => {
+    const plain = `${tool}:${ruleHash(line)}`;
+    const id = ids.has(plain) ? `${tool}:${ruleHash(`${document ?? ""} ${line}`)}` : plain;
+    ids.add(id);
+    return id;
+  };
+  const fromDescription = labelledLines(mcpTool?.description).map(l => ({
+    id: idOf(`[${l.label}] ${l.text}`),
     label: l.label, description: l.text, constrains: [], compare: null, declared_in: "description",
   }));
+  const fromDocuments = checklistLines(tool, mcpTool?.checklist).map(l => ({
+    id: idOf(`[${l.label}] ${l.text}`, l.document),
+    label: l.label, description: l.text, constrains: [], compare: null, declared_in: "checklist",
+    document: l.document,
+  }));
+  return [...fromDescription, ...fromDocuments];
 }
 
 // [UNFIT MEASUREMENT] A form that names a measurement and a schema whose type the measured value can
@@ -2278,7 +2322,7 @@ async function loadFormApproval(h, key) {
 }
 
 // Which items need a confirmed form, and the form they are compared in. A provider line read from
-//   the description (declared_in "description") with no form of its own, and every condition the
+//   the description or a checklist document (declared_in "description" | "checklist") with no form of its own, and every condition the
 //   gate took from the user's words (extracted). A condition an adopter hands over structured arrives
 //   in its form already and is the adopter's to have confirmed (see [PROVIDER CONDITIONS]).
 //   Not found: the item is pending (form_pending) and a request goes into formRequests, carrying a
@@ -2287,7 +2331,8 @@ async function withConfirmedForm(h, item, { declared_by, tool, userId, mcpTool }
   const label = normalizeProviderLabel(item?.label);
   const needs = declared_by === "user"
     ? item?.extracted === true
-    : item?.declared_in === "description" && (item?.compare === null || item?.compare === undefined) &&
+    : (item?.declared_in === "description" || item?.declared_in === "checklist") &&
+      (item?.compare === null || item?.compare === undefined) &&
       (label === "required" || label === "verify");
   if (!needs) return item;
   const wording = declared_by === "user" ? item.stated_as : item.description;
@@ -3034,9 +3079,14 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   const mcpTool = definition;
   // Which definition this verdict was made under (6.1): the whole of it, and the input schema alone.
   const schemaHash = ruleHash(stableJson(mcpTool.inputSchema ?? null));
+  //   [CHECKLIST DOCUMENTS] With documents, the hash covers the lines that apply, each with its document,
+  //   and documents names them; a definition without documents hashes as before.
+  const fromDocuments = checklistLines(mcpTool.name, mcpTool.checklist);
   const tool_definition = { name: mcpTool.name,
-    hash: ruleHash(stableJson({ description: mcpTool.description ?? null, inputSchema: mcpTool.inputSchema ?? null })),
-    schema_hash: schemaHash };
+    hash: ruleHash(stableJson({ description: mcpTool.description ?? null, inputSchema: mcpTool.inputSchema ?? null,
+      ...(Array.isArray(mcpTool.checklist) ? { checklist: fromDocuments.map(l => [l.document, l.label, l.text]) } : {}) })),
+    schema_hash: schemaHash,
+    ...(Array.isArray(mcpTool.checklist) ? { documents: [...new Set(fromDocuments.map(l => l.document))] } : {}) };
   const toolFacts = { tool_call, tool_definition };
 
   // [REPLIES] What the user's words say about the questions this unit asked. A form the user confirmed
@@ -4390,7 +4440,11 @@ async function recordExecutionState(h, executionState) {
   // Records with a null action_key (failed before fixed was settled) have no lineage. Collect them under a reserved key.
   const action_key = executionState.action_key ?? null;
   const record = {
-    schema_version: "1.47",   // 1.5: fixed slots may be null (unsettled). 1.6: fixed.c2_source added
+    schema_version: "1.48",   // 1.5: fixed slots may be null (unsettled). 1.6: fixed.c2_source added
+    //   1.48: [CHECKLIST DOCUMENTS] the provider's conditions may come from checklist documents kept apart
+    //        from the description (4.2.1): definition.checklist [{ document, text }]. A line from one is a
+    //        provider_checklist item declared_in "checklist" with document; tool_definition.hash covers
+    //        those lines and tool_definition.documents names their documents. Without documents, as before.
     //   1.47: [UNFIT MEASUREMENT] a provider line whose schema's type the measured value can never have is
     //   unverified, routed by its label, rather than unmet.
     //   1.46: [LINES ON A VALUE] a value question's lines leave out the provider's lines compared against a
@@ -4786,7 +4840,7 @@ function createPreflight({ hooks = {}, storage, clock, strict = false, limits = 
   };
 }
 
-module.exports = { createPreflight, defaultHooks, intentFingerprint, ruleHash, labelledLines, toolsForModel, stopFacts, keepForPrior, loadPrior, describeForm,
+module.exports = { createPreflight, defaultHooks, intentFingerprint, ruleHash, labelledLines, checklistLines, toolsForModel, stopFacts, keepForPrior, loadPrior, describeForm,
                    readTranslatedForms, renderValue, formSchema, formSegments };
 
 
