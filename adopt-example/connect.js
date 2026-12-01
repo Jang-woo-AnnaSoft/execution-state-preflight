@@ -123,10 +123,15 @@ async function chat({ system, messages, tools }) {
 
 // ── the tools: your declaration, and your call ─────────────────────────────────────────────────
 // You build the agent and the tools together, so you are the tools' provider (spec 4.2), and a file
-//   like tool.json is your declaration of each: an MCP tool definition (name, description with the
-//   rules in words, inputSchema), as a provider registers it on an MCP server. The agent's model and the
-//   gate read the tools from it, on every run. Build the tools from the same declaration: a tool that
-//   does something its declaration does not say is the provider's gap, here as anywhere.
+//   like tool.json is your declaration of each: an MCP tool definition (name, description, inputSchema),
+//   as a provider registers it on an MCP server. The agent's model and the gate read the tools from it,
+//   on every run. Build the tools from the same declaration: a tool that does something its declaration
+//   does not say is the provider's gap, here as anywhere.
+// The rules are not in the description: they are in the checklist folder (spec 4.2.1), one md document
+//   per owner. schedule_pickup.md holds the tool's own rules; company.md or a team's document, rules
+//   for every tool, or under a heading with a tool's name. Each line starts with its label ([Required],
+//   [Verify], [Notice]). The description is what the model reads to choose and call a tool; the
+//   documents are only the gate's: readToolDefinition hands them over, listTools does not.
 function readToolFile(text) {
   const t = JSON.parse(text);
   if (!t || typeof t.name !== "string" || typeof t.description !== "string" || !t.inputSchema || typeof t.inputSchema !== "object") {
@@ -141,10 +146,22 @@ async function listTools() {
   return toolFiles().map(f => readToolFile(fs.readFileSync(f, "utf8")));
 }
 
+// Every document in the checklist folder (CHECKLIST_DIR, by default ./checklist), as { document, text }.
+//   Which of their lines apply to a tool is the library's to read (checklistLines), by the
+//   specification's rule. No folder: no documents.
+function readChecklist() {
+  const dir = process.env.CHECKLIST_DIR ?? path.join(__dirname, "checklist");
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter(f => f.toLowerCase().endsWith(".md")).sort()
+    .map(f => ({ document: f, text: fs.readFileSync(path.join(dir, f), "utf8") }));
+}
+// The definition as the gate reads it: the declaration, and the checklist documents beside it.
+const withChecklist = tool => ({ ...tool, checklist: readChecklist() });
+
 async function readToolDefinition(name) {
   const tool = (await listTools()).find(t => t.name === name);
   if (!tool) throw new Error(`no tool named ${JSON.stringify(name)} is declared`);
-  return tool;
+  return withChecklist(tool);
 }
 
 // Your tools, by name: each takes the arguments in the gate's record and does the thing. Called only
@@ -165,8 +182,9 @@ async function callTool(name, args) {
 //   MCP_SERVER_URL, uncomment this block, and use mcpListTools, mcpReadToolDefinition and mcpCallTool
 //   as listTools, readToolDefinition and callTool (module.exports, at the end of this file). The
 //   connection is LangChain's (@langchain/mcp-adapters).
-//   The provider writes the rules in the tool's description on the server; the gate reads them from
-//   the server's list. Note that a [Required] line can only be checked if your system can measure what
+//   How a server hands over its checklist documents is not set yet (spec 4.2.1). Until it is, the rules
+//   for a server's tool are the ones you write in your own checklist folder: the record names your
+//   document as theirs. Note that a [Required] line can only be checked if your system can measure what
 //   it names — often data on the provider's side.
 //
 // elicitation: false. MCP 2026-07-28 lets a server answer tools/call with input_required: it asks the
@@ -202,7 +220,7 @@ async function callTool(name, args) {
 // async function mcpReadToolDefinition(name) {
 //   const tool = (await mcpListTools()).find(t => t.name === name);
 //   if (!tool) throw new Error(`the server lists no tool named ${JSON.stringify(name)}`);
-//   return tool;
+//   return withChecklist(tool);
 // }
 //
 // // Called only with the arguments in the gate's record, once the record reads as ready: the adapter's
@@ -307,7 +325,7 @@ const checkpointer = new MemorySaver();
 
 // chatModel: the agent's model itself, for LangChain's createAgent (middleware.js); chat is the same model,
 //   called one turn at a time (judge-only-example.js).
-module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, measure, labelInput, notify, callTool, store, steps, readPreSet, readActionNames, WHEN_CASE, checkpointer,
+module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, readChecklist, withChecklist, measure, labelInput, notify, callTool, store, steps, readPreSet, readActionNames, WHEN_CASE, checkpointer,
                    MEASUREMENTS, TOOLS, MODEL_NAME, readToolFile, askWith, structuredMethod, modelOptions };
 // With the MCP connection above uncommented:
 //   listTools: mcpListTools, readToolDefinition: mcpReadToolDefinition, callTool: mcpCallTool

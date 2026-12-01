@@ -18,8 +18,9 @@
  *   5. Keep the record where the agent cannot rewrite it, and write your own decision back as a record
  *      of its own (judge.recordResult): executed, failed, or read and not run.
  *   6. Tell your model how its calls are judged, and what happened to each: principles-gated.md as its
- *      system prompt, and the gate's answer as its call's result (messagesFor, afterCall). Where you
- *      hand it the tool list, you may also take the labelled lines out (judge.toolsForModel, hideLines).
+ *      system prompt, and the gate's answer as its call's result (messagesFor, afterCall). The rules are
+ *      in the checklist documents, which only the gate reads (spec 4.2.1); a description that still
+ *      carries labelled lines has them taken out for the model (judge.toolsForModel, hideLines).
  *   7. Show the provider's notices to the user before the tool runs (spec 3.3). They go with every
  *      question; when nothing was asked, show them before the call (judge.notices, connect.notify).
  *   8. Put each call the model makes through the gate on its own (spec 1.1), and keep what each waits
@@ -87,9 +88,9 @@ const readyToExecute = (record, toolName) => whyNotReady(record, toolName) === n
 // How the conversation is shown to your model is messagesFor (judge-only.js): what the gate said after a
 //   call goes back as that call's result.
 
-// hideLines: give your model the tools without the provider's labelled lines (toolsForModel). Yours to
-//   choose only where you hand the model its tool list; a host that lists a server's tools itself shows
-//   the whole description. Either way the gate reads the full definition.
+// hideLines: give your model the tools without labelled lines a description may still carry
+//   (toolsForModel). With the rules in checklist documents (spec 4.2.1) there are none to take out; the
+//   gate reads the definition and the documents either way.
 function createMain({ connect = defaultConnect, userId = "user", system = systemPrompt(), hideLines = true } = {}) {
   const model = connect.MODEL_NAME ?? "model";
   const judge = createJudge({
