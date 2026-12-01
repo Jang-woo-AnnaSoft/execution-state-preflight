@@ -304,6 +304,11 @@ const steps = recordStore(baseStore, "steps");
 //   never used as a setting. How settings come to be stored, and the user's consent, is yours: a
 //   settings page, a "remember this?" in your agent, or a tool of its own that goes through the gate.
 //   This starting point has none.
+// The user's standing conditions are kept the same way (spec 4.4): a condition the user stated, stored
+//   only when the user agreed to keep it, as they stated it (stated_as) with the form they confirmed, and
+//   with who approved it, when, and where. Load them at instruction time and hand them to the gate as
+//   userChecklist (judge.run, or the run's context with the middleware), where they are compared as a
+//   condition stated now would be. They are the user's: the user can take one back.
 async function readPreSet(userId, toolName) {
   return {};
 }
