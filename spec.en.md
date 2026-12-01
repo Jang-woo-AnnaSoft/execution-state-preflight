@@ -92,7 +92,7 @@ Which state changes count as execution units is declared by the party that built
 - Domains with immediate execution only: no trigger slot.
 - Systems where the agent's own scheduler runs deferred executions: the execution time is checked as a value of the call that creates the schedule, and the scheduler tells whether this call came from a schedule. Whether the time asked for fits this call remains (4.1).
 - Systems where the adopting system fixes the tool for each act: in tool matching, choosing among tools is replaced by that fixing. Whether the act asked for is that tool's act still remains (4.1, 8.1).
-- When the same party owns the agent and the tools: the agent's own checklist is still needed, and the per-tool checklist goes in a checklist document, apart from the tool's description (4.2.1).
+- When the same party owns the agent and the tools: the agent's own checklist is still needed, and the per-tool checklist goes in a checklist document (4.2.1).
 
 There is no reduction rule for the user checklist. The fixed checklist settles the execution unit, and provider conditions only add reasons not to execute; this is the only place where the user sets the ranges of values and state. That question is present in every deployment that executes.
 
@@ -285,12 +285,12 @@ Every intent, value, and condition item is registered in an external checklist, 
 
 #### 4.2.1 How to write them: checklist documents (Checklist Documents)
 
-- Conditions are written not in the tool description but in checklist documents kept apart from it. The description is what the model reads to choose and call a tool; the conditions are what the gate reads to rule on it. A document holds one condition per line, with the label for its kind (3.3): [Required], [Verify] or [Notice]. A labelled line written in the tool description is not a condition but part of the description.
+- Conditions are written in separate checklist documents. A document holds one condition per line, with the label for its kind (3.3): [Required], [Verify] or [Notice].
 - A document's name says whose rules it holds. A document named after a tool applies to that tool; one under another name, such as a company's or a team's, applies to every tool, and its lines for one tool only go under a heading with that tool's name. The documents do not override one another; all of them apply, and the record keeps, for each line, the document it came from.
-- To use labeled sentences as an enforced checklist, the declaring party must be trusted. The gate reads the documents as their declaring party keeps them, not a copy kept on the agent's side. When the same party builds the agent and the tool, that party is the provider. The sentences are put into a form that can be compared and compared only in that form (3.3), and the record keeps which definition and documents the verdict was made under. How the documents travel with the tool is not set by this specification.
+- To use labeled sentences as an enforced checklist, the declaring party must be trusted. The gate reads the documents as their declaring party keeps them. When the same party builds the agent and the tool, that party is the provider. The sentences are put into a form that can be compared and compared only in that form (3.3), and the record keeps which definition and documents the verdict was made under. How the documents travel with the tool is not set by this specification.
 - Write each labelled line so that it can be judged: what is checked, where it is read from (the name of the system data, or the user's words), and what passes (a value or a comparison). These are what a condition in code needs too. If one is missing, whoever translates the line fills it in, and the same sentence can take a different form each time.
 - For a value the user can give and the system can also measure, the sentence says whether the system's value counts too. Left unsaid, the same sentence can be put into a different form each time it is translated. A sentence about such a value has its translated form marked for review. The mark does not change the verdict.
-- The model does not read the checklist documents. The model choosing a tool reads only its description, so it has no conditions to take as things to meet before calling. The verdict does not depend on what the model read.
+- The model does not read the checklist documents. The verdict does not depend on what the model read.
 
 ### 4.3 User Checklist: varies per user and environment.
 
