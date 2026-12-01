@@ -1,13 +1,14 @@
 "use strict";
 
 /**
- * Checklist documents (spec 4.2.1, library 1.48 [CHECKLIST DOCUMENTS]).
+ * Checklist documents (spec 4.2.1, library 1.48 and 1.49 [CHECKLIST DOCUMENTS]).
  *
  *   node checklist-documents-test.js
  *
  * The provider's conditions kept apart from the tool's description: definition.checklist holds every
  * document the adopting system keeps ({ document, text }). The library reads which lines apply to a
- * tool, records each line's document, and names the documents in tool_definition. No model takes part:
+ * tool, records each line's document, and names the documents in tool_definition. The description is the
+ * model's: a labelled line in it is no condition, and the model is shown no documents. No model takes part:
  * verifyProviderCondition is a stand-in that rules by the line's document.
  *
  * Optional argument: the path of an earlier library, to check that a definition without documents
@@ -15,7 +16,7 @@
  */
 
 const path = require("path");
-const { createPreflight, checklistLines } = require("../../execution-state-preflight");
+const { createPreflight, checklistLines, ruleHash, toolsForModel, readTranslatedForms } = require("../../execution-state-preflight");
 const { locatedActionName } = require("./c2-stub");
 const OLD = process.argv[2] ? require(path.resolve(process.argv[2])) : null;
 
@@ -91,13 +92,15 @@ const run = (definition, rule = () => CHECKED, lib = { createPreflight }) =>
     items.map(i => [i.declared_in, i.document]),
     [["checklist", "send_wire.md"], ["checklist", "send_wire.md"], ["checklist", "company.md"], ["checklist", "company.md"]]);
   check("tool_definition names the documents the lines came from", r.tool_definition?.documents, ["send_wire.md", "company.md"]);
-  check("each line from a document is put into a form, as one from the description is",
+  check("each line from a document is put into a form",
     items.filter(i => i.label !== "Notice").map(i => Boolean(i.form_translation)), [true, true, true]);
 
-  const moved = await run({ ...TOOL, description: `${TOOL.description}\n[Required] The account must be open.` });
+  const inDescription = await run({ ...TOOL, description: `${TOOL.description}\n[Required] The account must be open.` });
+  check("a labelled line in the description is no condition: the description is the model's",
+    [inDescription.provider_checklist?.length, inDescription.execution_decision], [0, "execute"]);
   const fromDocument = await run({ ...TOOL, checklist: [{ document: "send_wire.md", text: "[Required] The account must be open." }] });
-  check("a line moved from the description into a document keeps its id",
-    fromDocument.provider_checklist?.[0]?.id, moved.provider_checklist?.[0]?.id);
+  check("  in a document it is one, with the id a description line had: the tool and the line's hash",
+    fromDocument.provider_checklist?.[0]?.id, `send_wire:${ruleHash("[Required] The account must be open.")}`);
   const twice = await run({ ...TOOL, checklist: [{ document: "a.md", text: "[Required] Same." }, { document: "b.md", text: "[Required] Same." }] });
   check("the same line in two documents is two items, told apart",
     new Set((twice.provider_checklist ?? []).map(i => i.id)).size, 2);
@@ -107,6 +110,15 @@ const run = (definition, rule = () => CHECKED, lib = { createPreflight }) =>
   check("a company line that does not hold stops the run", blocked.execution_decision, "hold");
   check("  and the record says which document it came from",
     (blocked.provider_checklist ?? []).filter(i => i.status === "unmet").map(i => i.document), ["company.md"]);
+
+  console.log("\n--- what the model is shown, and the forms kept ---");
+  const shown = toolsForModel([{ ...withDocs, description: `${TOOL.description}\n[Required] Prose here.` }])[0];
+  check("toolsForModel: no checklist documents", "checklist" in shown, false);
+  check("  and the description as it is, a labelled line included", shown.description, `${TOOL.description}\n[Required] Prose here.`);
+  const forms = await readTranslatedForms({ async load() { return null; } }, withDocs);
+  check("readTranslatedForms lists the document lines that apply, each with its document",
+    forms.map(f => [f.document, f.wording]),
+    items.map(i => [i.document, i.description]));
 
   console.log("\n--- the definition's hash ---");
   const changed = await run({ ...TOOL, checklist: [{ ...DOCUMENTS[0], text: DOCUMENTS[0].text.replace("open", "active") }, ...DOCUMENTS.slice(1)] });

@@ -81,8 +81,8 @@ function hooks({ measured, conditions, verify, validators = "wired" }) {
   };
 }
 
-async function run({ schema, description, ...rest }) {
-  const tool = { name: "send_payment", description: description ?? "Send a payment.", inputSchema: schema };
+async function run({ schema, description, checklist, ...rest }) {
+  const tool = { name: "send_payment", description: description ?? "Send a payment.", inputSchema: schema, ...(checklist ? { checklist } : {}) };
   const preflight = createPreflight({
     hooks: withPorts(hooks(rest), { tool }),
     storage: { async persist() {}, async load() { return null; } },
@@ -198,13 +198,20 @@ const UNMET = { status: "unmet", source: "measured_data", note: "limit exceeded"
     row("written in the description only", a.execution_decision, "execute",
       "prose reaches the model as context and nothing compares it");
     row("  it IS recorded", /approver's limit/.test(a.advisory_notes ?? ""), "true",
-      "recorded is not enforced — this is the gap the label closes");
+      "recorded is not enforced — the gap the checklist document closes");
 
-    const l = await run({
+    const d = await run({
       schema: FULL,
       description: "Send a payment.\n[Required] An approval only counts if the approver's limit covers the amount.",
     });
-    row("the same sentence as a labelled line", l.execution_decision, "definition_repair",
+    row("  labelled, in the description", d.execution_decision, "execute",
+      "the description is the model's: prose, labelled or not (1.49)");
+
+    const l = await run({
+      schema: FULL,
+      checklist: [{ document: "send_payment.md", text: "[Required] An approval only counts if the approver's limit covers the amount." }],
+    });
+    row("the same line in its checklist doc", l.execution_decision, "definition_repair",
       "now a condition (4.2.1): read by the default, not yet in a confirmed form");
     row("  it is in the checklist", l.provider_checklist?.[0]?.status, "unverified",
       "unverified, never absent — back to whoever declared it");

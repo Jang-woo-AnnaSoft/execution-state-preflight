@@ -52,8 +52,15 @@ const SCHEMA = {
   },
   required: ["item_id", "time", "location", "buyer_contact"],
 };
-const tool = (description = "Schedule a pickup.", inputSchema = SCHEMA) =>
-  ({ name: "schedule_pickup", description, inputSchema });
+// The tool, from its text as one would write it: the lines that start with a label go into its checklist
+//   document (4.2.1), the rest is the description. Since 1.49 only the document's lines are conditions.
+const tool = (text = "Schedule a pickup.", inputSchema = SCHEMA) => {
+  const lines = text.split("\n");
+  const rule = l => /^\s*\[/.test(l);
+  const document = lines.filter(rule).join("\n");
+  return { name: "schedule_pickup", description: lines.filter(l => !rule(l)).join("\n"), inputSchema,
+           ...(document ? { checklist: [{ document: "schedule_pickup.md", text: document }] } : {}) };
+};
 
 const SAT_2PM = "2026-10-31T14:00:00+09:00";
 const SAT_3PM = "2026-10-31T15:00:00+09:00";
@@ -441,7 +448,7 @@ const cond = (r, i = 0) => (r.provider_checklist ?? [])[i] ?? {};
     const LIMIT = { id: "chk_evening", label: "Required", stated_as: "Nothing after 8pm.", constrains: ["time"] };
     const { r, persisted } = await run({ measured: ALL_MEASURED, tool: tool("Schedule a pickup.\n[Notice] The buyer sees it immediately.") },
       { userChecklist: [LIMIT] });
-    check("schema_version", persisted?.schema_version, "1.48");
+    check("schema_version", persisted?.schema_version, "1.49");
     check("value_checks", persisted?.value_checks?.length, r.value_checks.length);
     check("unverified_value_check_count", persisted?.unverified_value_check_count, r.unverified_value_check_count);
     check("checklist_digest", persisted?.checklist_digest, r.checklist_digest);

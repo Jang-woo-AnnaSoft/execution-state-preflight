@@ -32,7 +32,7 @@ npm run check                     # everything below. No API calls
 | File | What it looks at |
 |---|---|
 | `declaration-test.js` | Puts in and takes out what the provider declares. At the end it prints what is declared by whom, which file covers it, and what was deliberately left unplugged |
-| `declared-checks-test.js` | The checks the library makes itself, each its own slot in the record: labelled description lines and the forms they are translated into and kept in, each value's format and the payload's, the checklist's version, who may give a value, words inside a declared limit, the conditions the user stated in the instruction, replies read from the user's words and bound to what they answered, the tool's definition read by the gate, and measurements made with the values it settled |
+| `declared-checks-test.js` | The checks the library makes itself, each its own slot in the record: the labelled lines of the checklist documents and the forms they are translated into and kept in, each value's format and the payload's, the checklist's version, who may give a value, words inside a declared limit, the conditions the user stated in the instruction, replies read from the user's words and bound to what they answered, the tool's definition read by the gate, and measurements made with the values it settled |
 | `policy-test.js` | A swap that satisfies the specification gives the same result; a removal gives a named failure. At the end it prints "what the specification requires · how this library does it · what the adopter decides" |
 | `gate-test.js` | Runs `hooks.js` through the real library (via `arm-gate.js`) |
 | `value-source-test.js` | Seats one value in each of the five sources in turn. Includes the storage round trip and allowed sources |
@@ -184,7 +184,7 @@ Not plugged in this folder (its description has no labelled lines, so the librar
 - `[Required]` is confirmed only by `measured_data`. The library refuses `checked` and `unmet` from any other source.
 - If `constrains` points at a slot not present in this run, the condition is `unverified`.
 - The declarations are in `CONDITIONS` in `tool.js`.
-- Unplugged, `getProviderConditions` reads the labelled lines of the definition's checklist documents and of its description (spec 4.2.1, `checklist-documents-test.js`). A line with no confirmed comparison form is `unverified` and routed by its label, so it is never silently absent.
+- Unplugged, `getProviderConditions` reads the labelled lines of the definition's checklist documents (spec 4.2.1, `checklist-documents-test.js`). A labelled line in the description is prose, not a condition (1.49). A line with no confirmed comparison form is `unverified` and routed by its label, so it is never silently absent.
 - A condition of the form `compare: { kind: "value_source", slot }` says who may give a value (spec 3.3). The library checks it itself: `[Required]` takes the value from `measured_data` only, `[Verify]` from the user only (`user_answer`, `instruction`, `pre_set_data`), with `measured_within_user_range: true` also a measurement inside a range the user set. `declared-checks-test.js` part 4.
 
 ---
