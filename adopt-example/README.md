@@ -15,14 +15,14 @@ both.
 | | LangChain `createAgent` (recommended) | Your own loop |
 |---|---|---|
 | For | An agent built on `createAgent`, existing or new | An agent with a loop of its own |
-| Start from | [`middleware.js`](./middleware.js), as `agent.js` uses it | [`judge-only-example.js`](./judge-only-example.js) |
+| Start from | [`middleware.js`](./middleware.js) | [`judge-only-example.js`](./judge-only-example.js) |
 | Who runs the flow (ask, wait, call again) | `createAgent`; the call waits on `interrupt()` | Your agent's own loop |
 | Who executes the tool | The middleware, after reading the record | Your agent, after reading the record |
 | The gate and the executing side | Two parties: the gate ends with the record, and the middleware reads it | Two parties: the gate ends with the record, and your loop reads it |
 | What you must keep yourself | The labels on the user's messages, a checkpointer, `connect.notify` | Eight things, listed in [section 4](#4-use-it-your-agent-executes-judge-onlyjs) |
 
-`agent.js` is the first way as a whole agent to run and watch. Sections 1 to 3 are for both. Section 4
-is your own loop, and how the middleware does the same. Section 5 is the demonstration.
+Sections 1 to 3 are for both. Section 4 is your own loop. Section 5 is the middleware: what it does for
+you, and what a run can end as.
 
 **To watch a whole run first, with stand-in models and no API key:**
 
@@ -45,7 +45,6 @@ The gate asks about the time, the stand-in user answers yes, and the tool runs.
 | [`judge-only-example.js`](./judge-only-example.js) | Read and adapt. Your agent's side: ask, judge again, read the record, execute, write the result |
 | [`middleware.js`](./middleware.js) | Do not edit. The same agent's side, as LangChain middleware for `createAgent` |
 | [`records.js`](./records.js) | Do not edit. The decision records in a LangGraph `BaseStore` (`connect.js` picks which one) |
-| [`agent.js`](./agent.js) | Demonstration. `createAgent` with `middleware.js`. Run it, or call it from your app. No edits needed |
 
 You also need the library, [`execution-state-preflight.js`](../execution-state-preflight.js): one
 file, no dependencies. Copy it next to this folder or into it.
@@ -59,7 +58,7 @@ gate reads it itself, once the model has called the tool.
 `tool.json` is an MCP tool definition: `name`, `description` and `inputSchema`, as a provider
 registers a tool on an MCP server. The same file serves if you move the tool to a server later. In
 the agent it becomes a LangChain tool in one line, `tool(fn, { name, description, schema: inputSchema })`
-(`agent.js`). In the JSON, the description is one string; its lines are separated by `\n`. The tests
+(`langChainTools` in `middleware.js` does it for each declared tool). In the JSON, the description is one string; its lines are separated by `\n`. The tests
 run this same tool, from [`tests/adopt/tool.json`](../tests/adopt/tool.json),
 and check that the two are the same.
 
@@ -321,33 +320,43 @@ the user approves as settings: the gate then asks only for what neither the user
 settings settle, or where the two differ, and the record still says which setting settled each field.
 A value a model remembered is not a setting until the user approves it.
 
-**With LangChain's `createAgent`.** [`middleware.js`](./middleware.js) does the agent's side for you,
-in the shape of LangChain's own human-in-the-loop middleware (`per_call`):
-
-```js
-const { preflightMiddleware } = require("./middleware");
-const agent = createAgent({ model, tools, checkpointer: new MemorySaver(), middleware: [preflightMiddleware()] });
-// the call waits: interrupt value { type: "preflight_question", message, block, questions, notices },
-//   with responseSchema = answerSchema(questions)
-await agent.invoke(new Command({ resume: { "value:time": true } }), config);   // or { typed: "yes" }
-```
-
-Each tool call is judged where it is made. When the user has to answer, the call waits on
-`interrupt()` and is judged again with the answer, so the model does not have to call again. The tool
-runs with the record's arguments. A declined or cancelled answer runs nothing and leaves the question
-open. A `HumanMessage` is the user's, another tool's result is not; label someone else's words inside a
-`HumanMessage` yourself (`labelMessage`).
-
 **Try it without blocking.** Because judging only records, you can call `judge.run` beside your
 agent as it is and read the records, before anything depends on them. Most first records will ask:
 whether a run reaches execution shows only once the asking is wired in. Each round calls the model.
 
-## 5. The demonstration: a whole agent (`agent.js`)
+## 5. With LangChain's `createAgent`: `middleware.js`
 
-The same gate in LangChain's `createAgent`, with `middleware.js`. The middleware does the flow's part
-of section 4 itself: it shows the values unchanged, judges again with the answer, executes from the
-record and writes the result back. The agent gives its model the tools without the labelled lines,
-and the user is told why when nothing runs.
+[`middleware.js`](./middleware.js) does the agent's side of section 4 for you, in the shape of
+LangChain's own human-in-the-loop middleware (`per_call`). It also gives you your declared tools as
+LangChain tools (`langChainTools`: the model sees them without the labelled lines, and a server's
+request for more input or a tool's reported failure becomes an error of its kind) and the system
+prompt with `principles-gated.md` (`systemPrompt`).
+
+```js
+const { createAgent } = require("langchain");
+const { MemorySaver, Command } = require("@langchain/langgraph");
+const { preflightMiddleware, humanMessage, langChainTools, systemPrompt } = require("./middleware");
+const connect = require("./connect");
+
+const agent = createAgent({
+  model: await connect.chatModel(), tools: await langChainTools(connect), systemPrompt: systemPrompt(),
+  checkpointer: new MemorySaver(), middleware: [preflightMiddleware({ connect })],
+});
+const config = { configurable: { thread_id: "conversation-1" }, context: { userChecklist } };   // one per conversation
+
+let state = await agent.invoke({ messages: [humanMessage(connect.labelInput({ typed }))] }, config);
+const asked = state.__interrupt__?.[0]?.value;   // { type: "preflight_question", message, block, questions, notices }
+if (asked) state = await agent.invoke(new Command({ resume: { typed: "yes" } }), config);
+//   or the form's answers: render answerSchema(asked.questions), resume with them
+```
+
+Each tool call is judged where it is made. When the user has to answer, the call waits on
+`interrupt()` and is judged again with the answer, so the model does not have to call again. The
+middleware shows the values unchanged, executes from the record and writes the result back. The tool
+runs with the record's arguments; what the model put in its own tool call is recorded and never used.
+A declined or cancelled answer runs nothing and leaves the question open. A `HumanMessage` is the
+user's, another tool's result is not; label someone else's words inside a `HumanMessage` yourself
+(`labelMessage`). When nothing runs, the user is told why.
 
 **The gate and the executing side are apart, as spec 3.5 has them.** The gate ends with the record, and
 the middleware's own code reads the record and decides from it alone, never from what judging returned.
@@ -355,14 +364,8 @@ That code runs in the agent's graph, where an executing party usually is. Other 
 middleware, the tool node) could still call a tool without reading the record; nothing but review keeps
 it from doing so (spec 8.6), here as in any loop.
 
-```
-MODEL=anthropic:<model-name> node agent.js "Set up the pickup for LST-2291, 2pm this Saturday, Hongdae station lockers."
-```
-
-With `MEASUREMENTS` and `TOOLS` connected (as shipped, the run stops first: section 3), the model
-calls the tool. The gate reads the tool's definition from `tool.json` and judges. Here the
-time is missing: "2pm this Saturday" is not a date-time. The model asks, and under its words code shows
-the value it read, as it will be used:
+What the user sees when the time is missing ("2pm this Saturday" is not a date-time): the model's
+words, and under them the value as code wrote it, as it will be used:
 
 ```
 Is this the time you meant?
@@ -370,36 +373,25 @@ Is this the time you meant?
 - Note: The buyer sees the time and location immediately. Tell the seller before the pickup is scheduled.
 ```
 
-Answer in words. A yes approves exactly the value shown. Another time ("no, 3pm") is read again and
-shown again. The run executes with the record's arguments only; what the model put in its own tool
-call is recorded and never used.
+A yes approves exactly the value shown. Another time ("no, 3pm") is read again and shown again.
 
-From your app:
-
-```js
-const { createAgent } = require("./agent");
-const agent = createAgent();
-let r = await agent.start({ threadId, message: { typed, context } });
-// r.status === "waiting": show r.question.message
-r = await agent.reply({ threadId, message: { typed: "yes" } });
-// or from a form: answerSchema(r.question.questions), then agent.reply({ threadId, answers })
-```
-
-Use one `threadId` per conversation, for every turn of it. The gate reads what it asked in that
+Use one `thread_id` per conversation, for every turn of it. The gate reads what it asked in that
 conversation from its records, and a reply counts only for a question asked there, in the user's
 words after it. If the model calls another tool, that is another unit: the first one's records stay
 as they are. One tool is one unit in a conversation: a second call of the same tool after it ran is a
 new request, and is asked again.
 
-**Several calls in one message.** Each is judged on its own. `r.waiting` has every call that waits,
-with its question, and `r.question.message` shows them all; a form's answers then go by call
-(`agent.reply({ threadId, answers: { [tool_call_id]: fields } })`). `r.results` has how each call
-ended; with several, `r.status` is `several`.
+**Several calls in one message.** Each is judged on its own, and each call that waits has its own
+interrupt with its own question. Words typed answer them all; a form's answers go by call, each to its
+interrupt (`new Command({ resume: { [interrupt id]: answers } })`).
 
-**What a run can end as.** `executed` means the tool completed with the record's arguments. Anything
+**What a run can end as.** Executed means the tool completed with the record's arguments. Anything
 else means it did not: the gate's own reasons (`hold`, `definition_repair`, `exhausted` …), the user's
-(`cancelled`), the model's (`replied`: it answered without calling a tool), or the call's
-(`input_required`, `tool_error`, `call_failed`). None is retried.
+(`cancelled`), the model's (it answered without calling a tool), or the call's (`input_required`,
+`tool_error`, `call_failed`). None is retried.
+
+To watch a whole run on this, see [`tests/adopt/demo-agent.js`](../tests/adopt/demo-agent.js): the
+tests' demonstration, which wires these same lines.
 
 ## What the code here does not show
 
@@ -425,7 +417,7 @@ else means it did not: the gate's own reasons (`hold`, `definition_repair`, `exh
   condition the user stated, each reply.
 - **Measures when it needs a value**, with the values it has settled, and records each measurement.
 - **The user's own conditions** (spec 4.4): taken from what the user typed, confirmed by the user. A
-  standing setting the user saved goes in `agent.start({ userChecklist })`.
+  standing setting the user saved goes in `userChecklist` (`judge.run`, or the run's context).
 - **Replies bound to what they answered** (spec 6.3): a yes counts only for a question asked, for the
   values it showed, and for the version of the rule it was given under.
 - **Which version of the rules was used** (spec 6.1): every line, condition and the input schema.
@@ -490,7 +482,7 @@ only what you keep. They check:
 - the model calls the tool, the gate asks, the user replies in words, and the tool runs;
 - judging returns no arguments and no decision, and executes nothing; the agent's side executes from
   the record, and reads every decision record the same way the gate decided;
-- in the demonstration (`agent.js` on `createAgent`), the same scenarios as before reach the same first
+- in the tests' demonstration (`tests/adopt/demo-agent.js` on `createAgent`), the same scenarios as before reach the same first
   decision, execute from the record and write the result back;
 - as middleware in `createAgent`, the call waits on `interrupt()`, is not judged twice on resume, runs
   with the record's arguments, runs nothing when the answer is declined, and its result tells the model
