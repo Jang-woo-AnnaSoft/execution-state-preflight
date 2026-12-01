@@ -182,9 +182,10 @@ async function callTool(name, args) {
 //   MCP_SERVER_URL, uncomment this block, and use mcpListTools, mcpReadToolDefinition and mcpCallTool
 //   as listTools, readToolDefinition and callTool (module.exports, at the end of this file). The
 //   connection is LangChain's (@langchain/mcp-adapters).
-//   How a server hands over its checklist documents is not set yet (spec 4.2.1). Until it is, the rules
-//   for a server's tool are the ones you write in your own checklist folder: the record names your
-//   document as theirs. Note that a [Required] line can only be checked if your system can measure what
+//   How a server hands over its checklist documents is not set yet (spec 4.2.1): MCP's tool definition
+//   has no place for them. Until it has, the rules for a server's tool are the ones you write in your
+//   own checklist folder: the record names your document as theirs. A labelled line the server writes in
+//   its description is prose, as the rest of it, and no condition. When MCP sets a way, this changes. Note that a [Required] line can only be checked if your system can measure what
 //   it names — often data on the provider's side.
 //
 // elicitation: false. MCP 2026-07-28 lets a server answer tools/call with input_required: it asks the

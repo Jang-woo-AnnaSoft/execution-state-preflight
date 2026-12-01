@@ -287,9 +287,8 @@ breaking one leaves a record that is right about an execution that was not.
    back** with `judge.recordResult`, as a record of its own (spec 6.4): executed, failed, or read and
    not run. Only an executed record is what a later run may carry values from.
 6. **Tell your model how its calls are judged, and what happened to each.** Give it
-   `principles-gated.md` as its system prompt, and never the checklist documents (section 1). With
-   the rules in the description and no principles, a real model did not call, and asked the user for
-   a fact only the system could check. Show the gate's answer, a question, a stop or a run, as the result of the
+   `principles-gated.md` as its system prompt, and never the checklist documents (section 1). A real
+   model shown the rules held back its call, and asked the user for a fact only the system could check. Show the gate's answer, a question, a stop or a run, as the result of the
    model's call (`messagesFor`, `afterCall` in `judge-only.js`), with `r.settled` when it asks: the
    values the gate already holds that the call does not carry as they are, so the model does not ask
    for them itself: a real model shown the gate's reason

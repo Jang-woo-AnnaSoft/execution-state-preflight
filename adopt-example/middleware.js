@@ -242,8 +242,8 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
 
 // Your declared tools (MCP tool definitions) as LangChain tools, one line each: tool(fn, { name,
 //   description, schema: inputSchema }): the declaration, never its checklist documents, which only the
-//   gate reads (spec 4.2.1). A description that still carries labelled lines has them taken out
-//   (toolsForModel). Each calls connect.callTool with the
+//   gate reads (spec 4.2.1; toolsForModel). The description goes as it is: a labelled line in it is
+//   prose, no condition. Each calls connect.callTool with the
 //   arguments the middleware hands it, which are the record's. A server's request for more input, or a
 //   tool's reported failure, is not a result: nothing ran as asked.
 async function langChainTools(connect) {

@@ -21,7 +21,7 @@
  *   await judge.notices(record);                       // the provider's notices not shown yet: show them before the call
  *   await judge.recordResult(record, { ok, error });   // after YOUR agent executed, or failed to
  *   await judge.recordResult(record, { executed: false, why });   // or read the record and did not run it
- *   judge.toolsForModel(tools)   // the library's: the tools as your model is given them, without the labelled lines
+ *   judge.toolsForModel(tools)   // the library's: the tools as your model is given them, without checklist documents
  *
  * What run returns carries no arguments for the call and no decision to execute. Both are in the record,
  * and the executing side reads them there (spec 3.5). judge-only-example.js shows the whole of it.
