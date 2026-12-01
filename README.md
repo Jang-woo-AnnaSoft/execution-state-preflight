@@ -96,7 +96,7 @@ A part of the harness, the code around the model that limits what an agent execu
 |---|---|---|---|
 | What is checked | What the agent can do: tools, data access, formats; lately also conditions written as code (approval steps, policy hooks) | Nothing: the model reads it | This call's intent, each value (per slot) and each condition (per line) |
 | Who writes the rules | Usually the developers or the platform team building the agent | Whoever writes the prompt | Split and declared: the tool provider (the tool's conditions), the user (limits, preferences), the adopting system (common rules) |
-| How the rules are written | Code, configuration, policy files | Sentences | Sentences: the provider's labelled lines in the tool's description, the user's own words, the adopting system's principles |
+| How the rules are written | Code, configuration, policy files | Sentences | Sentences: labelled lines in checklist documents (the tool's, the company's, a team's), the user's own words, the adopting system's principles |
 | Who holds the run to them | Code | The model, which decides whether to follow | Code, before the tool runs |
 | When a rule is vague or missing | Nothing, until someone writes the code | The model fills in the rest and runs | The run stops, and the rule goes back to whoever wrote it |
 
@@ -148,7 +148,7 @@ After an incident the question changes. Not "why did it put in this value?" but 
 ## How it works
 
 - **Every verdict is recorded.** Each value's source, the conditions confirmed, and what was blocked or did not run. What is kept is not the inside of the model but the record of the verdict.
-- **If someone's part was missing, write it then and there, as a sentence.** One labelled line in the tool's description is enough; no agent code to change or redeploy. From then on, code checks that line on every execution.
+- **If someone's part was missing, write it then and there, as a sentence.** One labelled line in a checklist document is enough; no agent code to change or redeploy. From then on, code checks that line on every execution.
 
 ```text
 [Required] The sale must be agreed, as shown by the order status.
@@ -210,7 +210,7 @@ The rules an execution needs, split by who declares them. This split is the core
 
 ## Writing the provider's checklist
 
-Each condition goes on a labelled line of its own in the tool's description; the forms of the values go in the input schema. Three lines from [`adopt-example/tool.json`](./adopt-example/tool.json):
+Each condition goes on a labelled line of its own in a checklist document: an md file beside the tool's definition, one line per rule. Write it like a CLAUDE.md. The gate reads it, not the model: the tool's description only says what the tool does, and the forms of the values go in the input schema. Three lines from [`adopt-example/checklist/schedule_pickup.md`](./adopt-example/checklist/schedule_pickup.md):
 
 ```text
 [Required] The sale must be agreed, as shown by the order status.
@@ -218,7 +218,7 @@ Each condition goes on a labelled line of its own in the tool's description; the
 [Notice] The buyer sees the time and location immediately.
 ```
 
-`[Required]` is confirmed only from the system's own data, `[Verify]` only by the user, and `[Notice]` is told to the user and blocks nothing. How to write them is in [adopt example, section 1](./adopt-example/README.md#1-declare-the-tool-tooljson).
+`[Required]` is confirmed only from the system's own data, `[Verify]` only by the user, and `[Notice]` is told to the user and blocks nothing. A document named after a tool holds that tool's rules; `company.md` or a team's document holds rules for every tool, and the record names the document each line came from. How to write them is in [adopt example, section 1](./adopt-example/README.md#1-declare-the-tool-tooljson-and-checklist).
 
 ## Who does what
 
@@ -263,7 +263,7 @@ This file is the overview. **The specification is the standard; the adopt exampl
 | **The standard** | |
 | [**The specification**](./spec.en.md) · [ko](./spec.ko.md) | What counts as confirmed, who judges, what is recorded. The problems this works through are §2; the three checklists are §4; the slot states and sources are §5 |
 | **Applying it** | |
-| [**Adopt example**](./adopt-example/) | **Start here.** The files you keep to use this, when you build the agent and its tools together: your declaration of each tool (the rules in words), the connections to your own model, tools and data, and the gate as LangChain `createAgent` middleware (`middleware.js`). The gate judges and records (`judge-only.js`), and the tool runs from the record. An agent with a loop of its own starts from `judge-only-example.js`, and the MCP server connection is there as comments |
+| [**Adopt example**](./adopt-example/) | **Start here.** The files you keep to use this, when you build the agent and its tools together: your declaration of each tool and its rules in checklist documents, the connections to your own model, tools and data, and the gate as LangChain `createAgent` middleware (`middleware.js`). The gate judges and records (`judge-only.js`), and the tool runs from the record. An agent with a loop of its own starts from `judge-only-example.js`, and the MCP server connection is there as comments |
 | **The library** ([`execution-state-preflight.js`](./execution-state-preflight.js)) | What the adopt example runs: one file, no dependencies. Hook contracts, the record shape, and where it departs from the specification are in the source comments, beside the code they describe. **Pre-release:** being tested against real models; the API may still change |
 | **Checking it** | |
 | [**Tests**](./tests/) | The library's tests and the adopt example's, with stand-in models (`npm run check`); one run with a real model; the harness and raw results of the case report's repeated runs |
@@ -277,7 +277,7 @@ This file is the overview. **The specification is the standard; the adopt exampl
 
 Start from [`adopt-example/`](./adopt-example/), with the library next to it.
 
-1. **Declare the tool** in [`tool.json`](./adopt-example/tool.json), an MCP tool definition: what it does, each rule on a labelled line, and the input schema.
+1. **Declare the tool** in [`tool.json`](./adopt-example/tool.json), an MCP tool definition: what it does and the input schema. **Write its rules** in [`checklist/schedule_pickup.md`](./adopt-example/checklist/schedule_pickup.md), one labelled line each.
 2. **Connect** your model, your tool and your system's data in [`connect.js`](./adopt-example/connect.js).
 3. **Put the gate in your agent** as LangChain `createAgent` middleware. Each tool call is judged before it runs; when the user has to answer, the call waits on `interrupt()`, and the tool runs with the record's arguments:
 
@@ -339,7 +339,7 @@ A tool's input schema defines the shape of the values it needs. It does not say 
 
 **If you build the agent and the tool together, you are still the tool provider.** Sharing an owner removes the protocol, not the role. The failure mode of same-ownership is not that the declaration lands in the wrong place; it is that **nobody plays the provider role at all.**
 
-So, a proposal for tool providers: declare conditions in the `description`, each on a labelled line ([Writing the provider's checklist](#writing-the-providers-checklist)). A hint the model may or may not follow becomes a condition checked before execution. It needs no protocol change and can be done today (spec 4.2.1).
+So, a proposal for tool providers: declare conditions in a checklist document kept apart from the `description`, each on a labelled line ([Writing the provider's checklist](#writing-the-providers-checklist)). A hint the model may or may not follow becomes a condition checked before execution. Where one party builds the agent and the tool, it can be done today; how the documents travel with a tool on an MCP server is left to that protocol (spec 4.2.1).
 
 The first version of the argument was posted as [If unsure, ask. Never guess. — AI Agent Pre-Execution Checklist](https://discuss.huggingface.co/t/if-unsure-ask-never-guess-ai-agent-pre-execution-checklist/176632). The discussion continues in [Misalignment is not required for an agent to act without authorization](https://discuss.huggingface.co/t/misalignment-is-not-required-for-an-agent-to-act-without-authorization/180541) and [We gave AI a trust we never gave people — The third axis, after capability and permission](https://discuss.huggingface.co/t/we-gave-ai-a-trust-we-never-gave-people-the-third-axis-after-capability-and-permission/183807/), where a team running its own agent is cross-checking the library against its cases ([`tests/library/crosscheck/`](./tests/library/crosscheck/)).
 
