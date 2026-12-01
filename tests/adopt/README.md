@@ -179,6 +179,17 @@ model's; when it is not ready it is not run, and the user is told why; a decline
 question stays open; and the call's result tells the model what the user was asked and answered.
 `records-test.js` checks `adopt-example/records.js`, the records in a LangGraph `BaseStore`.
 
+[`demo-agent.js`](./demo-agent.js) is the middleware wired whole, as `adopt-example/README.md`
+section 5 shows it: `createAgent` with `langChainTools`, `systemPrompt` and `preflightMiddleware`, and
+`start`, `reply` and `cancel` around it. It is not one of the files an adopter keeps. `adopt-test.js`
+and `trial-real-model.js` run on it. From a terminal, with your model connected in `connect.js`:
+
+```
+MODEL=anthropic:<model-name> node demo-agent.js "Set up the pickup for LST-2291, 2pm this Saturday, Hongdae station lockers."
+```
+
+It prints each question and reads your answer as one line.
+
 The validator and LangGraph are installed in `adopt-example/` (pinned: ajv 8.20.0,
 ajv-formats 3.0.1, @langchain/langgraph 1.5.2, @langchain/core 1.2.20, zod 4.6.7, langchain 1.5.19,
 @langchain/mcp-adapters 2.0.3). The library still has none.
