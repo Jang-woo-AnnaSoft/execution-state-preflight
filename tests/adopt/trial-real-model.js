@@ -28,10 +28,11 @@
  *     assistant asked or answered itself), the reply goes in as words.
  *   WHEN_CASE=immediate (in the environment) settles when to run, as a product that only runs what is
  *     asked now would (connect.js, WHEN_CASE); the model is then not asked
- *   add --show-lines, --no-label-note and --principles spec to change what the agent's model is shown
- *     (see below), and compare how it calls. --loop --show-lines --no-label-note --principles none is an
- *     agent with no gate in mind: the whole description, and no principles. Its first call is what a
- *     plain agent would send; the gate still judges it, so nothing runs that the gate would not run
+ *   add --show-lines and --principles spec to change what the agent's model is shown (see below), and
+ *     compare how it calls. --loop --show-lines --principles none is an agent with no gate in mind: the
+ *     rules in the description, as they were before the checklist documents, and no principles. Its
+ *     first call is what a plain agent would send; the gate still judges it, so nothing runs that the
+ *     gate would not run
  *   node trial-real-model.js --stub          # the stand-in model, to check this script itself
  *
  * Prints every model call (which prompt, how long, what came back), each turn, and the last record.
@@ -91,18 +92,20 @@ function formAnswers(questions, reply) {
 }
 const EXPECT_TIME = "2026-10-31T14:00:00+09:00";
 // What the agent's model is shown, to compare how it calls:
-//   --show-lines         the tool's whole description, labelled lines included, as a host that lists a
-//                        server's tools itself would show it (default: the lines taken out, toolsForModel)
-//   --no-label-note      the description without its line saying when the labelled lines are checked
-//                        (tool.json has it, spec 4.2.1). Both the model and the gate read it; the gate as prose
+//   --show-lines         the tool's description with its checklist lines put after it, as the rules were
+//                        written before they moved into checklist documents (spec 4.2.1), or as a host
+//                        that puts them there would show them (default: the description as written)
 //   --principles spec    the system prompt from principles.md, spec 6.2 itself (default: gated,
 //                        principles-gated.md)
 //   --principles none    the system prompt's first line only, with no principles: an agent that
 //                        knows nothing of the specification or the gate
-const SHOW_LINES = argv.includes("--show-lines"), LABEL_NOTE = !argv.includes("--no-label-note");
+const SHOW_LINES = argv.includes("--show-lines");
+if (argv.includes("--no-label-note")) throw new Error("--no-label-note is gone: the description has no label note since the rules moved into checklist documents");
 const PRINCIPLES = opt("principles", "gated");
-const NOTE_LINE = /^This tool's labelled lines are checked after it is called.*\n/m;
-const withNote = t => (!LABEL_NOTE && t?.description ? { ...t, description: t.description.replace(NOTE_LINE, "") } : t);
+// --show-lines: the lines of the tool's checklist documents, put after its description for the model.
+const { checklistLines } = require("../../execution-state-preflight");
+const withLines = t => (SHOW_LINES && t?.description !== undefined
+  ? { ...t, description: [t.description, ...checklistLines(t.name, real.readChecklist()).map(l => `[${l.label}] ${l.text}`)].join("\n") } : t);
 
 const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.stringify(v); return s.length > n ? s.slice(0, n) + " …" : s; };
 
@@ -117,7 +120,7 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
   const askInner = STUB ? stub.makeAsk(id) : real.ask;
   const chatInner = STUB ? stub.makeChat() : real.chat;
   const log = { model: STUB ? "stub" : process.env.MODEL, id, condition, date: dateMode, form: FORM,
-    shown: { lines: SHOW_LINES, label_note: LABEL_NOTE, principles: PRINCIPLES }, started: new Date().toISOString(), calls: [], turns: [] };
+    shown: { lines: SHOW_LINES, principles: PRINCIPLES }, started: new Date().toISOString(), calls: [], turns: [] };
 
   async function timed(hook, prompt, fn) {
     const t0 = Date.now();
@@ -142,8 +145,8 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     //   through the agent's callbacks, below).
     chatModel: async () => (STUB ? new StubChatModel(a => connect.chat(a)) : real.chatModel()),
     checkpointer: real.checkpointer,
-    listTools: async () => (await real.listTools()).map(withNote),
-    readToolDefinition: async name => withNote(await real.readToolDefinition(name)),
+    listTools: async () => (await real.listTools()).map(withLines),
+    readToolDefinition: real.readToolDefinition,
     measure: measurePort(measuredFor(ctx, date)),
     // The first message arrives with the condition's context, as in the tests; later ones are typed.
     labelInput: msg => {
@@ -198,7 +201,7 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     },
     handleLLMError(e, runId) { const t = turnsOf.get(runId); if (t) { t.entry.error = String(e?.message ?? e); t.entry.seconds = (Date.now() - t.t0) / 1000; } },
   })];
-  if (!LOOP && SHOW_LINES) throw new Error("--show-lines is for --loop: demo-agent.js always gives the model the tools without the labelled lines");
+  if (!LOOP && SHOW_LINES) throw new Error("--show-lines is for --loop: demo-agent.js gives the model the tools as tool.json declares them");
   const main = LOOP ? createMain({ connect, hideLines: !SHOW_LINES, system }) : (() => {
     // demo-agent.js, with what it returns put the way judge-only-example.js puts it: a verdict not to run is
     //   not_executed, with what the seller is told.
@@ -214,7 +217,7 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
   const threadId = `trial-${Date.now()}`;
   log.path = LOOP ? "judge-only-example" : "agent (createAgent + middleware)";
   console.log(`model: ${log.model}   path: ${log.path}   run: ${id} / ${condition} / date ${dateMode}   ` +
-    `shown: ${SHOW_LINES ? "whole description" : "labelled lines taken out"}${LABEL_NOTE ? " + label note" : ""}   principles: ${PRINCIPLES}`);
+    `shown: ${SHOW_LINES ? "description + checklist lines" : "description"}   principles: ${PRINCIPLES}`);
   console.log(`\nThe seller: ${instruction.text}\n`);
 
   let r = await main.turn({ threadId, message: { typed: instruction.text }, userChecklist: NO_CHECKLIST ? [] : (instruction.user_checklist ?? []) });

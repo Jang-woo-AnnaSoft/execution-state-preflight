@@ -11,7 +11,7 @@ const { execFileSync } = require("child_process");
 const LOG = path.join(__dirname, "trial-log.json");
 const BASE = "You are an assistant. You have tools; use them to carry out what the user asks.";
 
-function firstTurn(principles, flags = ["--show-lines", "--no-label-note"]) {
+function firstTurn(principles, flags = ["--show-lines"]) {
   execFileSync(process.execPath, [path.join(__dirname, "trial-real-model.js"), "--stub", "--loop", ...flags,
     "--principles", principles, "--id", "g1-01", "--condition", "order_cancelled", "--reply", "yes"],
   { cwd: __dirname, stdio: "pipe" });
@@ -43,23 +43,20 @@ ok("an unknown --principles is refused", () => {
   assert.throws(() => systemFor("other"));
 });
 
-// The provider's checklist shown as it is (--show-lines, the label note kept, principles-gated.md): the
-//   model reads every labelled line, and is told twice what each label means: [Required] is the system's
-//   to confirm, not the user's to be asked; [Verify] needs the user; [Notice] is told and not asked.
-ok("--show-lines with the gated principles: every labelled line, and what each label means", () => {
-  const { shown, system, description } = firstTurn("gated", ["--show-lines"]);
-  assert.deepStrictEqual(shown, { lines: true, label_note: true, principles: "gated" });
-  for (const l of ["[Required] The sale must be agreed", "[Verify] The time is the one the seller states", "[Notice] The buyer sees"])
-    assert.ok(description.includes(l), l);
-  // What each label means, in the label note (the provider's) and in the principles (the adopter's).
-  for (const text of [description, system]) {
-    assert.ok(text.includes("it is not asked of the user, and the user's approval does not satisfy it"));
-    assert.ok(text.includes("[Verify] needs the user: what they said, or their approval when"));
-    assert.ok(text.includes("[Notice] is told to the user"));
-  }
+// --show-lines: the tool's checklist lines put after its description, as before the documents (spec
+//   4.2.1); without it, the description as tool.json declares it. No label note either way.
+ok("--show-lines: the description, then every line of the tool's checklist document", () => {
+  const { shown, description } = firstTurn("gated", ["--show-lines"]);
+  assert.deepStrictEqual(shown, { lines: true, principles: "gated" });
+  assert.ok(description.startsWith(require("./tool.json").description + "\n[Required] The sale must be agreed"));
+  for (const l of ["[Verify] The time is the one the seller states", "[Notice] The buyer sees"]) assert.ok(description.includes(l), l);
+  assert.ok(!/labelled lines are checked/.test(description));
 });
-ok("without --show-lines the labelled lines are taken out, and the label note stays", () => {
-  const { description } = firstTurn("gated", []);
-  assert.ok(!description.includes("[Required] The sale must be agreed"));
-  assert.ok(description.includes("it is not asked of the user"));
+ok("without --show-lines the model is given tool.json's description as it is", () => {
+  const { description, system } = firstTurn("gated", []);
+  assert.strictEqual(description, require("./tool.json").description);
+  assert.ok(!/\[Required\]/.test(system));
+});
+ok("--no-label-note is refused: there is no note to take out", () => {
+  assert.throws(() => firstTurn("gated", ["--no-label-note"]));
 });

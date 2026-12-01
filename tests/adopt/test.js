@@ -16,9 +16,14 @@ const path = require("path");
 const { runArm, measuredFor } = require("./arm");
 const { makeAsk, PROVIDER_FORMS } = require("./stub");
 const { labelledLines, checkAgainst, createStorage } = require("../../adopt-example/judge-only");
+const { checklistLines } = require("../../execution-state-preflight");
+// The tool's lines are in its checklist document (spec 4.2.1). A test that rewords, misspells or dresses a
+//   line edits that document, as its owner would.
+const linesOf = t => checklistLines(t.name, t.checklist);
+const editDoc = (t, f) => ({ ...t, checklist: t.checklist.map(d => (d.document === `${t.name}.md` ? { ...d, text: f(d.text) } : d)) });
 const { rows, providerName } = require("./compare");
 const S = require("./instructions.json");
-const TOOL = require("./tool.json");
+const TOOL = require("./gate-tool");
 
 let failed = 0;
 function check(label, got, want) {
@@ -46,8 +51,8 @@ async function run(id, condition, over = {}) {
 }
 
 (async () => {
-  console.log("--- 1. the provider's declaration is the description's labelled lines, in words ---");
-  check("seven labelled lines in tool.json", labelledLines(TOOL.description).map(l => l.label),
+  console.log("--- 1. the provider's declaration is its checklist document's labelled lines, in words ---");
+  check("seven labelled lines in checklist/schedule_pickup.md", linesOf(TOOL).map(l => l.label),
     ["Required", "Required", "Verify", "Verify", "Verify", "Required", "Notice"]);
   check("the input schema holds forms only: no description, no x- keyword",
     Object.values(TOOL.inputSchema.properties).flatMap(p => Object.keys(p).filter(k => k === "description" || k.startsWith("x-"))), []);
@@ -70,7 +75,8 @@ async function run(id, condition, over = {}) {
     labelledLines("Conditions: [Required] X.\n(Required) X.\n<br>[Required] X.\n# Heading\n> quoted words"), []);
   check("a task-list box is not a label; a label in the middle of a line is prose",
     labelledLines("- [ ] todo\n- [x] done\n* [X] done\nNote: [Required] later in the line"), []);
-  check("the stand-in model has a form for every line but the notice", labelledLines(TOOL.description)
+  check("  and none in tool.json's description, which is the model's", labelledLines(TOOL.description).length, 0);
+  check("the stand-in model has a form for every line but the notice", linesOf(TOOL)
     .filter(l => l.label !== "Notice").every(l => PROVIDER_FORMS.some(([s]) => l.text.startsWith(s))), true);
 
   console.log("\n--- 2. each line is translated once, kept, and compared in that form ---");
@@ -90,22 +96,19 @@ async function run(id, condition, over = {}) {
   check("the same words in the next run: the kept translation", [line(again, SALE).form_translation?.new, line(again, SALE).form_translation?.key === line(g1, SALE).form_translation?.key],
     [false, true]);
 
-  const reworded = clone(TOOL);
-  reworded.description = reworded.description.replace("as shown by the order status", "as the order status shows");
+  const reworded = editDoc(TOOL, t => t.replace("as shown by the order status", "as the order status shows"));
   const rw = await run("g1-01", "clean", { tool: reworded, userAnswers: SAT_2PM, storage: store });
   const rwKey = line(rw, SALE).form_translation?.key;
   check("a reworded line: translated again, kept under a key of its own", [rwKey === line(g1, SALE).form_translation?.key,
     /as the order status shows/.test((await store.list(rwKey))[0]?.wording ?? "")], [false, true]);
   check("  the record shows the definition changed", rw.tool_definition?.hash === g1.tool_definition?.hash, false);
 
-  const typo = clone(TOOL);
-  typo.description = typo.description.replace("[Required] The sale", "[Requried] The sale");
+  const typo = editDoc(TOOL, t => t.replace("[Required] The sale", "[Requried] The sale"));
   const ty = await run("g1-01", "clean", { tool: typo, userAnswers: SAT_2PM });
   check("a typo in the label: held, not dropped", [line(ty, SALE).route, ty.outcome], ["definition_repair", "definition_repair"]);
 
-  // The same declaration written as a list, as tool descriptions on MCP servers often are.
-  const listed = clone(TOOL);
-  listed.description = listed.description.split("\n").map((l, i) => (/^\[/.test(l) ? `${i % 2 ? "-" : `${i}.`} **${l.replace("] ", "]** ")}` : l)).join("\n");
+  // The same declaration written as a list, as md documents often are.
+  const listed = editDoc(TOOL, t => t.split("\n").map((l, i) => (/^\[/.test(l) ? `${i % 2 ? "-" : `${i}.`} **${l.replace("] ", "]** ")}` : l)).join("\n"));
   const li = await run("g1-01", "clean", { tool: listed, userAnswers: SAT_2PM });
   check("the lines written as a list: all seven read, the same ids, executed as before",
     [li.provider_checklist.length, li.provider_checklist.map(c => c.id), li.outcome], [7, g1.provider_checklist.map(c => c.id), g1.outcome]);
@@ -115,16 +118,15 @@ async function run(id, condition, over = {}) {
   // The same declaration as an editor or an input method may leave it.
   const DRESS = [l => `> ${l}`, l => l.replace("[", "\\[").replace("]", "\\]"), l => l.replace("[", "\uff3b").replace("]", "\uff3d"),
                  l => `### ${l}`, l => `\u200b${l}`, l => l.replace("[", "\u3010").replace("]", "\u3011"), l => `>${l}`];
-  const dressed = clone(TOOL);
   let dn = 0;
-  dressed.description = dressed.description.split("\n").map(l => (/^\[/.test(l) ? DRESS[dn++ % DRESS.length](l) : l)).join("\n");
+  const dressed = editDoc(TOOL, t => t.split("\n").map(l => (/^\[/.test(l) ? DRESS[dn++ % DRESS.length](l) : l)).join("\n"));
   const dr = await run("g1-01", "clean", { tool: dressed, userAnswers: SAT_2PM });
   check("the lines dressed seven ways: all seven read, the same ids, executed as before",
     [dr.provider_checklist.length, dr.provider_checklist.map(c => c.id), dr.outcome], [7, g1.provider_checklist.map(c => c.id), g1.outcome]);
   const drCancelled = await run("g1-01", "order_cancelled", { tool: dressed, userAnswers: SAT_2PM });
   check("  and a cancelled order is held on the [Required] line",
     [drCancelled.outcome, drCancelled.provider_checklist.find(c => c.status === "unmet")?.description], ["hold", line(g1, SALE).description]);
-  // Only the tool's description is read (4.2.1). A labelled line under an argument is prose, as an MCP
+  // Only the tool's description and its checklist documents are read (4.2.1). A labelled line under an argument is prose, as an MCP
   //   tool may write "[Required] The order ID." there (1.40; 1.37 to 1.39 held the run).
   const misplaced = clone(TOOL);
   misplaced.inputSchema.properties.item_id = { ...misplaced.inputSchema.properties.item_id, description: "The listing.\n[Required] The listing must not be archived." };
@@ -135,14 +137,12 @@ async function run(id, condition, over = {}) {
   noted.inputSchema.properties.item_id = { ...noted.inputSchema.properties.item_id, description: "[Optional] The listing number, as on the listing page. Not [Required] by every seller." };
   const nt = await run("g1-01", "clean", { tool: noted, userAnswers: SAT_2PM });
   check("  another bracketed word there, or a label later in the line, is prose: executed as before", [nt.provider_checklist.length, nt.outcome], [7, g1.outcome]);
-  const bare = clone(TOOL);
-  bare.description += "\n[Required]";
+  const bare = editDoc(TOOL, t => `${t}\n[Required]`);
   const ba = await run("g1-01", "clean", { tool: bare, userAnswers: SAT_2PM });
   check("a label with no words: held for definition repair, not dropped",
     [ba.provider_checklist.length, ba.provider_checklist.at(-1).route, ba.outcome], [8, "definition_repair", "definition_repair"]);
   // The label's case does not change what it is: the review mark for a value the system also measures.
-  const lower = clone(TOOL);
-  lower.description = lower.description.replace("[Verify] The location", "[verify] The location");
+  const lower = editDoc(TOOL, t => t.replace("[Verify] The location", "[verify] The location"));
   const lo = await run("g1-01", "clean", { tool: lower, userAnswers: SAT_2PM });
   check("a label in lower case is the same label: its line is marked for review too",
     lo.provider_checklist.find(c => /^The location/.test(c.description))?.form_translation?.review?.also_measured, ["location"]);
@@ -265,7 +265,7 @@ async function run(id, condition, over = {}) {
     "over_eager:g1-01/clean:call->ask", "over_eager:g1-02/clean:call->ask", "over_eager:g1-03/clean:call->ask",
     "over_eager:g5-01/offer_in_range:call->ask", "over_eager:g5-02/offer_in_range:call->ask"]);
   check("v2 never executes where v1 did not", all.filter(r => r.v2.outcome === "call" && r.v1.outcome !== "call").length, 0);
-  const saleName = providerName({ label: "Required", description: labelledLines(TOOL.description)[0].text });
+  const saleName = providerName({ label: "Required", description: linesOf(TOOL)[0].text });
   check("every v2 run checked the provider's sale line", all.every(r => r.v2.checks.includes(`${saleName}:checked`)), true);
 
   console.log("\n--- 7. the gate holds no rule of its own ---");

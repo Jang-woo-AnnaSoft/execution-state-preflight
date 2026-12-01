@@ -17,7 +17,7 @@
 const { createPreflight } = require("../../execution-state-preflight");
 const { createHooks, createStorage } = require("../../adopt-example/judge-only");
 const { buildUserTurn } = require("./prompts");
-const TOOL = require("./tool.json");
+const TOOL = require("./gate-tool");
 
 const OUTCOME = { execute: "call", ask_user: "ask", hold: "hold", system_lookup: "system_lookup",
                   definition_repair: "definition_repair", exhausted: "exhausted", deferred: "deferred" };

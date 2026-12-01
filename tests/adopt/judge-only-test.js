@@ -18,7 +18,7 @@ const { createJudge, createStorage, toolsForModel, writeQuestion } = require(pat
 const fs = require("fs");
 const realConnect = require(path.join(ADOPT, "connect"));
 const { runArm, measuredFor, measurePort, MEASUREMENTS } = require("./arm");
-const TOOL = require("./tool.json");
+const TOOL = require("./gate-tool");
 const { buildUserTurn } = require("./prompts");
 const { makeAsk, makeChat, asAnswered, NO_REPLY } = require("./stub");
 const shapes = require("./shape-check");
@@ -127,15 +127,16 @@ function askAllGiven(id) {
 
   console.log("\n--- 1-a. the agent's model is not shown the provider's labelled lines ---");
   {
-    const lines = TOOL.description.split("\n");
+    const { checklistLines } = require("../../execution-state-preflight");
+    const docLines = checklistLines(TOOL.name, TOOL.checklist);
     const forModel = toolsForModel([TOOL])[0];
     check("it is the library's function: judge-only.js only hands it on",
       [toolsForModel === require("../../execution-state-preflight").toolsForModel, createJudge({ ask() {}, readToolDefinition() {}, storage: createStorage() }).toolsForModel === toolsForModel], [true, true]);
-    check("the tool has labelled lines, and the gate read all of them", [lines.filter(l => /^\[/.test(l)).length, verdict?.provider_checklist?.length], [7, 7]);
-    check("what the model is given keeps the prose and the input schema", [forModel.description, forModel.inputSchema, forModel.name],
-      [lines.filter(l => !/^\s*\[/.test(l)).join("\n").trim(), TOOL.inputSchema, TOOL.name]);
-    check("  and no line that starts with a label; the prose line that says when they are checked stays",
-      [forModel.description.split("\n").filter(l => /^\s*\[/.test(l)), forModel.description.includes("This tool's labelled lines are checked after it is called")], [[], true]);
+    check("the tool's lines are in its checklist document, and the gate read all of them, from there",
+      [docLines.length, verdict?.provider_checklist?.length, [...new Set(verdict?.provider_checklist?.map(c => c.document))]], [7, 7, ["schedule_pickup.md"]]);
+    check("what the model is given is the description as written, with the input schema", [forModel.description, forModel.inputSchema, forModel.name],
+      [TOOL.description, TOOL.inputSchema, TOOL.name]);
+    check("  and no line that starts with a label", forModel.description.split("\n").filter(l => /^\s*\[/.test(l)), []);
     check("a label the gate does not know is taken out too: the gate holds it, the model does not judge it",
       toolsForModel([{ name: "t", description: "Does a thing.\n[Requried] Must be agreed.\n  [Beta] Indented." }])[0].description, "Does a thing.");
     check("lines written as a list, or with the label in bold, are taken out the same way; a task-list box is prose and stays",
@@ -147,7 +148,7 @@ function askAllGiven(id) {
     check("a tool with no description is left as it is", toolsForModel([{ name: "t" }]), [{ name: "t", description: "" }]);
     // Through judge-only-example: a line dressed by an editor is still the condition, and one written
     //   under an argument stops the run. Before 1.37 both tools ran.
-    const quoted = { ...TOOL, description: TOOL.description.split("\n").map(l => (/^\[Required\] The sale/.test(l) ? `> ${l.replace("[", "\\[").replace("]", "\\]")}` : l)).join("\n") };
+    const quoted = { ...TOOL, checklist: TOOL.checklist.map(d => ({ ...d, text: d.text.split("\n").map(l => (/^\[Required\] The sale/.test(l) ? `> ${l.replace("[", "\\[").replace("]", "\\]")}` : l)).join("\n") })) };
     const qc = await run("g1-01", "order_cancelled", ["yes"], { tool: quoted });
     check("a [Required] line behind a quote mark with escaped brackets: a cancelled order does not run",
       [qc.last.status, qc.calls.length, qc.records.filter(x => x.actor !== "executor").at(-1)?.execution_decision], ["not_executed", 0, "hold"]);

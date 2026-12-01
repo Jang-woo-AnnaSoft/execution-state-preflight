@@ -16,7 +16,7 @@ const { preflightMiddleware, segmentsFor } = middleware;
 const { createStorage } = require(path.join(ADOPT, "judge-only"));
 const realConnect = require(path.join(ADOPT, "connect"));
 const { measuredFor, measurePort, MEASUREMENTS } = require("./arm");
-const TOOL = require("./tool.json");
+const TOOL = require("./gate-tool");
 const { buildUserTurn } = require("./prompts");
 const { makeAsk } = require("./stub");
 const shapes = require("./shape-check");
@@ -235,12 +235,12 @@ const count = (list, hook) => list.filter(h => h === hook).length;
   {
     check("middleware.js gives langChainTools and systemPrompt", [typeof middleware.langChainTools, typeof middleware.systemPrompt], ["function", "function"]);
     check("  systemPrompt is judge-only-example.js's, principles-gated.md by default",
-      [middleware.systemPrompt() === require(path.join(ADOPT, "judge-only-example")).systemPrompt(), /\[Required\] must hold/.test(middleware.systemPrompt())], [true, true]);
+      [middleware.systemPrompt() === require(path.join(ADOPT, "judge-only-example")).systemPrompt(), /Call the tool with what the user said/.test(middleware.systemPrompt())], [true, true]);
     const results = [{ content: [{ type: "text", text: "scheduled" }] }, { inputRequired: [{ message: "which slot?" }] }, { isError: true, content: [{ type: "text", text: "slot taken" }] }];
     const fake = { listTools: async () => [TOOL], callTool: async () => results.shift() };
     const [lc] = await middleware.langChainTools(fake);
-    check("  langChainTools: the tool by its name, without the labelled lines, with the label note",
-      [lc.name, /\[Required\] The sale must be agreed/.test(lc.description), /it is not asked of the user/.test(lc.description)], [TOOL.name, false, true]);
+    check("  langChainTools: the tool by its name and description; nothing of its checklist documents",
+      [lc.name, lc.description, /\[Required\]|The sale must be agreed/.test(lc.description)], [TOOL.name, TOOL.description, false]);
     const args = { item_id: "LST-2291", time: SAT_2PM, location: "Hongdae station lockers", buyer_contact: "in-app chat (@kim_2291)" };
     const kindOf = async () => { try { return await lc.invoke(args); } catch (e) { return `${e.kind}: ${e.message}`; } };
     check("  a result is text; more input asked, or a reported failure, is an error of its kind",

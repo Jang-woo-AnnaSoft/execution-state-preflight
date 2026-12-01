@@ -20,7 +20,7 @@ const { createAgent, systemPrompt } = require("./demo-agent");
 const { StubChatModel } = require("./stub-chat-model");
 const realConnect = require(path.join(ADOPT, "connect"));
 const { runArm, measuredFor, measurePort, MEASUREMENTS } = require("./arm");
-const TOOL = require("./tool.json");
+const TOOL = require("./gate-tool");
 const { buildUserTurn } = require("./prompts");
 const { makeAsk, makeChat } = require("./stub");
 const shapes = require("./shape-check");
@@ -103,7 +103,9 @@ function askAllGiven(id) {
 (async () => {
   console.log("--- 1. the folder holds only what an adopter keeps ---");
   const files = fs.readdirSync(ADOPT).filter(f => f !== "node_modules").sort();
-  check("adopt-example files", files, ["README.md", "connect.js", "judge-only-example.js", "judge-only.js", "middleware.js", "package-lock.json", "package.json", "principles-gated.md", "principles.md", "records.js", "tool.json"]);
+  check("adopt-example files", files, ["README.md", "checklist", "connect.js", "judge-only-example.js", "judge-only.js", "middleware.js", "package-lock.json", "package.json", "principles-gated.md", "principles.md", "records.js", "tool.json"]);
+  check("  checklist/ holds the tool's rules, one document named after it",
+    fs.readdirSync(path.join(ADOPT, "checklist")).sort(), ["schedule_pickup.md"]);
   // tool.json is the declaration the agent reads by default, an MCP tool definition: it must be the tool the tests run.
   const declared = JSON.parse(fs.readFileSync(path.join(ADOPT, "tool.json"), "utf8"));
   check("  tool.json is the tool the tests run: an MCP tool definition, the same name, description, input schema",
@@ -132,7 +134,10 @@ function askAllGiven(id) {
     const prior = process.env.TOOLS_FILE;
     delete process.env.TOOLS_FILE;
     const listed = await realConnect.listTools();
-    check("by default the tools are read from tool.json, beside connect.js", [listed.length, JSON.stringify(listed[0]) === JSON.stringify(TOOL)], [1, true]);
+    check("by default the tools are read from tool.json, beside connect.js", [listed.length, JSON.stringify(listed[0]) === JSON.stringify(require("./tool.json"))], [1, true]);
+    const forGate = await realConnect.readToolDefinition(TOOL.name);
+    check("  the list (what the model is given) carries no checklist; the gate's definition carries the documents",
+      [listed[0].checklist, forGate.checklist.map(d => d.document)], [undefined, ["schedule_pickup.md"]]);
     const shipped = await run("g4-01", "clean", { readToolDefinition: realConnect.readToolDefinition, measure: realConnect.measure });
     const verdictRecord = (await shipped.store.list(shipped.key)).filter(r => r.actor === "gate" && r.provider_checklist).at(-1);
     const measuredLines = (verdictRecord?.provider_checklist ?? []).filter(c => c.compare?.source === "measured_data");
@@ -153,14 +158,27 @@ function askAllGiven(id) {
     check("the gate reads tool.json: asks, the seller says yes, executes", [fromFile.first.status, fromFile.last.status, fromFile.calls[0]?.args.time],
       ["waiting", "executed", SAT_2PM]);
     const edited = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "tools-")), "tool.json");
-    fs.writeFileSync(edited, fs.readFileSync(path.join(ADOPT, "tool.json"), "utf8").replace("It is one moment.", "It is one moment, in the seller's time zone."));
+    fs.writeFileSync(edited, fs.readFileSync(path.join(ADOPT, "tool.json"), "utf8").replace("The buyer sees it at once.", "The buyer sees it at once, in the app."));
     process.env.TOOLS_FILE = edited;
     const changed = await run("g1-01", "clean", { readToolDefinition: realConnect.readToolDefinition });
     const hashOf = async r => (await r.store.list(`user:schedule_pickup:t${thread}`)).find(x => x.tool_definition)?.tool_definition?.hash;
     const hChanged = await hashOf(changed);
     delete process.env.TOOLS_FILE;
     const same = await run("g1-01", "clean", { readToolDefinition: realConnect.readToolDefinition });
-    check("TOOLS_FILE points elsewhere: that declaration is read, and the record shows the change", hChanged !== await hashOf(same), true);
+    const hSame = await hashOf(same);
+    check("TOOLS_FILE points elsewhere: that declaration is read, and the record shows the change", hChanged !== hSame, true);
+    const docs = fs.mkdtempSync(path.join(os.tmpdir(), "checklist-"));
+    fs.writeFileSync(path.join(docs, "schedule_pickup.md"), fs.readFileSync(path.join(ADOPT, "checklist", "schedule_pickup.md"), "utf8")
+      .replace("It is one moment.", "It is one moment, in the seller's time zone."));
+    fs.writeFileSync(path.join(docs, "company.md"), "# schedule_pickup\n[Notice] Pickups are logged by the company.\n");
+    process.env.CHECKLIST_DIR = docs;
+    const reworded = await run("g1-01", "clean", { readToolDefinition: realConnect.readToolDefinition });
+    const recOf = async r => (await r.store.list(`user:schedule_pickup:t${thread}`)).find(x => x.tool_definition);
+    const rw = await recOf(reworded);
+    delete process.env.CHECKLIST_DIR;
+    check("CHECKLIST_DIR points elsewhere: its documents are read, the record shows the change and names them",
+      [rw?.tool_definition?.hash !== hSame, rw?.tool_definition?.documents, rw?.provider_checklist?.find(c => c.document === "company.md")?.label],
+      [true, ["company.md", "schedule_pickup.md"], "Notice"]);
     const refuses = t => { try { realConnect.readToolFile(t); return "read"; } catch { return "refused"; } };
     check("a file that is not a tool definition is not read", [refuses("# nothing"), refuses('{"name": "x"}'), refuses(JSON.stringify(TOOL))], ["refused", "refused", "read"]);
     if (prior !== undefined) process.env.TOOLS_FILE = prior;
