@@ -263,7 +263,7 @@ This file is the overview. **The specification is the standard; the adopt exampl
 | **The standard** | |
 | [**The specification**](./spec.en.md) · [ko](./spec.ko.md) | What counts as confirmed, who judges, what is recorded. The problems this works through are §2; the three checklists are §4; the slot states and sources are §5 |
 | **Applying it** | |
-| [**Adopt example**](./adopt-example/) | **Start here.** The files you keep to use this, when you build the agent and its tools together: your declaration of each tool (the rules in words), the connections to your own model, tools and data, and the gate as LangChain `createAgent` middleware (`middleware.js`). The gate judges and records (`judge-only.js`), and the tool runs from the record. A whole agent to run is there (`agent.js`), the same for an agent with a loop of its own (`judge-only-example.js`), and the MCP server connection as comments |
+| [**Adopt example**](./adopt-example/) | **Start here.** The files you keep to use this, when you build the agent and its tools together: your declaration of each tool (the rules in words), the connections to your own model, tools and data, and the gate as LangChain `createAgent` middleware (`middleware.js`). The gate judges and records (`judge-only.js`), and the tool runs from the record. An agent with a loop of its own starts from `judge-only-example.js`, and the MCP server connection is there as comments |
 | **The library** ([`execution-state-preflight.js`](./execution-state-preflight.js)) | What the adopt example runs: one file, no dependencies. Hook contracts, the record shape, and where it departs from the specification are in the source comments, beside the code they describe. **Pre-release:** being tested against real models; the API may still change |
 | **Checking it** | |
 | [**Tests**](./tests/) | The library's tests and the adopt example's, with stand-in models (`npm run check`); one run with a real model; the harness and raw results of the case report's repeated runs |
@@ -284,10 +284,11 @@ Start from [`adopt-example/`](./adopt-example/), with the library next to it.
 ```js
 const { createAgent } = require("langchain");
 const { MemorySaver, Command } = require("@langchain/langgraph");
-const { preflightMiddleware, humanMessage } = require("./middleware");
+const { preflightMiddleware, humanMessage, langChainTools, systemPrompt } = require("./middleware");
 const connect = require("./connect");
 
-const agent = createAgent({ model, tools, checkpointer: new MemorySaver(), middleware: [preflightMiddleware({ connect })] });
+const agent = createAgent({ model: await connect.chatModel(), tools: await langChainTools(connect), systemPrompt: systemPrompt(),
+                            checkpointer: new MemorySaver(), middleware: [preflightMiddleware({ connect })] });
 const config = { configurable: { thread_id: "conversation-1" } };    // one per conversation
 
 let state = await agent.invoke({ messages: [humanMessage(connect.labelInput({ typed }))] }, config);
@@ -298,7 +299,7 @@ if (asked) {
 }
 ```
 
-[`agent.js`](./adopt-example/agent.js) wires this whole, with your tools from `tool.json`. An agent with a loop of its own uses the gate directly instead ([`judge-only-example.js`](./adopt-example/judge-only-example.js)).
+`langChainTools` gives the model your tools from `tool.json`, and `systemPrompt` the principles it needs with a gate. An agent with a loop of its own uses the gate directly instead ([`judge-only-example.js`](./adopt-example/judge-only-example.js)).
 
 To watch a whole run first, with stand-in models and no API key:
 
@@ -319,7 +320,8 @@ cd adopt-example
 npm install
 npm install --no-save @langchain/anthropic@1.5.13   # or your provider's package
 export ANTHROPIC_API_KEY=...                        # the provider's package reads its key from the environment
-MODEL=anthropic:<model-name> node agent.js "Set up the pickup for LST-2291, 2pm this Saturday, Hongdae station lockers."
+cd ../tests/adopt                                   # the tests' demonstration: the lines above, wired whole
+MODEL=anthropic:<model-name> node demo-agent.js "Set up the pickup for LST-2291, 2pm this Saturday, Hongdae station lockers."
 ```
 
 As shipped, nothing is connected: the `[Required]` lines are unverified, and nothing runs. The run asks
