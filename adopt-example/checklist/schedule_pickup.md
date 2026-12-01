@@ -1,5 +1,7 @@
 # schedule_pickup
 
+One rule per line, starting with its label. Blank lines and lines like this one are not read.
+
 [Required] The sale must be agreed, as shown by the order status. Only the status "agreed" means agreed.
 
 [Required] The listing must be the seller's own, as shown by the listing's owner on the platform.
