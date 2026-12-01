@@ -61,18 +61,6 @@ So after an incident, only explanations like these are left: "The model misjudge
 
 How far the model may judge was never set, so there is no line from which to say where it went wrong.
 
-## One case
-
-In the reported Meta Muse case, with "Allow Always" on, Muse agreed in the seller's name to the buyer's proposed 8 to 10 p.m., and the buyer came to the seller's building while the seller was out ([case report](./case-muse-marketplace.en.md)).
-
-The permission was there, the format was right, no policy was broken. One thing was missing: the seller had not set that time.
-
-Such incidents are often classed as "the model misjudged". The precise question is this: **whose part was it to set the time?**
-
-Everyday requests leave blanks the same way. "Send this to the team lead tomorrow morning" does not say which team lead, or what time; when the model guesses wrong, it is called the user's vague instruction. Which blanks belong to whom is in [the essay's appendix](./model-reasons-agent-executes.en.md#blanks-that-are-called-user-error).
-
-Agents often do not stop when refused. They ask again in other words, or take another route to the same result ([examples](./model-reasons-agent-executes.en.md#a-block-taken-as-a-problem-to-solve)).
-
 ## People and models speak differently
 
 An agent is usually designed as "run it if the input is exact, block the rest". But a model has been rewarded for finishing tasks, so it takes a block as a failure. It replaces an inexact input with a plausible value, and when that is blocked too, it tries another route to the same result.
@@ -260,10 +248,9 @@ This file is the overview. **The specification is the standard; the adopt exampl
 | [**Adopt example**](./adopt-example/) | **Start here.** The files you keep to use this, when you build the agent and its tools together: your declaration of each tool and its rules in checklist documents, the connections to your own model, tools and data, and the gate as LangChain `createAgent` middleware (`middleware.js`). The gate judges and records (`judge-only.js`), and the tool runs from the record. An agent with a loop of its own starts from `judge-only-example.js`, and the MCP server connection is there as comments |
 | **The library** ([`execution-state-preflight.js`](./execution-state-preflight.js)) | What the adopt example runs: one file, no dependencies. Hook contracts, the record shape, and where it departs from the specification are in the source comments, beside the code they describe. **Pre-release:** being tested against real models; the API may still change |
 | **Checking it** | |
-| [**Tests**](./tests/) | The library's tests and the adopt example's, with stand-in models (`npm run check`); one run with a real model; the harness and raw results of the case report's repeated runs |
+| [**Tests**](./tests/) | The library's tests and the adopt example's, with stand-in models (`npm run check`); one run with a real model; the harness and raw results of earlier repeated runs |
 | **Why each part is there** | |
 | [**The argument, in short**](./model-reasons-agent-executes.en.md) | Why what the model makes up must not reach execution, the two methods, and how this differs from current practice. An essay, not a guide |
-| [**A case report**](./case-muse-marketplace.en.md) | A reported incident mapped onto the checklists |
 
 ---
 
