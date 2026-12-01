@@ -94,6 +94,8 @@ It splits the judgments the model was carrying implicitly into items, and gives 
 | Whether everything is confirmed | Code that counts the unconfirmed items |
 | Whether it may run | The executing party, reading the record |
 
+The model translates the rules into a form that can be compared, asks the user, finds the answers in the user's words, and tells the user why it stopped.
+
 ## Where the gaps show
 
 This repository does not claim to judge everything on anyone's behalf. What it does is **ask "whose judgment is this?" and make the slots with no owner visible.**
@@ -190,14 +192,6 @@ Each condition goes on a labelled line of its own in a checklist document: an md
 ```
 
 `[Required]` is confirmed only from the system's own data, `[Verify]` only by the user, and `[Notice]` is told to the user and blocks nothing. A document named after a tool holds that tool's rules; `company.md` or a team's document holds rules for every tool, and the record names the document each line came from. How to write them is in [adopt example, section 1](./adopt-example/README.md#1-declare-the-tool-tooljson-and-checklist).
-
-## Who does what
-
-| | Does |
-|---|---|
-| Developer, tool provider | Writes **what** is checked, in the checklist |
-| Model | Translates the lines into a comparable form, asks the user, finds the answers in the user's words, and tells the user why it stopped |
-| System | Reads the facts from real APIs; code decides pass or fail and records it |
 
 ---
 
