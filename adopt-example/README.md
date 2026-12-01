@@ -66,7 +66,7 @@ rules are read from two places, on every run, by two readers:
   `tool(fn, { name, description, schema: inputSchema })` (`langChainTools` in `middleware.js` does it
   for each declared tool). The same file serves if you move the tool to a server later.
 - **`checklist/`, for the gate.** The rules, in md documents, one rule per line, each line starting
-  with its label. Write it like a CLAUDE.md. The model never sees it: the gate reads it, once the
+  with its label. Write it like a CLAUDE.md or AGENTS.md. The model never sees it: the gate reads it, once the
   model has called the tool (`readToolDefinition` hands it over with the definition). So a model that
   does not know the labels has none to misread as conditions to meet before it calls (spec 4.2.1).
 
