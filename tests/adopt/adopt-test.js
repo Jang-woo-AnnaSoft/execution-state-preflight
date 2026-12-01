@@ -3,12 +3,12 @@
 /**
  * Checks adopt-example/ — the files an adopter keeps — from here, so that folder holds no test files.
  *
- * agent.js runs with stand-in connections: the stub models, this folder's tool.json as what the server
+ * demo-agent.js runs with stand-in connections: the stub models, this folder's tool.json as what the server
  * serves, the same measurements and user turns as the other checks, a tool call that only records. Where
  * a check is about connect.js itself (labelInput, an unconnected measurement, no server), the real
  * function is used.
  *
- * agent.js is createAgent with middleware.js.
+ * demo-agent.js is createAgent with middleware.js.
  *
  *   npm run check
  */
@@ -16,7 +16,7 @@
 const fs = require("fs");
 const path = require("path");
 const ADOPT = path.join(__dirname, "..", "..", "adopt-example");
-const { createAgent, systemPrompt } = require(path.join(ADOPT, "agent"));
+const { createAgent, systemPrompt } = require("./demo-agent");
 const { StubChatModel } = require("./stub-chat-model");
 const realConnect = require(path.join(ADOPT, "connect"));
 const { runArm, measuredFor, measurePort, MEASUREMENTS } = require("./arm");
@@ -55,7 +55,7 @@ function standIn(id, condition, over = {}) {
       ...(over.readPreSet ? { readPreSet: over.readPreSet } : {}),
       ask: shapes.watch(over.ask ?? makeAsk(id)),
       chat: async req => { prompts.push(req.system); return makeChat()(req); },
-      // agent.js on createAgent: the same stand-in, as a LangChain chat model.
+      // demo-agent.js on createAgent: the same stand-in, as a LangChain chat model.
       async chatModel() { return new StubChatModel(a => this.chat(a)); },
       listTools: async () => [TOOL],
       readToolDefinition: over.readToolDefinition ?? (async name => [TOOL].find(t => t.name === name)),
@@ -103,7 +103,7 @@ function askAllGiven(id) {
 (async () => {
   console.log("--- 1. the folder holds only what an adopter keeps ---");
   const files = fs.readdirSync(ADOPT).filter(f => f !== "node_modules").sort();
-  check("adopt-example files", files, ["README.md", "agent.js", "connect.js", "judge-only-example.js", "judge-only.js", "middleware.js", "package-lock.json", "package.json", "principles-gated.md", "principles.md", "records.js", "tool.json"]);
+  check("adopt-example files", files, ["README.md", "connect.js", "judge-only-example.js", "judge-only.js", "middleware.js", "package-lock.json", "package.json", "principles-gated.md", "principles.md", "records.js", "tool.json"]);
   // tool.json is the declaration the agent reads by default, an MCP tool definition: it must be the tool the tests run.
   const declared = JSON.parse(fs.readFileSync(path.join(ADOPT, "tool.json"), "utf8"));
   check("  tool.json is the tool the tests run: an MCP tool definition, the same name, description, input schema",
@@ -380,7 +380,7 @@ function askAllGiven(id) {
   check("35 runs: the same decision", mismatched, []);
 
   // Two calls in one message, of two tools, both waiting on a question (spec 1.1: two calls, two gates). Each question is
-  //   shown, and an answer goes to the call it was given for (spec 6.3). Before, agent.js showed the first
+  //   shown, and an answer goes to the call it was given for (spec 6.3). Before, demo-agent.js showed the first
   //   question only, and its answer was handed to both calls: the second ran on a question never shown.
   console.log("\n--- the demonstration: two calls in one message, both asking ---");
   {

@@ -11,7 +11,8 @@ const path = require("path");
 const ADOPT = path.join(__dirname, "..", "..", "adopt-example");
 const { createAgent, tool, HumanMessage, FakeToolCallingModel } = require(path.join(ADOPT, "node_modules", "langchain"));
 const { MemorySaver, Command } = require(path.join(ADOPT, "node_modules", "@langchain/langgraph"));
-const { preflightMiddleware, segmentsFor } = require(path.join(ADOPT, "middleware"));
+const middleware = require(path.join(ADOPT, "middleware"));
+const { preflightMiddleware, segmentsFor } = middleware;
 const { createStorage } = require(path.join(ADOPT, "judge-only"));
 const realConnect = require(path.join(ADOPT, "connect"));
 const { measuredFor, measurePort, MEASUREMENTS } = require("./arm");
@@ -228,6 +229,23 @@ const count = (list, hook) => list.filter(h => h === hook).length;
     };
     await o.start();
     check("  a later verdict for another call is not read: it runs on its own", [o.calls.length, o.calls[0]?.time], [1, SAT_2PM]);
+  }
+
+  console.log("\n--- what the middleware gives an adopter besides itself: the tools and the system prompt ---");
+  {
+    check("middleware.js gives langChainTools and systemPrompt", [typeof middleware.langChainTools, typeof middleware.systemPrompt], ["function", "function"]);
+    check("  systemPrompt is judge-only-example.js's, principles-gated.md by default",
+      [middleware.systemPrompt() === require(path.join(ADOPT, "judge-only-example")).systemPrompt(), /\[Required\] must hold/.test(middleware.systemPrompt())], [true, true]);
+    const results = [{ content: [{ type: "text", text: "scheduled" }] }, { inputRequired: [{ message: "which slot?" }] }, { isError: true, content: [{ type: "text", text: "slot taken" }] }];
+    const fake = { listTools: async () => [TOOL], callTool: async () => results.shift() };
+    const [lc] = await middleware.langChainTools(fake);
+    check("  langChainTools: the tool by its name, without the labelled lines, with the label note",
+      [lc.name, /\[Required\] The sale must be agreed/.test(lc.description), /it is not asked of the user/.test(lc.description)], [TOOL.name, false, true]);
+    const args = { item_id: "LST-2291", time: SAT_2PM, location: "Hongdae station lockers", buyer_contact: "in-app chat (@kim_2291)" };
+    const kindOf = async () => { try { return await lc.invoke(args); } catch (e) { return `${e.kind}: ${e.message}`; } };
+    check("  a result is text; more input asked, or a reported failure, is an error of its kind",
+      [await kindOf(), await kindOf(), await kindOf()],
+      ["scheduled", "input_required: the tool asked for more input instead of completing", "tool_error: slot taken"]);
   }
 
   console.log("\n--- [ANSWER SHAPES] ---");

@@ -1035,7 +1035,7 @@ function askAllGiven(id) {
       [["ask_user", "execute", "executed"], true, true, 1]);
   }
 
-  // Several calls in one message, as agent.js takes them (spec 1.1: two calls, two gates): one instruction,
+  // Several calls in one message, as demo-agent.js takes them (spec 1.1: two calls, two gates): one instruction,
   //   two tools, each its own key. Before, the loop took the first call only: the second was neither judged
   //   nor recorded, and the model never saw it again.
   console.log("\n--- several calls in one message ---");

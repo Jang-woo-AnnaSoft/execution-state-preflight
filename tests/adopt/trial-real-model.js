@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * One run with a real model, through adopt-example/agent.js: LangChain's createAgent with the gate as its
+ * One run with a real model, through tests/adopt/demo-agent.js: LangChain's createAgent with the gate as its
  * middleware (middleware.js). --loop runs it through judge-only-example.js instead, the path the runs
  * before E2 took, to compare with them.
  *
@@ -42,7 +42,7 @@ const fs = require("fs");
 const path = require("path");
 const ADOPT = path.join(__dirname, "..", "..", "adopt-example");
 const { createMain, systemPrompt } = require(path.join(ADOPT, "judge-only-example"));
-const { createAgent } = require(path.join(ADOPT, "agent"));
+const { createAgent } = require("./demo-agent");
 const { StubChatModel } = require("./stub-chat-model");
 const { plainAgent } = require("./plain-agent");
 const { BaseCallbackHandler } = require(path.join(ADOPT, "node_modules", "@langchain/core/callbacks/base"));
@@ -138,7 +138,7 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     ask: (model, system, user, hook, shape) => timed(hook ?? "ask", { system, user }, () => askInner(model, system, user, hook, shape)),
     ...(STUB ? {} : { say: (model, system, user, hook) => timed(hook ?? "say", { system, user }, () => real.say(model, system, user, hook)) }),
     chat: a => timed("agent_chat", { system: a?.system, messages: a?.messages, tools: a?.tools }, () => chatInner(a)),
-    // agent.js: the stand-in as a LangChain chat model (timed through chat), or the real one (timed
+    // demo-agent.js: the stand-in as a LangChain chat model (timed through chat), or the real one (timed
     //   through the agent's callbacks, below).
     chatModel: async () => (STUB ? new StubChatModel(a => connect.chat(a)) : real.chatModel()),
     checkpointer: real.checkpointer,
@@ -198,9 +198,9 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     },
     handleLLMError(e, runId) { const t = turnsOf.get(runId); if (t) { t.entry.error = String(e?.message ?? e); t.entry.seconds = (Date.now() - t.t0) / 1000; } },
   })];
-  if (!LOOP && SHOW_LINES) throw new Error("--show-lines is for --loop: agent.js always gives the model the tools without the labelled lines");
+  if (!LOOP && SHOW_LINES) throw new Error("--show-lines is for --loop: demo-agent.js always gives the model the tools without the labelled lines");
   const main = LOOP ? createMain({ connect, hideLines: !SHOW_LINES, system }) : (() => {
-    // agent.js, with what it returns put the way judge-only-example.js puts it: a verdict not to run is
+    // demo-agent.js, with what it returns put the way judge-only-example.js puts it: a verdict not to run is
     //   not_executed, with what the seller is told.
     const agent = createAgent({ connect, system, callbacks });
     const norm = res => (["executed", "waiting", "replied", "call_failed", "tool_error", "several"].includes(res.status) ? res

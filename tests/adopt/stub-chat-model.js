@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * The stand-in agent model (stub.js's makeChat) as a LangChain chat model, for agent.js on createAgent.
+ * The stand-in agent model (stub.js's makeChat) as a LangChain chat model, for demo-agent.js on createAgent.
  * It is handed the same request a connect.chat gets ({ system, messages, tools }). After a tool's result
  * it answers in words, as a real model ends its turn.
  */
