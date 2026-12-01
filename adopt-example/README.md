@@ -42,9 +42,13 @@ The gate asks about the time, the stand-in user answers yes, and the tool runs.
 | [`principles-gated.md`](./principles-gated.md) | Goes into your agent's system prompt (both flows put it there). What the model needs to know when a gate judges its calls (spec 6.2, last paragraph) |
 | [`principles.md`](./principles.md) | The specification's 6.2 as prompt sentences, for a model with no gate (`systemPrompt("principles.md")`) |
 | [`judge-only.js`](./judge-only.js) | Do not edit. Gives the library its model calls and a validator; judges one tool call and writes the record |
-| [`judge-only-example.js`](./judge-only-example.js) | Read and adapt. Your agent's side: ask, judge again, read the record, execute, write the result |
+| [`judge-only-example.js`](./judge-only-example.js) | Read and adapt. Your agent's side: ask, judge again, read the record, execute, write the result. The middleware uses its `whyNotReady` (how the record is read) and `systemPrompt`: keep those two as they are |
 | [`middleware.js`](./middleware.js) | Do not edit. The same agent's side, as LangChain middleware for `createAgent` |
 | [`records.js`](./records.js) | Do not edit. The decision records in a LangGraph `BaseStore` (`connect.js` picks which one) |
+
+**Which files for which way.** With `createAgent`, copy every file here but `principles.md`, which is for a
+model with no gate. In your own loop, leave out `middleware.js` as well. Keep `judge-only-example.js` either
+way: the middleware reads the record with its `whyNotReady`.
 
 You also need the library, [`execution-state-preflight.js`](../execution-state-preflight.js): one
 file, no dependencies. Copy it next to this folder or into it.
