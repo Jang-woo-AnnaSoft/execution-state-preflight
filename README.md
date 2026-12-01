@@ -77,24 +77,11 @@ Rules go in md files, written like a CLAUDE.md or AGENTS.md. Those files are con
 | Who holds the run to them | Code | The model, which decides whether to follow | Code, before the tool runs |
 | When a rule is vague or missing | Nothing, until someone writes the code | The model fills in the rest and runs | The run stops, and the rule goes back to whoever wrote it |
 
+The model translates the rules into a form that can be compared, asks the user, finds the answers in the user's words, and tells the user why it stopped.
+
 Nothing unknown is filled in: it runs only with values found in the user's words or the system's data, or settled by asking. Failures and blocks are recorded, not hidden. A tool declared to go through the gate does not run without a verdict.
 
 **The goal is a confirmed execution; blocking is how it gets there.**
-
-## What this repository does
-
-It splits the judgments the model was carrying implicitly into items, and gives each item an owner.
-
-| Judgment | Owner |
-|---|---|
-| What the request is, and when it runs | What the user said in this request |
-| Whether this tool does it | The tool provider's declaration (what the tool does). Whether it fits the request is the model's judgment, recorded as such and not proven by code |
-| Where each value came from | A declared source: the user's words and answers, settings the user approved, system measurements |
-| Under which conditions it must not run | The provider's declared conditions, the user's limits, the adopting system's common rules |
-| Whether everything is confirmed | Code that counts the unconfirmed items |
-| Whether it may run | The executing party, reading the record |
-
-The model translates the rules into a form that can be compared, asks the user, finds the answers in the user's words, and tells the user why it stopped.
 
 ## Where the gaps show
 
