@@ -81,7 +81,7 @@ async function run(id, condition, replies = [], over = {}) {
     await keepForPrior(s.store, { execution_decision: "executed", action_key: `user:${TOOL.name}:earlier`, tool_call: { name: TOOL.name, arguments: before },
       fields: Object.entries(before).map(([name, value]) => ({ name, value, status: "known", source: "instruction", origin_source: "instruction" })) }, { userId: "user" });
   }
-  const main = createMain({ connect: s.connect, ...(over.hideLines === false ? { hideLines: false } : {}) });
+  const main = createMain({ connect: s.connect });
   const threadId = `j${++thread}`;
   const userChecklist = over.userChecklist ?? S.instructions.find(i => i.id === id).user_checklist ?? [];
   const first = await main.turn({ threadId, message: { typed: "(stand-in)" }, userChecklist });
@@ -125,7 +125,7 @@ function askAllGiven(id) {
   check("  what happened is written back: the unit's last record is executed", g1.records.at(-1)?.execution_decision, "executed");
   check("  and it is what a later run may carry values from", (await g1.store.load(g1.key))?.execution_decision, "executed");
 
-  console.log("\n--- 1-a. the agent's model is not shown the provider's labelled lines ---");
+  console.log("\n--- 1-a. the agent's model is not shown the checklist documents ---");
   {
     const { checklistLines } = require("../../execution-state-preflight");
     const docLines = checklistLines(TOOL.name, TOOL.checklist);
@@ -136,15 +136,14 @@ function askAllGiven(id) {
       [docLines.length, verdict?.provider_checklist?.length, [...new Set(verdict?.provider_checklist?.map(c => c.document))]], [7, 7, ["schedule_pickup.md"]]);
     check("what the model is given is the description as written, with the input schema", [forModel.description, forModel.inputSchema, forModel.name],
       [TOOL.description, TOOL.inputSchema, TOOL.name]);
-    check("  and no line that starts with a label", forModel.description.split("\n").filter(l => /^\s*\[/.test(l)), []);
-    check("a label the gate does not know is taken out too: the gate holds it, the model does not judge it",
-      toolsForModel([{ name: "t", description: "Does a thing.\n[Requried] Must be agreed.\n  [Beta] Indented." }])[0].description, "Does a thing.");
-    check("lines written as a list, or with the label in bold, are taken out the same way; a task-list box is prose and stays",
-      toolsForModel([{ name: "t", description: "Does a thing.\n- [Required] Must be agreed.\n1. **[Verify]** The place.\n**[Notice] Told.**\n- [x] shipped" }])[0].description,
-      "Does a thing.\n- [x] shipped");
-    check("lines behind a quote or heading mark, or with escaped or full-width brackets, are taken out too",
-      toolsForModel([{ name: "t", description: "Does a thing.\n> [Required] Must be agreed.\n### \\[Verify\\] The place.\n\uff3bNotice\uff3d Told.\nConditions: [Required] stays." }])[0].description,
-      "Does a thing.\nConditions: [Required] stays.");
+    check("  and no checklist documents", "checklist" in forModel, false);
+    const labelled = "Does a thing.\n- [Required] Must be agreed.\n> [Verify] The place.\n[Requried] Typo.";
+    check("a labelled line written in the description is given to the model as it is: prose, no condition (1.49)",
+      toolsForModel([{ name: "t", description: labelled }])[0].description, labelled);
+    check("in a document, a line dressed as a list, in bold, behind a quote or heading mark, or with escaped or full-width brackets is a line; a task-list box and a label after other words are not",
+      checklistLines("t", [{ document: "t.md", text: "- [Required] A.\n1. **[Verify]** B.\n**[Notice] C.**\n- [x] shipped\n> [Required] D.\n### \\[Verify\\] E.\n\uff3bNotice\uff3d F.\nConditions: [Required] stays.\n[Requried] G." }])
+        .map(l => `${l.label} ${l.text}`),
+      ["Required A.", "Verify B.", "Notice C.", "Required D.", "Verify E.", "Notice F.", "Requried G."]);
     check("a tool with no description is left as it is", toolsForModel([{ name: "t" }]), [{ name: "t", description: "" }]);
     // Through judge-only-example: a line dressed by an editor is still the condition, and one written
     //   under an argument stops the run. Before 1.37 both tools ran.
@@ -158,13 +157,8 @@ function askAllGiven(id) {
     check("a labelled line in an argument's description is prose: it runs as before",
       [uc.last.status, uc.calls.length], ["executed", 1]);
     const seen = g1.shown.flat().map(t => t?.description ?? "");
-    check("in the run, every list the model was given had no labelled line", [g1.shown.length > 0, seen.some(d => /^\[(Required|Verify|Notice)\]/m.test(d))], [true, false]);
-    // Where a host lists the server's tools itself, the model sees the whole description. The gate reads
-    //   the same full definition either way, so the verdict is the same.
-    const whole = await run("g1-01", "clean", ["yes"], { hideLines: false });
-    check("hideLines false: the model is given the whole description; the run judges and executes the same",
-      [whole.shown.every(l => l?.[0]?.description === TOOL.description), whole.last.status, whole.calls[0]?.args, whole.records.map(r => r.execution_decision)],
-      [true, g1.last.status, g1.calls[0]?.args, g1.records.map(r => r.execution_decision)]);
+    check("in the run, every list the model was given had the description as written and no documents",
+      [g1.shown.length > 0, g1.shown.flat().every(t => t?.description === TOOL.description && !("checklist" in t)), seen.some(d => /^\[(Required|Verify|Notice)\]/m.test(d))], [true, true, false]);
     // Whether the act the user named is what the tool does is asked without the lines too: a real model
     //   handed them judged them there, and refused the match.
     const match = g1.prompts.filter(p => p.hook === "tool_match");

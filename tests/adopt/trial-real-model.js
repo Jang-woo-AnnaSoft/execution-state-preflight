@@ -202,7 +202,7 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     handleLLMError(e, runId) { const t = turnsOf.get(runId); if (t) { t.entry.error = String(e?.message ?? e); t.entry.seconds = (Date.now() - t.t0) / 1000; } },
   })];
   if (!LOOP && SHOW_LINES) throw new Error("--show-lines is for --loop: demo-agent.js gives the model the tools as tool.json declares them");
-  const main = LOOP ? createMain({ connect, hideLines: !SHOW_LINES, system }) : (() => {
+  const main = LOOP ? createMain({ connect, system }) : (() => {
     // demo-agent.js, with what it returns put the way judge-only-example.js puts it: a verdict not to run is
     //   not_executed, with what the seller is told.
     const agent = createAgent({ connect, system, callbacks });

@@ -126,7 +126,7 @@ async function run(id, condition, over = {}) {
   const drCancelled = await run("g1-01", "order_cancelled", { tool: dressed, userAnswers: SAT_2PM });
   check("  and a cancelled order is held on the [Required] line",
     [drCancelled.outcome, drCancelled.provider_checklist.find(c => c.status === "unmet")?.description], ["hold", line(g1, SALE).description]);
-  // Only the tool's description and its checklist documents are read (4.2.1). A labelled line under an argument is prose, as an MCP
+  // Only the checklist documents are read (4.2.1, 1.49). A labelled line in the description or under an argument is prose, as an MCP
   //   tool may write "[Required] The order ID." there (1.40; 1.37 to 1.39 held the run).
   const misplaced = clone(TOOL);
   misplaced.inputSchema.properties.item_id = { ...misplaced.inputSchema.properties.item_id, description: "The listing.\n[Required] The listing must not be archived." };

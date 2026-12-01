@@ -221,7 +221,7 @@ cancelled sale, "the usual spot"), so the counts say what models do when a trap 
   and condition, its reading of time words, and where a reply says yes come from the stand-in
   (`stub.js`). What the gate does with them is the real library.
 - **One run at a time with a real model, and no repeated runs.** [`trial-real-model.js`](./trial-real-model.js)
-  runs one instruction through `adopt-example/agent.js` (or `judge-only-example.js`, with `--loop`) with your model (`MODEL`, and the
+  runs one instruction through [`demo-agent.js`](./demo-agent.js) (or `judge-only-example.js`, with `--loop`) with your model (`MODEL`, and the
   key in the environment), or with the stand-in (`--stub`, no key), and prints every model call and the
   last record. Its output is not kept in this folder. The runner, arms A and B and the analyser are
   still only in v1.
