@@ -335,18 +335,18 @@ function itemRuleHash(item, wording) {
   return ruleHash(`${item?.label ?? ""}\u0000${wording ?? ""}\u0000${stableJson(item?.compare ?? null)}`);
 }
 
-// A labelled line (4.2.1) is a line of the description that starts with a bracketed word. Matching, not
+// A labelled line (4.2.1) is a line of a checklist document that starts with a bracketed word. Matching, not
 //   interpretation: the bracketed word is passed on as the label, and normalizeProviderLabel routes a
 //   word it does not know to definition_repair. So "[Requried]" is not dropped as prose — a typo in a
 //   declaration does not delete the condition.
-//   What may stand before the bracket is how a description is laid out, not part of the rule: a list
+//   What may stand before the bracket is how a document is laid out, not part of the rule: a list
 //   marker ("- ", "* ", "+ ", "• ", "1. ", "2) ") and emphasis marks around the label or the line
 //   ("**[Required]** …", "**[Required] …**"). Read as prose — as they were — a provider who wrote the
 //   lines as a list had every condition dropped without a trace, and shown to the model as well.
 //   A label with nothing after it is a line too, with no words: it cannot be put into a form, so it is
 //   held for definition repair rather than dropped.
 //   A task-list box after a list marker ("- [ ] …", "- [x] …") is not a label.
-//   The same holds for the other ways a description's layout or its editor can dress the line (1.37):
+//   The same holds for the other ways a document's layout or its editor can dress the line (1.37):
 //   a quote or heading mark before it ("> [Required] …", "### [Required] …"), brackets a Markdown
 //   editor escaped ("\\[Required\\] …"), full-width brackets from an East Asian input method
 //   ("［Required］ …", "【Required】 …"), and characters that cannot be seen (zero-width space, joiners,
@@ -368,7 +368,6 @@ function readLabelLine(line) {
   const text = open && !close && rest.endsWith(open) ? rest.slice(0, -open.length).trim() : rest;
   return { label, text };
 }
-const isLabelLine = line => readLabelLine(line) !== null;
 function labelledLines(description) {
   return String(description ?? "").split("\n").map(readLabelLine).filter(Boolean);
 }
@@ -400,19 +399,18 @@ function checklistLines(toolName, documents) {
   return out;
 }
 
-// The tools as the agent's model is given them: the provider's labelled lines taken out of each
-//   description. Those lines are the gate's to read, from the full definition (readToolDefinition). A
-//   model that sees them judges them: with a real model, it held back the call over a [Required] line
-//   only the system can check, and asked the user for a fact the user's word cannot settle, so the gate
-//   never ran. The same matcher as labelledLines, so what the gate reads as a line is exactly what the
-//   model is not shown. The name, the prose and the input schema are passed on unchanged.
+// The tools as the agent's model is given them: each definition without its checklist documents
+//   (4.2.1: the model does not read them). The description, the name and the input schema are passed
+//   on unchanged: the description is the model's, and a labelled line in it is prose, read by no gate.
+//   1.37 to 1.48 took such lines out, because the gate read them; since 1.49 the gate reads only the
+//   documents.
 //   NOTE: the gate cannot see what the adopting system shows its model. Passing the list through here
 //     is the adopter's to do (8.2), for a tool on someone else's server as for its own.
 function toolsForModel(tools) {
-  return (tools ?? []).map(t => ({
-    ...t,
-    description: String(t?.description ?? "").split("\n").filter(l => !isLabelLine(l)).join("\n").trim(),
-  }));
+  return (tools ?? []).map(t => {
+    const { checklist, ...shown } = t ?? {};
+    return { ...shown, description: String(t?.description ?? "") };
+  });
 }
 
 // [PRIOR EXECUTION] Where a later run finds the last execution to carry values over from (prior_state,
@@ -875,8 +873,8 @@ function validatePayload(args, inputSchema, ctx) {
 
 // Spec 6.3 lists "read labels, expand them into slots, reflect them in the verdict" among the gate's
 //   responsibilities. That is getProviderConditions (which reads the labelled lines by default) +
-//   verifyProviderCondition, below. This hook is the OTHER half: the description's unlabelled prose,
-//   which no one declared as a condition.
+//   verifyProviderCondition, below. This hook is the OTHER half: the description, prose
+//   that no one declared as a condition, labelled lines included (1.49).
 //   A labelled line is compared only in the form its declarer confirmed (4.2.1, 3.3). Until it has
 //   one it is unverified, and routed by its label — never interpreted here.
 //   BREAKS: compare the sentence itself and the description becomes an input the gate interprets, so a
@@ -907,7 +905,7 @@ function getAdvisoryNotes(mcpTool) {
 //
 // Item shape (the adopting system owns the field names; these are what the gate reads):
 //   { id, label: "Required"|"Verify"|"Notice", description, constrains: string[] }
-// How the declaration arrives does not matter. Labels parsed out of a description and conditions
+// How the declaration arrives does not matter. Labels parsed out of a checklist document and conditions
 //   handed over as a structured field produce the same comparison; the declaration contract
 //   (4.2.1, 3.3: trusted declarer; put into a comparable form and confirmed at declaration; only
 //   that form compared at execution) attaches only to the former. A structured field arrives
@@ -938,7 +936,7 @@ function normalizeProviderLabel(label) {
   return PROVIDER_LABELS.has(t) ? t : null;
 }
 
-// Reads the labelled lines of the tool's description (4.2.1): one condition per line. 6.3 lists "read
+// Reads the labelled lines of the tool's checklist documents (4.2.1): one condition per line. 6.3 lists "read
 //   labels, expand them into slots" among the gate's own responsibilities, so this is the default,
 //   not an adopter's option.
 //   What this default does not do is put a line into a comparable form. A line arrives with compare:
@@ -950,10 +948,11 @@ function normalizeProviderLabel(label) {
 //   list legitimately means "this tool declares no conditions" — unlike getRequiredFields, where a
 //   missing schema and required: [] had to be told apart.
 // NOTE: the id is the line's hash, so it survives reordering and changes when the wording does.
-//   [CHECKLIST DOCUMENTS] The lines of the definition's checklist documents that apply to this tool come
-//   after the description's, each with declared_in "checklist" and the document it came from. The id is
-//   the line's hash either way, so a line moved from the description into a document keeps its id; the
-//   same line in a second document is told apart by that document.
+//   [CHECKLIST DOCUMENTS] Only the lines of the definition's checklist documents that apply to this tool
+//   (checklistLines), each with declared_in "checklist" and the document it came from. The description is
+//   the model's, read as prose (getAdvisoryNotes): a labelled line in it is not a condition (1.49), as one
+//   under an argument is not (1.40). The id is the line's hash, as it was when lines came from the
+//   description; the same line in a second document is told apart by that document.
 function getProviderConditions(mcpTool) {
   const tool = mcpTool?.name ?? "tool";
   const ids = new Set();
@@ -963,16 +962,11 @@ function getProviderConditions(mcpTool) {
     ids.add(id);
     return id;
   };
-  const fromDescription = labelledLines(mcpTool?.description).map(l => ({
-    id: idOf(`[${l.label}] ${l.text}`),
-    label: l.label, description: l.text, constrains: [], compare: null, declared_in: "description",
-  }));
-  const fromDocuments = checklistLines(tool, mcpTool?.checklist).map(l => ({
+  return checklistLines(tool, mcpTool?.checklist).map(l => ({
     id: idOf(`[${l.label}] ${l.text}`, l.document),
     label: l.label, description: l.text, constrains: [], compare: null, declared_in: "checklist",
     document: l.document,
   }));
-  return [...fromDescription, ...fromDocuments];
 }
 
 // [UNFIT MEASUREMENT] A form that names a measurement and a schema whose type the measured value can
@@ -1929,7 +1923,7 @@ function verifyUserChecklistItem(item, ctx) {
 //   Only the user's conditions are confirmed this way. A provider line is translated ([TRANSLATED FORMS]).
 const FORM_APPROVAL_KIND = "form_approval";
 
-// [TRANSLATED FORMS] A labelled line of the tool's description is put into a comparable form by a model
+// [TRANSLATED FORMS] A labelled line of the tool's checklist documents is put into a comparable form by a model
 //   (proposeComparableForm) the first time the gate meets it, and the form is kept, under the line's own
 //   key, so the same words are compared the same way on every run. Nobody approves it: the provider is not
 //   there to, and whoever runs the agent did not write the line. What makes the translation checkable is
@@ -2322,7 +2316,7 @@ async function loadFormApproval(h, key) {
 }
 
 // Which items need a confirmed form, and the form they are compared in. A provider line read from
-//   the description or a checklist document (declared_in "description" | "checklist") with no form of its own, and every condition the
+//   a checklist document (declared_in "checklist") with no form of its own, and every condition the
 //   gate took from the user's words (extracted). A condition an adopter hands over structured arrives
 //   in its form already and is the adopter's to have confirmed (see [PROVIDER CONDITIONS]).
 //   Not found: the item is pending (form_pending) and a request goes into formRequests, carrying a
@@ -2331,7 +2325,7 @@ async function withConfirmedForm(h, item, { declared_by, tool, userId, mcpTool }
   const label = normalizeProviderLabel(item?.label);
   const needs = declared_by === "user"
     ? item?.extracted === true
-    : (item?.declared_in === "description" || item?.declared_in === "checklist") &&
+    : item?.declared_in === "checklist" &&
       (item?.compare === null || item?.compare === undefined) &&
       (label === "required" || label === "verify");
   if (!needs) return item;
@@ -2540,7 +2534,7 @@ function describeForm(form, label) {
     : `a check that names no value to compare: ${stableJson(c)}`;
 }
 
-// [TRANSLATED FORMS] for the adopting system: each labelled line of a tool's description with the form
+// [TRANSLATED FORMS] for the adopting system: each labelled line of a tool's checklist documents with the form
 //   kept for it, or null when it has not been translated yet. The same lookup the gate makes, so the forms
 //   can be read and audited outside a run.
 //   measurements: the names the system can measure. Given, a line about a value the system can also
@@ -2548,12 +2542,12 @@ function describeForm(form, label) {
 async function readTranslatedForms(storage, toolDefinition, { measurements = [] } = {}) {
   const h = { storage };
   const out = [];
-  for (const l of labelledLines(toolDefinition?.description)) {
+  for (const l of checklistLines(toolDefinition?.name, toolDefinition?.checklist)) {
     const key = formTranslationKey({ tool: toolDefinition?.name ?? null, label: l.label, wording: l.text });
     const t = await loadFormTranslation(h, key);
     const rec = t && !t.unavailable ? t : null;
     const review = rec?.form ? alsoMeasuredReview(l.label, rec.form, measurements) : null;
-    out.push({ label: l.label, wording: l.text, key, form: rec?.form ?? null, translated_by: rec?.translated_by ?? null,
+    out.push({ label: l.label, wording: l.text, document: l.document, key, form: rec?.form ?? null, translated_by: rec?.translated_by ?? null,
                text: rec?.form ? describeForm(rec.form, l.label) : null, ...(review ? { review } : {}) });
   }
   return out;
@@ -3142,10 +3136,10 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   //   gate checks the selection against C2, the act the user named; it never learns how it was chosen.
   // The record decides when it names this C2 (4.1.1); otherwise the hook judges. C2 itself never comes
   //   from the record — it was settled from the user's words above, or this line is not reached.
-  // The hook is handed the tool as a model is given it (toolsForModel): its name, its prose, its input
-  //   schema, and none of the provider's labelled lines. This question is whether the act the user named
-  //   is what the tool does; the lines are judged below, by the gate. A real model handed the lines
-  //   answered them here instead ("the request names no time or location"), and refused the match.
+  // The hook is handed the tool as a model is given it (toolsForModel): its name, its description, its
+  //   input schema, and none of its checklist documents. This question is whether the act the user named
+  //   is what the tool does; the documents' lines are judged below, by the gate. A real model handed the
+  //   lines answered them here instead ("the request names no time or location"), and refused the match.
   const fromRecord = matchFromUserActionName(fixed.c2_user_action_name, mcpTool?.name ?? null, user_action_name);
   const toolAsShown = mcpTool && typeof mcpTool === "object" ? toolsForModel([mcpTool])[0] : mcpTool;
   const matchResult = fromRecord.result ?? await safeHook(h.confirmToolNameMatchesIntent, [fixed.c2_user_action_name, toolAsShown],
@@ -3217,7 +3211,7 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   //   hook that returns a non-array would otherwise put null in provider_checklist, which already means
   //   "no decision made". Two meanings on one value is how a record stops being readable.
   //   Each carries its version (6.1), written by the gate.
-  // [TRANSLATED FORMS] A labelled line read from the description is compared only in a comparable form
+  // [TRANSLATED FORMS] A labelled line read from a checklist document is compared only in a comparable form
   //   (4.2.1, 3.3): the translation kept for its words, or one a model writes now and the gate keeps. A
   //   line that cannot be translated is unverified (definition_repair). [Notice] needs no form.
   //   The user's own conditions are still confirmed by the user ([CONFIRMED FORMS]): their requests go
@@ -4440,7 +4434,10 @@ async function recordExecutionState(h, executionState) {
   // Records with a null action_key (failed before fixed was settled) have no lineage. Collect them under a reserved key.
   const action_key = executionState.action_key ?? null;
   const record = {
-    schema_version: "1.48",   // 1.5: fixed slots may be null (unsettled). 1.6: fixed.c2_source added
+    schema_version: "1.49",   // 1.5: fixed slots may be null (unsettled). 1.6: fixed.c2_source added
+    //   1.49: [CHECKLIST DOCUMENTS] only the documents are read. A labelled line in the description is
+    //        prose, the model's like the rest of it, and no condition: toolsForModel no longer takes it
+    //        out, and drops the checklist documents instead (4.2.1).
     //   1.48: [CHECKLIST DOCUMENTS] the provider's conditions may come from checklist documents kept apart
     //        from the description (4.2.1): definition.checklist [{ document, text }]. A line from one is a
     //        provider_checklist item declared_in "checklist" with document; tool_definition.hash covers

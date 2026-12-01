@@ -285,7 +285,7 @@ Every intent, value, and condition item is registered in an external checklist, 
 
 #### 4.2.1 How to write them: checklist documents (Checklist Documents)
 
-- Conditions are written not in the tool description but in checklist documents kept apart from it. The description is what the model reads to choose and call a tool; the conditions are what the gate reads to rule on it. A document holds one condition per line, with the label for its kind (3.3): [Required], [Verify] or [Notice].
+- Conditions are written not in the tool description but in checklist documents kept apart from it. The description is what the model reads to choose and call a tool; the conditions are what the gate reads to rule on it. A document holds one condition per line, with the label for its kind (3.3): [Required], [Verify] or [Notice]. A labelled line written in the tool description is not a condition but part of the description.
 - A document's name says whose rules it holds. A document named after a tool applies to that tool; one under another name, such as a company's or a team's, applies to every tool, and its lines for one tool only go under a heading with that tool's name. The documents do not override one another; all of them apply, and the record keeps, for each line, the document it came from.
 - To use labeled sentences as an enforced checklist, the declaring party must be trusted. The gate reads the documents as their declaring party keeps them, not a copy kept on the agent's side. When the same party builds the agent and the tool, that party is the provider. The sentences are put into a form that can be compared and compared only in that form (3.3), and the record keeps which definition and documents the verdict was made under. How the documents travel with the tool is not set by this specification.
 - Write each labelled line so that it can be judged: what is checked, where it is read from (the name of the system data, or the user's words), and what passes (a value or a comparison). These are what a condition in code needs too. If one is missing, whoever translates the line fills it in, and the same sentence can take a different form each time.
@@ -469,7 +469,7 @@ With authority outside the model, decisions and accountability stay with the par
 | What was inferred | What was not declared | Where the work goes |
 | --- | --- | --- |
 | **Value** | No source designated for looking up the value | Review backend API/DB integration |
-| **Condition** | The condition was not declared | Fill in OpenAPI Specification / description metadata |
+| **Condition** | The condition was not declared | Fill in the checklist documents (4.2.1) |
 | **Intent** | The execution unit was not declared | Improve UX and conversation flow design. Tool selection errors belong here too. |
 
 - None of the three calls for a model training budget. What changes is not how fast things improve, but what kind of improvement is made.
@@ -489,7 +489,7 @@ With authority outside the model, decisions and accountability stay with the par
 
 ### 7.3 Why now
 
-- A provider declaring its rules in advance is meeting its responsibility, and the declaration stays on record. Writing conditions into the description is possible today.
+- A provider declaring its rules in advance is meeting its responsibility, and the declaration stays on record. Conditions go in md documents, so this can be done today (4.2.1).
 - Incomplete human instructions and undeclared conditions won't be supplied by the next model either. If decision authority stays with the model, the capability that better performance adds widens its reach into deciding what was never declared.
 - **The model cannot stand in for this. Only the party that owns a tool knows what the tool requires and which executions are irreversible.**
 - There is no reason to wait. Nothing new is needed, and applied to even a single tool, it holds for that tool immediately.
