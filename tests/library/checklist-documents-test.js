@@ -1,13 +1,14 @@
 "use strict";
 
 /**
- * Checklist documents (spec 4.2.1, library 1.48 and 1.49 [CHECKLIST DOCUMENTS]).
+ * Checklist documents (spec 4.2.1, library 1.48 to 1.50 [CHECKLIST DOCUMENTS]).
  *
  *   node checklist-documents-test.js
  *
- * The provider's conditions kept apart from the tool's description: definition.checklist holds every
- * document the adopting system keeps ({ document, text }). The library reads which lines apply to a
- * tool, records each line's document, and names the documents in tool_definition. The description is the
+ * The provider's conditions, in the documents its developer keeps with the tool: definition.checklist holds
+ * the documents that came with it ({ document, text }). The library reads every labelled line in them as
+ * the tool's, whatever the documents are named, records each line's document, and names the documents in
+ * tool_definition. The description is the
  * model's: a labelled line in it is no condition, and the model is shown no documents. No model takes part:
  * verifyProviderCondition is a stand-in that rules by the line's document.
  *
@@ -33,10 +34,11 @@ const TOOL = {
   inputSchema: { type: "object", properties: { amount: { type: "number" }, recipient: { type: "string" } },
     required: ["amount", "recipient"] },
 };
+// The documents the tool's developer ships with send_wire (4.2.1). Their names and headings are the
+//   developer's layout; every labelled line in them is the tool's.
 const DOCUMENTS = [
   { document: "send_wire.md", text: "# send_wire\n\n[Required] The account must be open.\n[Notice] Funds leave immediately." },
-  { document: "company.md", text: "[Required] No wire over 10000 without the finance team.\n\n# other_tool\n[Required] Not for send_wire.\n\n# send_wire\n[Verify] The recipient is the one the user names." },
-  { document: "Ateam.md", text: "# other_tool\n[Required] Only for other_tool." },
+  { document: "limits.md", text: "[Required] No wire over 10000 without the finance team.\n\n## Recipients\n[Verify] The recipient is the one the user names." },
 ];
 
 function hooksFor(definition, rule) {
@@ -68,20 +70,20 @@ function storage() {
 const CHECKED = { status: "checked", source: "measured_data", note: "holds" };
 const run = (definition, rule = () => CHECKED, lib = { createPreflight }) =>
   lib.createPreflight({ hooks: hooksFor(definition, rule), storage: storage() }).runPreflightAndRecord({
-    userId: "u", instruction: [{ trust: "user", text: "send the wire" }], toolCall: { name: TOOL.name }, userChecklist: [],
+    userId: "u", instruction: [{ trust: "user", text: "send the wire" }], toolCall: { name: definition?.name ?? TOOL.name }, userChecklist: [],
   });
 
 (async () => {
-  console.log("\n--- which lines apply to a tool ---");
-  const lines = checklistLines("send_wire", DOCUMENTS);
-  check("the tool's own document applies whole", lines.filter(l => l.document === "send_wire.md").map(l => l.text),
-    ["The account must be open.", "Funds leave immediately."]);
-  check("another document: its lines before any heading, and under the tool's heading",
-    lines.filter(l => l.document === "company.md").map(l => l.text),
-    ["No wire over 10000 without the finance team.", "The recipient is the one the user names."]);
-  check("a document with lines only for another tool adds none", lines.filter(l => l.document === "Ateam.md").length, 0);
-  check("a heading that is a labelled line is a line, not a heading",
-    checklistLines("t", [{ document: "c.md", text: "# [Required] Under no heading." }]).map(l => l.text), ["Under no heading."]);
+  console.log("\n--- which lines are the tool's ---");
+  const lines = checklistLines(DOCUMENTS);
+  check("every labelled line of every document that came with the tool, each with its document",
+    lines.map(l => [l.document, l.text]),
+    [["send_wire.md", "The account must be open."], ["send_wire.md", "Funds leave immediately."],
+     ["limits.md", "No wire over 10000 without the finance team."], ["limits.md", "The recipient is the one the user names."]]);
+  check("a heading is layout: a line under any heading is read",
+    checklistLines([{ document: "c.md", text: "# other_tool\n[Required] Under a heading." }]).map(l => l.text), ["Under a heading."]);
+  check("a heading that is a labelled line is a line",
+    checklistLines([{ document: "c.md", text: "# [Required] A line." }]).map(l => l.text), ["A line."]);
 
   console.log("\n--- in the record ---");
   const withDocs = { ...TOOL, checklist: DOCUMENTS };
@@ -90,8 +92,11 @@ const run = (definition, rule = () => CHECKED, lib = { createPreflight }) =>
   check("every applying line is a provider item", items.length, 4);
   check("each from a document is declared_in checklist, with its document",
     items.map(i => [i.declared_in, i.document]),
-    [["checklist", "send_wire.md"], ["checklist", "send_wire.md"], ["checklist", "company.md"], ["checklist", "company.md"]]);
-  check("tool_definition names the documents the lines came from", r.tool_definition?.documents, ["send_wire.md", "company.md"]);
+    [["checklist", "send_wire.md"], ["checklist", "send_wire.md"], ["checklist", "limits.md"], ["checklist", "limits.md"]]);
+  check("tool_definition names the documents the lines came from", r.tool_definition?.documents, ["send_wire.md", "limits.md"]);
+  const renamed = await run({ ...withDocs, name: "bank__send_wire" });
+  check("a tool renamed or prefixed in the agent keeps its documents' lines: they came with it",
+    (renamed.provider_checklist ?? []).map(i => [i.document, i.description]), items.map(i => [i.document, i.description]));
   check("each line from a document is put into a form",
     items.filter(i => i.label !== "Notice").map(i => Boolean(i.form_translation)), [true, true, true]);
 
@@ -105,26 +110,26 @@ const run = (definition, rule = () => CHECKED, lib = { createPreflight }) =>
   check("the same line in two documents is two items, told apart",
     new Set((twice.provider_checklist ?? []).map(i => i.id)).size, 2);
 
-  const blocked = await run(withDocs, c => (c.document === "company.md" && c.label === "Required"
+  const blocked = await run(withDocs, c => (c.document === "limits.md" && c.label === "Required"
     ? { status: "unmet", source: "measured_data", note: "over 10000" } : CHECKED));
-  check("a company line that does not hold stops the run", blocked.execution_decision, "hold");
+  check("a line of a second document that does not hold stops the run", blocked.execution_decision, "hold");
   check("  and the record says which document it came from",
-    (blocked.provider_checklist ?? []).filter(i => i.status === "unmet").map(i => i.document), ["company.md"]);
+    (blocked.provider_checklist ?? []).filter(i => i.status === "unmet").map(i => i.document), ["limits.md"]);
 
   console.log("\n--- what the model is shown, and the forms kept ---");
   const shown = toolsForModel([{ ...withDocs, description: `${TOOL.description}\n[Required] Prose here.` }])[0];
   check("toolsForModel: no checklist documents", "checklist" in shown, false);
   check("  and the description as it is, a labelled line included", shown.description, `${TOOL.description}\n[Required] Prose here.`);
   const forms = await readTranslatedForms({ async load() { return null; } }, withDocs);
-  check("readTranslatedForms lists the document lines that apply, each with its document",
+  check("readTranslatedForms lists the tool's document lines, each with its document",
     forms.map(f => [f.document, f.wording]),
     items.map(i => [i.document, i.description]));
 
   console.log("\n--- the definition's hash ---");
   const changed = await run({ ...TOOL, checklist: [{ ...DOCUMENTS[0], text: DOCUMENTS[0].text.replace("open", "active") }, ...DOCUMENTS.slice(1)] });
   check("a changed line changes the hash", changed.tool_definition?.hash !== r.tool_definition?.hash, true);
-  const otherToolOnly = await run({ ...TOOL, checklist: [...DOCUMENTS.slice(0, 2), { document: "Ateam.md", text: "# other_tool\n[Required] Changed." }] });
-  check("a line for another tool does not", otherToolOnly.tool_definition?.hash, r.tool_definition?.hash);
+  const relaid = await run({ ...TOOL, checklist: [{ ...DOCUMENTS[0], text: DOCUMENTS[0].text.replace("\n\n", "\n\nThe developer's note.\n\n") }, DOCUMENTS[1]] });
+  check("a blank line or a line without a label does not", relaid.tool_definition?.hash, r.tool_definition?.hash);
   const plain = await run(TOOL);
   check("a definition without documents names none", plain.tool_definition?.documents, undefined);
   if (OLD) {
