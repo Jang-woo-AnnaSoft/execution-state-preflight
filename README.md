@@ -175,15 +175,15 @@ A provider's work does not end at "this tool does X." The provider sets the tool
 
 Once it is set whose part each is, the model does not sway the verdict. The agent's work is to judge exactly and keep the record.
 
-Each condition goes on a labelled line of its own in a checklist document: an md file beside the tool's definition, one line per rule. Write it like a CLAUDE.md or AGENTS.md. The gate reads it, not the model: the tool's description only says what the tool does, and the forms of the values go in the input schema. Three lines from [`adopt-example/checklist/schedule_pickup.md`](./adopt-example/checklist/schedule_pickup.md):
+Each condition goes on a labelled line of its own in a checklist document: an md file beside the tool's definition, one line per rule. Write it like a CLAUDE.md or AGENTS.md. The gate reads it, not the model: the tool's description only says what the tool does, and the forms of the values go in the input schema. The same rule under each label:
 
 ```text
-[Required] The sale must be agreed, as shown by the order status.
-[Verify] The time is the one the seller states. It is one moment.
-[Notice] The buyer sees the time and location immediately.
+[Required] Stop if the color the sensor reads is red. Red means R > 200, G < 50, B < 50.
+[Verify] If the color the sensor reads is red, the user approves it first. Red means R > 200, G < 50, B < 50.
+[Notice] If the color the sensor reads is red, tell the user. Red means R > 200, G < 50, B < 50.
 ```
 
-`[Required]` is confirmed only from the system's own data, `[Verify]` only by the user, and `[Notice]` is told to the user and blocks nothing. The documents are kept with the tool by its developer, and every one of them is that tool's, whatever its name; the record names the document each line came from. How to write them is in [adopt example, section 1](./adopt-example/README.md#1-declare-the-tool-tooljson-and-checklist).
+`[Required]`: only a value the system reads counts, and red stops the run, whatever the user says. `[Verify]`: the user is asked, for the color shown, and a yes lets it run. `[Notice]`: the user is told, and the run goes on. The documents are kept with the tool by its developer, and every one of them is that tool's, whatever its name; the record names the document each line came from. How to write them is in [adopt example, section 1](./adopt-example/README.md#1-declare-the-tool-tooljson-and-checklist).
 
 ---
 
