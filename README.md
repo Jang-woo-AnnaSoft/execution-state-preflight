@@ -171,6 +171,10 @@ The rules an execution needs, split by who declares them. This split is the core
 
 ## Writing the provider's checklist
 
+A provider's work does not end at "this tool does X." The provider sets the tool's limits: when it must not run ([Required]), when the user must approve ([Verify]), and what the user must be told ([Notice]).
+
+Once it is set whose part each is, the model does not sway the verdict. The agent's work is to judge exactly and keep the record.
+
 Each condition goes on a labelled line of its own in a checklist document: an md file beside the tool's definition, one line per rule. Write it like a CLAUDE.md or AGENTS.md. The gate reads it, not the model: the tool's description only says what the tool does, and the forms of the values go in the input schema. Three lines from [`adopt-example/checklist/schedule_pickup.md`](./adopt-example/checklist/schedule_pickup.md):
 
 ```text
