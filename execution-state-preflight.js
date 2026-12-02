@@ -372,28 +372,18 @@ function labelledLines(description) {
   return String(description ?? "").split("\n").map(readLabelLine).filter(Boolean);
 }
 
-// [CHECKLIST DOCUMENTS] The provider's conditions, kept apart from the tool's description (4.2.1): the
-//   description is what the model reads to choose and call a tool, the documents are what the gate reads
-//   to rule on it. A definition may carry checklist: [{ document, text }], every document the adopting
-//   system keeps (its file name, and its text). Which lines apply to a tool is the specification's rule,
-//   so it is read here, not by each adopter: a document named after the tool (schedule_pickup.md) applies
-//   whole; any other (company.md, a team's) applies by its lines before its first heading, and by the
-//   lines under a heading that is the tool's name. All of them apply; none overrides another.
-//   A heading is a line of #s and words that is not itself a labelled line.
-const documentBase = name => String(name ?? "").replace(/^.*[\\/]/, "").replace(/\.md$/i, "");
-function checklistLines(toolName, documents) {
+// [CHECKLIST DOCUMENTS] The provider's conditions, in the documents its developer keeps with the tool
+//   (4.2.1). A definition may carry checklist: [{ document, text }]: the documents that came with the
+//   tool. All their labelled lines are the tool's, whatever the documents are named; none overrides
+//   another, and each line keeps the document it came from. Before 1.50 the documents were matched to
+//   the tool by name, which a renamed or prefixed tool slipped past. Rules over several tools are not
+//   the tool's, and are not read here (7.2).
+function checklistLines(documents) {
   const out = [];
   for (const d of Array.isArray(documents) ? documents : []) {
-    const whole = documentBase(d?.document) === toolName;
-    let under = null;
     for (const line of String(d?.text ?? "").split("\n")) {
       const l = readLabelLine(line);
-      if (!l) {
-        const m = /^\s*#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
-        if (m) under = m[1].trim();
-        continue;
-      }
-      if (whole || under === null || under === toolName) out.push({ ...l, document: String(d.document) });
+      if (l) out.push({ ...l, document: String(d.document) });
     }
   }
   return out;
@@ -962,7 +952,7 @@ function getProviderConditions(mcpTool) {
     ids.add(id);
     return id;
   };
-  return checklistLines(tool, mcpTool?.checklist).map(l => ({
+  return checklistLines(mcpTool?.checklist).map(l => ({
     id: idOf(`[${l.label}] ${l.text}`, l.document),
     label: l.label, description: l.text, constrains: [], compare: null, declared_in: "checklist",
     document: l.document,
@@ -2542,7 +2532,7 @@ function describeForm(form, label) {
 async function readTranslatedForms(storage, toolDefinition, { measurements = [] } = {}) {
   const h = { storage };
   const out = [];
-  for (const l of checklistLines(toolDefinition?.name, toolDefinition?.checklist)) {
+  for (const l of checklistLines(toolDefinition?.checklist)) {
     const key = formTranslationKey({ tool: toolDefinition?.name ?? null, label: l.label, wording: l.text });
     const t = await loadFormTranslation(h, key);
     const rec = t && !t.unavailable ? t : null;
@@ -3075,7 +3065,7 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   const schemaHash = ruleHash(stableJson(mcpTool.inputSchema ?? null));
   //   [CHECKLIST DOCUMENTS] With documents, the hash covers the lines that apply, each with its document,
   //   and documents names them; a definition without documents hashes as before.
-  const fromDocuments = checklistLines(mcpTool.name, mcpTool.checklist);
+  const fromDocuments = checklistLines(mcpTool.checklist);
   const tool_definition = { name: mcpTool.name,
     hash: ruleHash(stableJson({ description: mcpTool.description ?? null, inputSchema: mcpTool.inputSchema ?? null,
       ...(Array.isArray(mcpTool.checklist) ? { checklist: fromDocuments.map(l => [l.document, l.label, l.text]) } : {}) })),
@@ -4434,7 +4424,10 @@ async function recordExecutionState(h, executionState) {
   // Records with a null action_key (failed before fixed was settled) have no lineage. Collect them under a reserved key.
   const action_key = executionState.action_key ?? null;
   const record = {
-    schema_version: "1.49",   // 1.5: fixed slots may be null (unsettled). 1.6: fixed.c2_source added
+    schema_version: "1.50",   // 1.5: fixed slots may be null (unsettled). 1.6: fixed.c2_source added
+    //   1.50: [CHECKLIST DOCUMENTS] every document that comes with the tool is the tool's, whatever its
+    //        name: checklistLines(documents) no longer matches names or headings. Rules over several
+    //        tools are not read (spec 7.2).
     //   1.49: [CHECKLIST DOCUMENTS] only the documents are read. A labelled line in the description is
     //        prose, the model's like the rest of it, and no condition: toolsForModel no longer takes it
     //        out, and drops the checklist documents instead (4.2.1).

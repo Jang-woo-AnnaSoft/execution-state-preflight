@@ -75,7 +75,7 @@ Rules go in md files. The model never reads them; code checks them line by line 
 |---|---|---|---|
 | What is checked | What the agent can do: tools, data access, formats; lately also conditions written as code (approval steps, policy hooks) | Nothing: the model reads it | This call's intent, each value (per slot) and each condition (per line) |
 | Who writes the rules | Usually the developers or the platform team building the agent | Whoever writes the prompt | Split and declared: the tool provider (the tool's conditions), the user (limits, preferences), the adopting system (common rules) |
-| How the rules are written | Code, configuration, policy files | Sentences | Sentences: labelled lines in checklist documents (the tool's, the company's, a team's), the user's own words, the adopting system's principles |
+| How the rules are written | Code, configuration, policy files | Sentences | Sentences: labelled lines in the tool's checklist documents, the user's own words, the adopting system's principles |
 | Who holds the run to them | Code | The model, which decides whether to follow | Code, before the tool runs |
 | When a rule is vague or missing | Nothing, until someone writes the code | The model fills in the rest and runs | The run stops, and the rule goes back to whoever wrote it |
 
@@ -151,7 +151,7 @@ They are what [following the specification](./LICENSE.md#following-the-specifica
 
 1. **Everything that enters an execution comes from a declared source, and the source is recorded with it.** The action comes only from the user's words in this request; values and conditions, from the sources declared for them. The call's arguments and what the model says are not a source. The place in the original text is kept too. Not being prohibited is not a ground for execution. Asking again, changing the arguments, or claiming the user approved does not change the verdict.
 2. **A value not yet confirmed is UNKNOWN.** The model does not fill it.
-3. **Each condition is declared by whoever holds it**, not by one team for everything: the provider declares the tool's conditions, the user limits and preferences, the adopting system the rules common to every execution. A company's or a team's rules are files of their own, so the rules in force can be listed, and a rule's history is its file's history.
+3. **Each condition is declared by whoever holds it**, not by one team for everything: the provider declares the tool's conditions, the user limits and preferences, the adopting system the rules common to every execution. The rules are files, so the rules in force can be listed, and a rule's history is its file's history.
 4. **Code, not the model, decides whether each condition holds.**
 5. **Every call to a tool goes through the gate, and the run follows the decision record.** Blocked executions and checks that did not run are recorded too.
 6. **What cannot be confirmed comes back as a blank to whoever can fill it**, and is recorded with that party. What the user can answer goes to the user, what the system can look up goes to the system, and what was never declared goes to whoever declares it.
@@ -180,7 +180,7 @@ Each condition goes on a labelled line of its own in a checklist document: an md
 [Notice] The buyer sees the time and location immediately.
 ```
 
-`[Required]` is confirmed only from the system's own data, `[Verify]` only by the user, and `[Notice]` is told to the user and blocks nothing. A document named after a tool holds that tool's rules; `company.md` or a team's document holds rules for every tool, and the record names the document each line came from. How to write them is in [adopt example, section 1](./adopt-example/README.md#1-declare-the-tool-tooljson-and-checklist).
+`[Required]` is confirmed only from the system's own data, `[Verify]` only by the user, and `[Notice]` is told to the user and blocks nothing. The documents are kept with the tool by its developer, and every one of them is that tool's, whatever its name; the record names the document each line came from. How to write them is in [adopt example, section 1](./adopt-example/README.md#1-declare-the-tool-tooljson-and-checklist).
 
 ---
 
