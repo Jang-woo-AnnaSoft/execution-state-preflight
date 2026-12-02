@@ -332,6 +332,11 @@ the user approves as settings: the gate then asks only for what neither the user
 settings settle, or where the two differ, and the record still says which setting settled each field.
 A value a model remembered is not a setting until the user approves it.
 
+**Write each value and condition with the tool it is for.** A provider's checklist is for one tool; a
+user's settings, and the rules a user writes for an agent, cover many. Not "no pickups after 8 pm" but
+"schedule_pickup: no pickups after 8 pm"; not "my address is …" but "schedule_pickup, location: …".
+The tool named with each is what tells which of them this call is judged by.
+
 **Try it without blocking.** Because judging only records, you can call `judge.run` beside your
 agent as it is and read the records, before anything depends on them. Most first records will ask:
 whether a run reaches execution shows only once the asking is wired in. Each round calls the model.
