@@ -66,7 +66,7 @@ This specification is not applied to every tool call across the board. What it c
 
 An execution is reversible when the party that ran it can restore the prior state on its own. It is irreversible when restoring requires the other party's consent or a third party's cooperation. The ruling does not go by whether an undo exists.
 
-Whether an execution is irreversible is the tool provider's to declare. With no declaration, there is nothing of the provider's to check. An empty provider checklist is recorded as the provider declaring nothing to check.
+Whether an execution is irreversible is the tool provider's to declare. With no declaration, there is nothing of the provider's to check. A provider that writes no condition is recorded as declaring nothing to check.
 
 | Execution | Undo | What remains |
 |---|---|---|
