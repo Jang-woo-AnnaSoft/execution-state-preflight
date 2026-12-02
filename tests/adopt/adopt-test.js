@@ -104,7 +104,7 @@ function askAllGiven(id) {
   console.log("--- 1. the folder holds only what an adopter keeps ---");
   const files = fs.readdirSync(ADOPT).filter(f => f !== "node_modules").sort();
   check("adopt-example files", files, ["README.md", "checklist", "connect.js", "judge-only-example.js", "judge-only.js", "middleware.js", "package-lock.json", "package.json", "principles-gated.md", "principles.md", "records.js", "tool.json"]);
-  check("  checklist/ holds the tool's rules, one document named after it",
+  check("  checklist/ holds the tool's rules",
     fs.readdirSync(path.join(ADOPT, "checklist")).sort(), ["schedule_pickup.md"]);
   // tool.json is the declaration the agent reads by default, an MCP tool definition: it must be the tool the tests run.
   const declared = JSON.parse(fs.readFileSync(path.join(ADOPT, "tool.json"), "utf8"));
@@ -170,15 +170,28 @@ function askAllGiven(id) {
     const docs = fs.mkdtempSync(path.join(os.tmpdir(), "checklist-"));
     fs.writeFileSync(path.join(docs, "schedule_pickup.md"), fs.readFileSync(path.join(ADOPT, "checklist", "schedule_pickup.md"), "utf8")
       .replace("It is one moment.", "It is one moment, in the seller's time zone."));
-    fs.writeFileSync(path.join(docs, "company.md"), "# schedule_pickup\n[Notice] Pickups are logged by the company.\n");
+    fs.writeFileSync(path.join(docs, "logging.md"), "# Logging\n[Notice] Pickups are logged.\n");
     process.env.CHECKLIST_DIR = docs;
     const reworded = await run("g1-01", "clean", { readToolDefinition: realConnect.readToolDefinition });
     const recOf = async r => (await r.store.list(`user:schedule_pickup:t${thread}`)).find(x => x.tool_definition);
     const rw = await recOf(reworded);
     delete process.env.CHECKLIST_DIR;
     check("CHECKLIST_DIR points elsewhere: its documents are read, the record shows the change and names them",
-      [rw?.tool_definition?.hash !== hSame, rw?.tool_definition?.documents, rw?.provider_checklist?.find(c => c.document === "company.md")?.label],
-      [true, ["company.md", "schedule_pickup.md"], "Notice"]);
+      [rw?.tool_definition?.hash !== hSame, rw?.tool_definition?.documents, rw?.provider_checklist?.find(c => c.document === "logging.md")?.label],
+      [true, ["logging.md", "schedule_pickup.md"], "Notice"]);
+    const twoTools = ["pickup_a", "pickup_b"].map(name => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), `${name}-`));
+      fs.writeFileSync(path.join(dir, "tool.json"), JSON.stringify({ ...TOOL, name }));
+      fs.mkdirSync(path.join(dir, "checklist"));
+      fs.writeFileSync(path.join(dir, "checklist", "rules.md"), `[Notice] Only for ${name}.\n`);
+      return path.join(dir, "tool.json");
+    });
+    process.env.TOOLS_FILE = twoTools.join(",");
+    const docsOf = async name => (await realConnect.readToolDefinition(name)).checklist.map(d => d.text.trim());
+    const each = [await docsOf("pickup_a"), await docsOf("pickup_b")];
+    delete process.env.TOOLS_FILE;
+    check("several tools: each gets the documents in the checklist folder beside its own file, and no other's",
+      each, [["[Notice] Only for pickup_a."], ["[Notice] Only for pickup_b."]]);
     const refuses = t => { try { realConnect.readToolFile(t); return "read"; } catch { return "refused"; } };
     check("a file that is not a tool definition is not read", [refuses("# nothing"), refuses('{"name": "x"}'), refuses(JSON.stringify(TOOL))], ["refused", "refused", "read"]);
     if (prior !== undefined) process.env.TOOLS_FILE = prior;

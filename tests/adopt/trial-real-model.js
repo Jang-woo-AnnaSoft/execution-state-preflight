@@ -105,7 +105,7 @@ const PRINCIPLES = opt("principles", "gated");
 // --show-lines: the lines of the tool's checklist documents, put after its description for the model.
 const { checklistLines } = require("../../execution-state-preflight");
 const withLines = t => (SHOW_LINES && t?.description !== undefined
-  ? { ...t, description: [t.description, ...checklistLines(t.name, real.readChecklist()).map(l => `[${l.label}] ${l.text}`)].join("\n") } : t);
+  ? { ...t, description: [t.description, ...checklistLines(real.readChecklist()).map(l => `[${l.label}] ${l.text}`)].join("\n") } : t);
 
 const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.stringify(v); return s.length > n ? s.slice(0, n) + " …" : s; };
 

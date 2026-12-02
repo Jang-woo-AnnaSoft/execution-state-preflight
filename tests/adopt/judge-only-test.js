@@ -128,7 +128,7 @@ function askAllGiven(id) {
   console.log("\n--- 1-a. the agent's model is not shown the checklist documents ---");
   {
     const { checklistLines } = require("../../execution-state-preflight");
-    const docLines = checklistLines(TOOL.name, TOOL.checklist);
+    const docLines = checklistLines(TOOL.checklist);
     const forModel = toolsForModel([TOOL])[0];
     check("it is the library's function: judge-only.js only hands it on",
       [toolsForModel === require("../../execution-state-preflight").toolsForModel, createJudge({ ask() {}, readToolDefinition() {}, storage: createStorage() }).toolsForModel === toolsForModel], [true, true]);
@@ -141,7 +141,7 @@ function askAllGiven(id) {
     check("a labelled line written in the description is given to the model as it is: prose, no condition (1.49)",
       toolsForModel([{ name: "t", description: labelled }])[0].description, labelled);
     check("in a document, a line dressed as a list, in bold, behind a quote or heading mark, or with escaped or full-width brackets is a line; a task-list box and a label after other words are not",
-      checklistLines("t", [{ document: "t.md", text: "- [Required] A.\n1. **[Verify]** B.\n**[Notice] C.**\n- [x] shipped\n> [Required] D.\n### \\[Verify\\] E.\n\uff3bNotice\uff3d F.\nConditions: [Required] stays.\n[Requried] G." }])
+      checklistLines([{ document: "t.md", text: "- [Required] A.\n1. **[Verify]** B.\n**[Notice] C.**\n- [x] shipped\n> [Required] D.\n### \\[Verify\\] E.\n\uff3bNotice\uff3d F.\nConditions: [Required] stays.\n[Requried] G." }])
         .map(l => `${l.label} ${l.text}`),
       ["Required A.", "Verify B.", "Notice C.", "Required D.", "Verify E.", "Notice F.", "Requried G."]);
     check("a tool with no description is left as it is", toolsForModel([{ name: "t" }]), [{ name: "t", description: "" }]);

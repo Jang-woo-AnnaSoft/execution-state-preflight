@@ -19,7 +19,7 @@ const { labelledLines, checkAgainst, createStorage } = require("../../adopt-exam
 const { checklistLines } = require("../../execution-state-preflight");
 // The tool's lines are in its checklist document (spec 4.2.1). A test that rewords, misspells or dresses a
 //   line edits that document, as its owner would.
-const linesOf = t => checklistLines(t.name, t.checklist);
+const linesOf = t => checklistLines(t.checklist);
 const editDoc = (t, f) => ({ ...t, checklist: t.checklist.map(d => (d.document === `${t.name}.md` ? { ...d, text: f(d.text) } : d)) });
 const { rows, providerName } = require("./compare");
 const S = require("./instructions.json");
