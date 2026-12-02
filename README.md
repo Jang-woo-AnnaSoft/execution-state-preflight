@@ -1,14 +1,13 @@
+# execution-state-preflight
+
 **Write conditions in your own words. Code checks them right before the AI acts, and records why.**\
 From a tool's requirements to regulatory rules, company and team policies, and personal boundaries — each defined by the party responsible for it.
 
 Written like a CLAUDE.md or AGENTS.md. The model may follow those; code checks these, every time.
 
-
-# execution-state-preflight
-
-**When an agent causes an incident, whose judgment was it?**
-
-Today this is usually hard to answer.
+A tool's conditions are its provider's to declare, in documents that ship with the tool.\
+Today they are written by whoever is nearest: an agent's developer in a prompt, a governance team in a policy. When no one writes them, the model decides.\
+MCP needs a way to carry them with the tool, apart from what the model reads.
 
 ---
 
