@@ -171,7 +171,7 @@ The rules an execution needs, split by who declares them. This split is the core
 
 ## Writing the provider's checklist
 
-A provider's work does not end at "this tool does X." The provider sets the tool's limits: when it must not run ([Required]), when the user must approve ([Verify]), and what the user must be told ([Notice]).
+A provider's work does not end at "this tool does X." The provider sets the tool's limits: when it must not run ([Required]), when the user must approve ([Verify]), and what the user must be told ([Notice]). Writing nothing is on the record too.
 
 Once it is set whose part each is, the model does not sway the verdict. The agent's work is to judge exactly and keep the record.
 
