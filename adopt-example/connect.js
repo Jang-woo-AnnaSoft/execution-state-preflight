@@ -185,10 +185,11 @@ async function callTool(name, args) {
 //   connection is LangChain's (@langchain/mcp-adapters).
 //   How a server hands over its checklist documents is not set yet (spec 4.2.1): MCP's tool definition
 //   has no place for them. Until it has, the rules for a server's tool are the ones you write in a
-//   checklist folder you keep for that tool (CHECKLIST_DIR). A labelled line the server writes in its
-//   description is prose, as the rest of it, and no condition. When MCP sets a way, this changes.
-//   Note that a [Required] line can only be checked if your system can measure what
-//   it names — often data on the provider's side.
+//   checklist folder you keep for that tool (CHECKLIST_DIR). That is a stopgap: you are doing the
+//   provider's part. MCP needs a way for a server to send a tool's conditions with it; when it has one,
+//   this changes. A labelled line the server writes in its description is prose, as the rest of it, and
+//   no condition. Note that a [Required] line can only be checked if your system can measure what it
+//   names — often data on the provider's side.
 //
 // elicitation: false. MCP 2026-07-28 lets a server answer tools/call with input_required: it asks the
 //   user for more input before it completes the call. The adapter, by default, would gather that input

@@ -123,7 +123,8 @@ with its `checklist/` beside it.
 
 **A tool on someone else's MCP server?** How a server hands over its checklist documents is not set
 yet (spec 4.2.1). Until it is, write the rules for that tool in a checklist folder you keep for it
-(`CHECKLIST_DIR`). `connect.js` keeps the MCP connection as comments: uncomment it and
+(`CHECKLIST_DIR`). That is a stopgap: you are doing the provider's part. MCP needs a way for a server
+to send a tool's conditions with it. `connect.js` keeps the MCP connection as comments: uncomment it and
 the gate reads the definition from the server's list, with your documents beside it. A `[Required]` line can be checked only if your system can
 measure what it names, which is often data on the provider's side.
 
