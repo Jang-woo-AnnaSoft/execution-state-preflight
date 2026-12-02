@@ -127,11 +127,10 @@ async function chat({ system, messages, tools }) {
 //   as a provider registers it on an MCP server. The agent's model and the gate read the tools from it,
 //   on every run. Build the tools from the same declaration: a tool that does something its declaration
 //   does not say is the provider's gap, here as anywhere.
-// The rules are not in the description: they are in the checklist folder (spec 4.2.1), one md document
-//   per owner. schedule_pickup.md holds the tool's own rules; company.md or a team's document, rules
-//   for every tool, or under a heading with a tool's name. Each line starts with its label ([Required],
-//   [Verify], [Notice]). The description is what the model reads to choose and call a tool; the
-//   documents are only the gate's: readToolDefinition hands them over, listTools does not.
+// The rules are in the tool's checklist documents (spec 4.2.1): md files you keep with the tool, in a
+//   checklist folder beside its declaration. Every document there is that tool's, whatever its name.
+//   Each line starts with its label ([Required], [Verify], [Notice]). The documents are only the
+//   gate's: readToolDefinition hands them over, listTools does not.
 function readToolFile(text) {
   const t = JSON.parse(text);
   if (!t || typeof t.name !== "string" || typeof t.description !== "string" || !t.inputSchema || typeof t.inputSchema !== "object") {
@@ -146,22 +145,24 @@ async function listTools() {
   return toolFiles().map(f => readToolFile(fs.readFileSync(f, "utf8")));
 }
 
-// Every document in the checklist folder (CHECKLIST_DIR, by default ./checklist), as { document, text }.
-//   Which of their lines apply to a tool is the library's to read (checklistLines), by the
-//   specification's rule. No folder: no documents.
-function readChecklist() {
-  const dir = process.env.CHECKLIST_DIR ?? path.join(__dirname, "checklist");
+// Every document in a tool's checklist folder, as { document, text }. The folder is the one beside the
+//   tool's file (./checklist for ./tool.json), or CHECKLIST_DIR, which is for one tool. No folder: no
+//   documents. Their labelled lines are read by the library (checklistLines).
+const checklistDirOf = file => process.env.CHECKLIST_DIR ?? path.join(path.dirname(file), "checklist");
+function readChecklist(dir = checklistDirOf(path.join(__dirname, "tool.json"))) {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir).filter(f => f.toLowerCase().endsWith(".md")).sort()
     .map(f => ({ document: f, text: fs.readFileSync(path.join(dir, f), "utf8") }));
 }
 // The definition as the gate reads it: the declaration, and the checklist documents beside it.
-const withChecklist = tool => ({ ...tool, checklist: readChecklist() });
+const withChecklist = (tool, dir) => ({ ...tool, checklist: readChecklist(dir) });
 
 async function readToolDefinition(name) {
-  const tool = (await listTools()).find(t => t.name === name);
-  if (!tool) throw new Error(`no tool named ${JSON.stringify(name)} is declared`);
-  return withChecklist(tool);
+  for (const f of toolFiles()) {
+    const tool = readToolFile(fs.readFileSync(f, "utf8"));
+    if (tool.name === name) return withChecklist(tool, checklistDirOf(f));
+  }
+  throw new Error(`no tool named ${JSON.stringify(name)} is declared`);
 }
 
 // Your tools, by name: each takes the arguments in the gate's record and does the thing. Called only
@@ -183,9 +184,10 @@ async function callTool(name, args) {
 //   as listTools, readToolDefinition and callTool (module.exports, at the end of this file). The
 //   connection is LangChain's (@langchain/mcp-adapters).
 //   How a server hands over its checklist documents is not set yet (spec 4.2.1): MCP's tool definition
-//   has no place for them. Until it has, the rules for a server's tool are the ones you write in your
-//   own checklist folder: the record names your document as theirs. A labelled line the server writes in
-//   its description is prose, as the rest of it, and no condition. When MCP sets a way, this changes. Note that a [Required] line can only be checked if your system can measure what
+//   has no place for them. Until it has, the rules for a server's tool are the ones you write in a
+//   checklist folder you keep for that tool (CHECKLIST_DIR). A labelled line the server writes in its
+//   description is prose, as the rest of it, and no condition. When MCP sets a way, this changes.
+//   Note that a [Required] line can only be checked if your system can measure what
 //   it names — often data on the provider's side.
 //
 // elicitation: false. MCP 2026-07-28 lets a server answer tools/call with input_required: it asks the

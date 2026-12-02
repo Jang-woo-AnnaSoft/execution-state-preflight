@@ -38,7 +38,7 @@ The gate asks about the time, the stand-in user answers yes, and the tool runs.
 | File | What you do |
 |---|---|
 | [`tool.json`](./tool.json) | **Write.** Your declaration of the tool, as an MCP tool definition: name, what it does, input schema |
-| [`checklist/`](./checklist/) | **Write.** The rules, in md documents: one named after each tool, and any for the company or a team. Only the gate reads them |
+| [`checklist/`](./checklist/) | **Write.** The tool's rules, in md documents you keep with it. Only the gate reads them |
 | [`connect.js`](./connect.js) | **Fill in.** Your model, your tools, your system's values, your storage |
 | [`principles-gated.md`](./principles-gated.md) | Goes into your agent's system prompt (both flows put it there). What the model needs to know when a gate judges its calls (spec 6.2, last paragraph) |
 | [`principles.md`](./principles.md) | The specification's 6.2 as prompt sentences, for a model with no gate (`systemPrompt("principles.md")`) |
@@ -98,10 +98,9 @@ declarations are the same.
 
 A label starts its line. A list marker, a quote or heading mark, or emphasis before it changes nothing.
 
-**Whose rules, by the document's name.** A document named after a tool (`schedule_pickup.md`) holds
-that tool's rules. Any other (`company.md`, `Ateam.md`) holds rules for every tool, and its lines for
-one tool only go under a heading with that tool's name. None overrides another: every line that
-applies is checked, and the record names the document each came from (`provider_checklist[].document`,
+**The documents come with the tool.** Every document in the tool's `checklist/` folder holds its
+rules, whatever its name; you keep them with the tool, as its developer. None overrides another: every
+line is checked, and the record names the document each came from (`provider_checklist[].document`,
 `tool_definition.documents`).
 
 Build the tool itself from the same declaration, and connect it in `connect.js` (`TOOLS`). Changing a
@@ -119,19 +118,19 @@ each read for the listing the gate settled:
 
 Until they are connected, the `[Required]` lines are unverified and nothing runs.
 
-**Several tools?** One file each, listed in `TOOLS_FILE`, separated by commas, and a checklist document
-named after each.
+**Several tools?** One file each, listed in `TOOLS_FILE`, separated by commas, each in its own folder
+with its `checklist/` beside it.
 
 **A tool on someone else's MCP server?** How a server hands over its checklist documents is not set
-yet (spec 4.2.1). Until it is, write the rules for that tool in your own `checklist/`: the record
-names your document as theirs. `connect.js` keeps the MCP connection as comments: uncomment it and
+yet (spec 4.2.1). Until it is, write the rules for that tool in a checklist folder you keep for it
+(`CHECKLIST_DIR`). `connect.js` keeps the MCP connection as comments: uncomment it and
 the gate reads the definition from the server's list, with your documents beside it. A `[Required]` line can be checked only if your system can
 measure what it names, which is often data on the provider's side.
 
 **A rule from alignment or governance?** Those stay as they are, and each decides its own rules in its
-own layer. To apply one at execution, write it as a line in a checklist document under its owner's
-name: `company.md` for every tool, under a tool's heading for one. A rule for one user goes in that
-user's checklist; a rule the model should know first goes in the principles it is given too (spec 7.2).
+own layer (spec 7.2). To apply one to a tool at execution, write it as a line in that tool's checklist
+document. A rule for one user goes in that user's checklist; a rule the model should know first goes
+in the principles it is given too.
 
 ## 2. How a line is checked
 
@@ -166,7 +165,7 @@ be compared by code, the same way every time: no model judges at run time whethe
 | What | In `connect.js` | What you put there |
 |---|---|---|
 | Model | `ask`, `say`, `chat` | Your chat model, chosen by `MODEL="provider:model"`. Install that provider's package. `ask` answers the gate in the shape it asks for (LangChain's `withStructuredOutput`), `say` writes the words of a question in plain text. With Anthropic, through its structured outputs (`method: "jsonSchema"`), as Anthropic recommends: Claude Opus 5.5 and Sonnet 5.5 refuse a forced tool call. Those take at most 24 optional keys and 16 keys with a union type in a request; the shape for reading a tool's fields has neither, however many fields the tool has. OpenAI's strict structured outputs take a shape only when every key is required, so every key in the gate's shapes is: a key that does not apply is `null` |
-| The tools' definitions | `listTools`, `readToolDefinition` | Nothing: they read `tool.json` (or the files in `TOOLS_FILE`), and `readToolDefinition` adds the documents in `checklist/` (or `CHECKLIST_DIR`). For an MCP server, uncomment the MCP connection |
+| The tools' definitions | `listTools`, `readToolDefinition` | Nothing: they read `tool.json` (or the files in `TOOLS_FILE`), and `readToolDefinition` adds the documents in the `checklist/` folder beside the tool's file (or `CHECKLIST_DIR`). For an MCP server, uncomment the MCP connection |
 | Your system's values | `MEASUREMENTS` | Calls to your own APIs. The gate calls one when it needs it, with the values it has settled (`values.item_id`). Never from the conversation |
 | Who wrote what | `labelInput(message)` | Your input path marks what the user typed. Pasted or quoted text, other people's messages and tool output are untrusted |
 | The provider's notices | `notify(lines)` | How your app shows a `[Notice]` line to the user before the tool runs, when no question carried it. As shipped it prints them. With no `notify`, a run that has a notice to show and nothing to show it with does not execute |
