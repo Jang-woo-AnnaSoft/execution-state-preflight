@@ -128,6 +128,7 @@ It looks like a prompt, but it is written more strictly. A prompt leans toward r
 - **It needs a label.** A line without one is a sentence the model reads; the gate does not check it.
 - **For a `[Required]` line, the system must be able to measure what it names.** Until that measurement is connected, the line stays unverified and **nothing runs.**
 - **A changed line is translated again, and approvals given before the change are not used in the next verdict.**
+- **Test it like the rest of the tool.** Before you ship a line, run your tool through the trial in [`tests/adopt`](./tests/adopt/) with a real model, and read each record: what was asked, which line was compared against which value, and whether it ran or held.
 
 ## Limits every agent shares
 
