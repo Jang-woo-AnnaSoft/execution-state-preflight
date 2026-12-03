@@ -124,7 +124,7 @@ After an incident the question changes. Not "why did it put in this value?" but 
 It looks like a prompt, but it is written more strictly. A prompt leans toward running: a vague line still runs, and the AI fills in the rest. A checklist leans toward holding: a line that cannot be judged stops the run and goes back to whoever wrote it.
 
 - **Say what is read, where it is read from, and what passes.** For a measured value, its unit and form too: not "the charge must be under 100 dollars," but "charge_cents, in cents, must be under 10000." What the line leaves out, the translation fills in, differently each time.
-- **A state is read for a value the tool takes.** "The order status" is read for the item the seller named, so `item_id` is a required field of the input schema. A state that no such value points to cannot be read, and the line stays unverified.
+- **A state read for something the request names is read for a value the tool takes.** "The order status" is read for the item the seller named, so `item_id` is a required field of the input schema. If the request's item is not an argument, there is nothing confirmed to read the state for, and the line stays unverified.
 - **It needs a label.** A line without one is a sentence the model reads; the gate does not check it.
 - **For a `[Required]` line, the system must be able to measure what it names.** Until that measurement is connected, the line stays unverified and **nothing runs.**
 - **A changed line is translated again, and approvals given before the change are not used in the next verdict.**
