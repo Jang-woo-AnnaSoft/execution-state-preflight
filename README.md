@@ -78,7 +78,13 @@ Rules go in md files. The model never reads them; code checks them line by line 
 | Who holds the run to them | Code | The model, which decides whether to follow | Code, before the tool runs |
 | When a rule is vague or missing | Nothing, until someone writes the code | The model fills in the rest and runs | The run stops, and the rule goes back to whoever wrote it |
 
-The model translates the rules into a form that can be compared, asks the user, finds the answers in the user's words, and tells the user why it stopped.
+Each does what it does best:
+
+- **The model reads and translates.** It turns a sentence into a form that can be compared, finds where a value is in the user's words, and writes what to ask the user and why a run stopped. Handling people's words is what models do best.
+- **Code compares, counts and records.** It compares forms with measured values, counts what is not yet confirmed, and writes the record. What must come out the same every time is code's work.
+- **People decide.** The provider sets the tool's limits; the user sets their own values and ranges.
+
+Most problems come from mixing these. A model asked to decide turns a check into a probability; code asked to understand a sentence never covers every case.
 
 Nothing unknown is filled in: it runs only with values found in the user's words or the system's data, or settled by asking. Failures and blocks are recorded, not hidden. A tool declared to go through the gate does not run without a verdict.
 
