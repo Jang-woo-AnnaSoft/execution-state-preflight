@@ -6,7 +6,7 @@
     "start:judge-only": "node judge-only-example.js"
   },
   "dependencies": {
-    "@langchain/core": "1.2.20",
+    "@langchain/core": "1.3.7",
     "@langchain/langgraph": "1.5.2",
     "@langchain/mcp-adapters": "2.0.3",
     "ajv": "8.20.0",
