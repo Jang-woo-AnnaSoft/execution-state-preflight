@@ -121,10 +121,9 @@ After an incident the question changes. Not "why did it put in this value?" but 
 
 ### Before you write one
 
-You already know how. It is the advice you have heard for prompts: be clear, and say how to judge it. Not "no evenings," but "no pickups starting after 6pm."
+It looks like a prompt, but it is written more strictly. A prompt leans toward running: a vague line still runs, and the AI fills in the rest. A checklist leans toward holding: a line that cannot be judged stops the run and goes back to whoever wrote it.
 
-One thing changes. In a prompt, a vague line still runs: the AI fills in the rest. Here, a line that cannot be judged stops the run and goes back to whoever wrote it. What follows from that:
-
+- **Say what is read, where it is read from, and what passes.** For a measured value, its unit and form too: not "the charge must be under 100 dollars," but "charge_cents, in cents, must be under 10000." What the line leaves out, the translation fills in, differently each time.
 - **It needs a label.** A line without one is a sentence the model reads; the gate does not check it.
 - **For a `[Required]` line, the system must be able to measure what it names.** Until that measurement is connected, the line stays unverified and **nothing runs.**
 - **A changed line is translated again, and approvals given before the change are not used in the next verdict.**
@@ -175,7 +174,7 @@ A provider's work does not end at "this tool does X." The provider sets the tool
 
 Once it is set whose part each is, the model does not sway the verdict. The agent's work is to judge exactly and keep the record.
 
-Each condition goes on a labelled line of its own in a checklist document: an md file beside the tool's definition, one line per rule. Write it like a CLAUDE.md or AGENTS.md. The gate reads it, not the model: the tool's description only says what the tool does, and the forms of the values go in the input schema. The same rule under each label:
+Each condition goes on a labelled line of its own in a checklist document: an md file beside the tool's definition, one line per rule. Write it like a CLAUDE.md or AGENTS.md, but more strictly (see [Before you write one](#before-you-write-one)). The gate reads it, not the model: the tool's description only says what the tool does, and the forms of the values go in the input schema. The same rule under each label:
 
 ```text
 [Required] Stop if the color the sensor reads is red. Red means R > 200, G < 50, B < 50.
