@@ -137,7 +137,7 @@ This is not a brake on agents. It widens what can be left to them without a pers
 | Today's fix | Approve, then run | Approve, then run | Approve, then run | "The user approved" |
 | This spec | Runs | A person fills it in, with a source checked for every value, then it runs | Blocked | Each run as it ran, each block with its cause |
 
-Pushed to run more, agents left blocking for last. When the model filled a blank with a plausible value, nobody could see where the value came from, so every fix became "approve, then run." Here, a person filling a blank is not one approval. Each value is checked against a declared source, the user's words or the system's data, and recorded with it. A value with no source is not filled in by the model: the user is asked.
+Pushed to run more, agents left blocking for last. When the model filled a blank with a plausible value, nobody could see where the value came from. A misreading, a made-up value and a skipped check all came out in the same shape: a wrong call. So every fix became "approve, then run." Here, a person filling a blank is not one approval. Each value is checked against a declared source, the user's words or the system's data, and recorded with it. A value with no source is not filled in by the model: the user is asked.
 
 A block is one of four kinds:
 
