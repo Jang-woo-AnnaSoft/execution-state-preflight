@@ -9,6 +9,8 @@ Whoever owns a rule writes and changes it as a single line of plain language, no
 
 Starting from the tool, the [specification](./spec.en.md) sets what form a rule takes and who sets it; the code checks it and records why.
 
+Not a safety brake. Only what has a confirmed source runs, exactly as it is. The intent and the values come from the user's words and the system's data; each condition is declared by whoever is responsible for it. The model reads and translates, but does not decide. Every run and every block is recorded with its reason and whose part it was. [More than run or block](./model-reasons-agent-executes.en.md#more-than-run-or-block)
+
 Rules can be written not only for MCP tools but at every point an agent passes through, apart from what the model reads.
 
 ---
@@ -46,23 +48,6 @@ When a rule is vague, code does not guess. It goes back to the rule's owner (a u
 <sub>Claude Sonnet 5.5, November 2026. In eight such runs on four models, the agent always asked first; after the yes, four called and the gate held all four, and four did not call.</sub>
 
 ---
-
-## Why there is no answer today
-
-Before an agent calls a tool, the model judges all of this at once:
-
-- what the user asked for
-- whether to run it now or later
-- whether this tool is the one that does it
-- where each value comes from
-- what to check and what to skip
-- whether it may run
-
-What is left on the execution side is the final tool call. A misreading, a made-up value and a skipped check all come out in the same shape: "a wrong call".
-
-So after an incident, only explanations like these are left: "The model misjudged." "The guardrails were not designed well enough." Neither says *what* was not declared, or *who* should have declared it. That information is usually not recorded.
-
-How far the model may judge was never set, so there is no line from which to say where it went wrong.
 
 ## What this is
 
