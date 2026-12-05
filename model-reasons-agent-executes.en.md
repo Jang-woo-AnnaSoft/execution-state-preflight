@@ -126,6 +126,46 @@ Each time, the agent changed the execution unit rather than retrying the blocked
 
 This does not replace isolation or access control, and it holds only on the paths declared as execution units. A route nobody declared, like the DNS resolver, is not seen by the gate (8.6).
 
+### More than run or block
+
+This is not a brake on agents. It widens what can be left to them without a person watching. When approval is the only check, a feature nobody is there to approve has to be locked. With declared conditions, a run goes ahead within them with nobody watching, and each condition added is one more thing that can be left to the agent.
+
+| | Correct input | Incomplete input | Must not run | What is left |
+|---|---|---|---|---|
+| Before AI | Runs | Blocked | Blocked | Success or error |
+| AI today | Runs | The model fills the blank or goes around it, and it runs | Comes last | A success log, incidents included |
+| Today's fix | Approve, then run | Approve, then run | Approve, then run | "The user approved" |
+| This spec | Runs | A person fills it in, with a source checked for every value, then it runs | Blocked | Each run as it ran, each block with its cause |
+
+Pushed to run more, agents left blocking for last. When the model filled a blank with a plausible value, nobody could see where the value came from, so every fix became "approve, then run." Here, a person filling a blank is not one approval. Each value is checked against a declared source, the user's words or the system's data, and recorded with it. A value with no source is not filled in by the model: the user is asked.
+
+A block is one of four kinds:
+
+| Block | About | Who can lift it |
+|---|---|---|
+| A value is missing or has no source | The input | The user, by filling it in: in effect, ask and run |
+| A user's condition is not met | The user's limit | The user, by changing or withdrawing the condition |
+| A provider's [Required] line is not met | The tool's limit | Not the user. The state changes, or the provider changes the line |
+| A rule cannot be judged as written | The declaration | Whoever declared it (definition repair, 6.3) |
+
+What the user is asked and still cannot confirm does not run. Where a line was put into a wrong form, the adopter who chose the model sees it; where the system's data could not be read, the adopter fixes the connection. So the record names one of four causes: the user, the model, the system, or the tool.
+
+The third kind is the new one. The input is complete and approved, yet the order was cancelled, the balance is short, or the item belongs to someone else. That is not an input error but the tool's limit. A provider declares not only what a tool does, but when it cannot.
+
+Today an agent is not told those limits in advance, so it sends the call. A tool server kept apart from the agent has no channel to pass them on. When one company builds both, the channel is there, but the two roles are not written down apart; one organization holding both roles still holds two. A tool with no check runs the call as sent. A tool that refuses after the call returns a failure the model reads as an obstacle (above), and the record shows success or failure, not the cause.
+
+Here the check moves in front of the call. The run stops before it reaches the tool, the record names the line and the system value that did not hold, and calling again does not change the verdict, because it rests on the system's data, not on the call's arguments. The tool's own check stays as the last line of defence, as a machine keeps its internal guard and still has an interlock at the door.
+
+Approval can also move forward. When the user states a range ("Saturday, 1 to 6pm", "under 100 dollars"), it becomes the user's condition: a value inside it runs without asking, a value outside it stops, and with the user's consent the range is kept for later runs.
+
+| | "Always allow" (the Muse case) | A range approved in advance |
+|---|---|---|
+| What is approved | A kind of action | A range of values |
+| Record | None | Who approved which sentence, and when; for each run, whether the value was inside it |
+| Withdrawing it | Change a setting | Withdraw the condition, asked on its own |
+
+Three things remain. A value still needs a source: a range filters values, it does not supply them. A vague range is confirmed once, in the form it will be checked in. A provider's [Required] lines are judged whatever the user's range.
+
 ### What it costs, and where it fits
 
 The cost is in model calls: about five more for each turn the gate judged, and about three more for each blank the user had to fill. It fits executions that are hard to undo, not control loops that run in milliseconds.
