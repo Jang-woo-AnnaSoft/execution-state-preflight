@@ -1043,6 +1043,13 @@ function askAllGiven(id) {
     const text = JSON.stringify(r2);
     check("  no arguments and no decision in what it returned", [text.includes(SAT_2PM), "call_arguments" in r2, "execution_decision" in r2, "decision" in r2], [false, false, false, false]);
     check("  nothing was executed by judging", s.calls.length, 0);
+    // [DERIVED] Values a tool's own model made inside an execution under way go with the call (spec 5.2).
+    await s.store.persist("user:outer_task:u9", { action_key: "user:outer_task:u9", actor: "gate", execution_decision: "execute" });
+    const r3 = await judge.run({ unitKey: "u9", conversation: s.connect.labelInput({ typed: "Set up the pickup for listing LST-2291." }),
+      toolCall, derived: { from: "user:outer_task:u9", values: { item_id: "LST-2291" } } });
+    const dc = ((await s.store.list(r3.key)).at(-1)?.value_checks ?? []).find(c => c.id === "derived_data") ?? {};
+    check("  judge.run takes the values a tool's own model made, located at the execution under way", [dc.status, dc.located_at?.execution],
+      ["checked", "user:outer_task:u9"]);
     let threw = null;
     try { await judge.recordResult({ reason: "hand-built" }, { ok: true }); } catch (e) { threw = e.message; }
     check("recordResult takes a record read from storage, not a hand-built one", typeof threw, "string");
