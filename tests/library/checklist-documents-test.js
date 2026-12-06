@@ -100,6 +100,13 @@ const run = (definition, rule = () => CHECKED, lib = { createPreflight }) =>
   check("each line from a document is put into a form",
     items.filter(i => i.label !== "Notice").map(i => Boolean(i.form_translation)), [true, true, true]);
 
+  // [Prefer] is the user's alone (spec 3.3): a provider's [Prefer] line is not read, and is no gap either.
+  const withPrefer = { ...TOOL, checklist: [...DOCUMENTS, { document: "style.md", text: "[Prefer] Send in the morning." }] };
+  const rp = await run(withPrefer);
+  check("a provider's [Prefer] line is not read: not an item, not a gap, the verdict and the definition as without it",
+    [(rp.provider_checklist ?? []).length, (rp.provider_checklist ?? []).some(i => /morning/.test(i.description ?? "")),
+     rp.execution_decision, rp.tool_definition?.hash === r.tool_definition?.hash],
+    [4, false, r.execution_decision, true]);
   const inDescription = await run({ ...TOOL, description: `${TOOL.description}\n[Required] The account must be open.` });
   check("a labelled line in the description is no condition: the description is the model's",
     [inDescription.provider_checklist?.length, inDescription.execution_decision], [0, "execute"]);

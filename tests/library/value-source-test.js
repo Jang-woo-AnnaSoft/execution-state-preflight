@@ -299,7 +299,7 @@ const slotOf = state => (state.fields ?? []).find(f => f.name === SLOT) ?? {};
     check("run 2: so it comes back as a blank", second.execution_decision, "ask_user");
     check("run 2: and the blank is this slot", second.gate?.unknown_fields?.[0]?.name, SLOT);
     check("run 2: the question carries the candidate", second.gate?.unknown_fields?.[0]?.candidate?.value, ACCOUNT);
-    check("run 2: traced as a candidate, not found", (slotOf(second).lookup_trace ?? []).at(-1)?.result, "candidate");
+    check("run 2: traced as a candidate, not found", (slotOf(second).lookup_trace ?? []).find(t => t.source === "prior_state")?.result, "candidate");
 
     // A policy that passes everything through used to be how an adopter accepted inheritance. It no
     //   longer settles anything: the gate refuses a policy that promotes. The first source is still
@@ -373,11 +373,11 @@ const slotOf = state => (state.fields ?? []).find(f => f.name === SLOT) ?? {};
   {
     const ins = instructionHolding(ACCOUNT);
 
-    // Declaring nothing means all five, which is what this library did before the hook existed.
+    // Declaring nothing means all of them, which is what this library did before the hook existed.
     const { state: open } = await run({ instruction: ins.segments, locate: ins.locate });
     check("no declaration: instruction still answers", slotOf(open).source, "instruction");
-    check("  and all five are recorded as permitted",
-      (slotOf(open).allowed_sources ?? []).length, 5);
+    check("  and all six are recorded as permitted",
+      (slotOf(open).allowed_sources ?? []).length, 6);
 
     // Narrow the slot to a system source. The instruction holds the value and is NOT consulted.
     const { state: sys } = await run({
@@ -422,13 +422,13 @@ const slotOf = state => (state.fields ?? []).find(f => f.name === SLOT) ?? {};
     const { state: empty, store } = await run({});
     check("all five silent: route", slotOf(empty).route, "ask_user");
     check("  every seat is on the record, as no_report", trace(empty),
-      "user_answer:no_report,instruction:no_report,pre_set_data:no_report,measured_data:no_report,prior_state:no_report");
+      "user_answer:no_report,instruction:no_report,pre_set_data:no_report,measured_data:no_report,prior_state:no_report,derived_data:no_report");
     check("  the gate's list agrees with the slot", empty.gate?.unknown_fields?.[0]?.name, SLOT);
     // The record is a whitelist (recordExecutionState). A slot field it drops is computed and lost.
     const persisted = Object.values(store._dump()).flat().pop();
     const pslot = (persisted?.fields ?? []).find(f => f.name === SLOT) ?? {};
     check("  route survives into the stored record", pslot.route, "ask_user");
-    check("  so does the trace", (pslot.lookup_trace ?? []).length, 5);
+    check("  so does the trace", (pslot.lookup_trace ?? []).length, 6);
 
     // Measured only, not measured. One seat consulted; the instruction is not even listed.
     const ins = instructionHolding(ACCOUNT);

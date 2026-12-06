@@ -402,8 +402,8 @@ async function main() {
     check("args.buyer_contact is the measured value", result.args?.buyer_contact, ctx.buyer_contact);
     check("allowed_sources reaches the arm record",
       (byName.buyer_contact?.allowed_sources ?? []).join(","), "measured_data");
-    check("an undeclared slot permits all five",
-      (byName.item_id?.allowed_sources ?? []).length, 5);
+    check("an undeclared slot permits all six, derived_data last",
+      [(byName.item_id?.allowed_sources ?? []).length, (byName.item_id?.allowed_sources ?? []).at(-1)], [6, "derived_data"]);
 
     // The measurement cannot answer. The seller's wording is still there and must still not
     // settle it, and the user must not be asked: 4.5(b), the system owes the answer. That is a
