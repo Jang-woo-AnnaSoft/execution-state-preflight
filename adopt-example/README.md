@@ -9,8 +9,8 @@ from that record. Start with LangChain's `createAgent`: `middleware.js` does thi
 of your own, `judge-only-example.js` shows how. Only the second keeps the executing party outside the
 agent's graph, as the specification describes (spec 3.5).
 
-There are two ways in. What you write (`tool.json`, `checklist/`) and what you connect (`connect.js`) are
-the same in both.
+There are two ways in. What you write (`tool.json`, `checklist/`, `users/`) and what you connect (`connect.js`)
+are the same in both.
 
 | | LangChain `createAgent` (recommended) | Your own loop |
 |---|---|---|
@@ -39,6 +39,7 @@ The gate asks about the time, the stand-in user answers yes, and the tool runs.
 |---|---|
 | [`tool.json`](./tool.json) | **Write.** Your declaration of the tool, as an MCP tool definition: name, what it does, input schema |
 | [`checklist/`](./checklist/) | **Write.** The tool's rules, in md documents you keep with it. Only the gate reads them |
+| [`users/`](./users/) | **The user writes.** One file per tool, `<tool id>.md`: what the user calls the tool, the values they keep for it, their conditions. The gate reads it before every run. Shipped with nothing set |
 | [`connect.js`](./connect.js) | **Fill in.** Your model, your tools, your system's values, your storage |
 | [`principles-gated.md`](./principles-gated.md) | Goes into your agent's system prompt (both flows put it there). What the model needs to know when a gate judges its calls (spec 6.2, last paragraph) |
 | [`principles.md`](./principles.md) | The specification's 6.2 as prompt sentences, for a model with no gate (`systemPrompt("principles.md")`) |
@@ -171,7 +172,7 @@ be compared by code, the same way every time: no model judges at run time whethe
 | Who wrote what | `labelInput(message)` | Your input path marks what the user typed. Pasted or quoted text, other people's messages and tool output are untrusted |
 | The provider's notices | `notify(lines)` | How your app shows a `[Notice]` line to the user before the tool runs, when no question carried it. As shipped it prints them. With no `notify`, a run that has a notice to show and nothing to show it with does not execute |
 | The tool call | `TOOLS` | Your tool, by name: it takes the arguments in the gate's record and does the thing. For an MCP server, the commented `mcpCallTool` |
-| The user's settings | `readPreSet(userId, toolName)` | Optional. What the user saved for this tool, read from your own storage. As shipped it returns none |
+| The user's settings | `readPreSet(userId, toolId)`, `readActionNames(userId)` | Nothing: they read the user's file for each tool in `users/` (or `USERS_DIR`). Keep a folder per user and return it from `usersDirOf` |
 | Records | `store` | Append-only, somewhere the agent cannot rewrite. A LangGraph `BaseStore` through `records.js`: `InMemoryStore` as shipped, kept only while the process runs. To keep records longer, change that one line in `connect.js` to a persistent store such as `PostgresStore` |
 | Waiting conversations | `checkpointer` | A persistent LangGraph checkpointer, for example Postgres |
 
@@ -211,8 +212,8 @@ know (spec 1.2). Hand them over, and the model is not asked:
   (`context: { whenCase: "immediate" }`, or `judge.run({ …, whenCase })` in your own loop).
 - **Which tool.** Fixing the tools is the harness's: give the agent only the tools you chose. Whether the
   act asked for is that tool's act still needs the user's words, but a name the user approved for a tool
-  (`readActionNames` in `connect.js`, spec 4.1.1) is matched by lookup, and the record says so
-  (`matched_by: "record"`).
+  ("What I call it" in `users/<tool id>.md`, read by `readActionNames`, spec 4.1.1) is matched by lookup,
+  and the record says so (`matched_by: "record"`).
 
 Each saves one model call per judgment. For "when", the record shows the case, not who settled it.
 
@@ -311,18 +312,23 @@ Your model writes the message from those alone; without its words there is still
 The example shows it, and gives it to the model as its call's result. Without this, a hold ends with
 nothing said: a real run held on a `[Required]` line did.
 
-**Settings and the last execution** (spec 5.2). Give `createJudge` a `readPreSet(userId, toolName)`
-(`connect.js` has a starting point) and the gate reads the user's settings for the tool: `trust:
-"user"` with `approved_by`, `approved_at` and `approved_in` is a setting, recorded with them; any other
-trust, a value a model remembered, is shown to the user and counts only once approved. When a call
-executes, `recordResult` keeps the record for this user and tool, and the next run offers its values
-when nothing else gives them ("same place as last time"), again only once approved. When the user's
-words give a field one value and a stored setting holds another, both are shown and the user chooses.
-How settings come to be stored is yours.
+**Settings and the last execution** (spec 5.2). The user's settings are written in the user's file for
+the tool, `users/<tool id>.md`, under three headings: "What I call it", "Pre-set values", "Conditions"
+(a filled one is in the [main README](../README.md#writing-the-users-checklist)). Every run starts by
+reading it: `readPreSet(userId, toolId)` and `readActionNames(userId)` in `connect.js`, which
+`createJudge` and the middleware are given. A missing file, or one with nothing under its headings,
+means nothing is set. A pre-set value is one `field: value` line, and it is the user's (`trust:
+"user"`); a line kept from a conversation ends with who approved it, when and where — `(approved by
+seller_1, 2026-11-20, in chat)` — and the record keeps them. A value a model remembered is not written
+here: it is shown to the user and counts only once approved. When a call executes, `recordResult`
+keeps the record for this user and tool, and the next run offers its values when nothing else gives
+them ("same place as last time"), again only once approved. When the user's words give a field one
+value and the file holds another, both are shown and the user chooses.
 
 **Most runs can be settled by settings.** A value the user saved and approved as a setting is not asked
-again. A condition the user saved as a standing setting goes in `userChecklist`, already confirmed by the
-user, and is compared as one stated now (spec 4.4). Store a condition as you store a value: as the
+again. The file's "Conditions" are not read yet: until the library reads the user's labels, a condition
+the user saved as a standing setting goes in `userChecklist`, already confirmed by the user, and is
+compared as one stated now (spec 4.4). Store a condition as you store a value: as the
 user stated it (`stated_as`), with the form they confirmed, `trust: "user"`, and `approved_by`,
 `approved_at` and `approved_in`; the record keeps them with the condition. At instruction time one
 "keep this?" can store both, the values and the conditions the user just confirmed. A setting stored
@@ -333,10 +339,9 @@ the user approves as settings: the gate then asks only for what neither the user
 settings settle, or where the two differ, and the record still says which setting settled each field.
 A value a model remembered is not a setting until the user approves it.
 
-**Write each value and condition with the tool it is for.** A provider's checklist is for one tool; a
-user's settings, and the rules a user writes for an agent, cover many. Not "no pickups after 8 pm" but
-"schedule_pickup: no pickups after 8 pm"; not "my address is …" but "schedule_pickup, location: …".
-The tool named with each is what tells which of them this call is judged by.
+**Each file is for one tool.** A provider's checklist is for one tool; a user's settings cover many, so
+they are kept one file per tool, named by its id. The file a line is in is what tells which call it
+is judged by: "no pickups after 8 pm" in `users/schedule_pickup.md` is for that tool alone.
 
 **Try it without blocking.** Because judging only records, you can call `judge.run` beside your
 agent as it is and read the records, before anything depends on them. Most first records will ask:
@@ -522,8 +527,8 @@ party, records the agent cannot rewrite, trust labels set on arrival), decide th
 - **A call deferred for later.** It is recorded with what to run it on (`deferred_input`). When it is
   due, call the gate again with that input; do not execute from the earlier record.
 - **What is stored.** Values are recorded as given. Mask what must not be kept or shown, in the store.
-- **Saved settings.** How a value is kept for next time, and how the user agrees to it, is yours. A
-  value counts as a setting only when the store says the user approved it, and who, when and where.
-  Take a one-use setting out of the store once a record shows it was used (spec 3.5, 5.2).
+- **Saved settings.** They are kept in `users/<tool id>.md`. How the user agrees to keep one is yours:
+  write a line only once the user said yes, as they stated it, with who approved it, when and where.
+  Take a one-use setting out of the file once a record shows it was used (spec 3.5, 5.2).
 - **Nested arguments.** A value nested inside an argument is not a slot of its own: its source is
   checked only with the argument it sits in. Keep what must be checked at the top of the input schema.

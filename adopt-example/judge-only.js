@@ -804,11 +804,11 @@ async function noticesFor(storage, record) {
  * @param measurements   the names your system can measure (for comparable forms)
  * storage needs persist, load and list. Keep it append-only, where the agent cannot rewrite it (spec 8.2).
  */
-// readPreSet: (userId, toolName) → the user's settings for the tool (preSetData, see judgeRound), from
-//   your store. Optional: without it there are none. How a setting comes to be stored, and the user's
-//   consent to it, is yours (README, "For safety, consider these").
+// readPreSet: (userId, toolId) → the user's settings for the tool (preSetData, see judgeRound), from the
+//   user's file for the tool (connect.js, users/<tool id>.md). Optional: without it there are none.
 // whenCase: for every run, where your product settles it (see judgeRound); a run's own whenCase wins.
-// readActionNames: (userId) → what the user calls your tools (userActionName, see judgeRound).
+// readActionNames: (userId) → what the user calls your tools (userActionName, see judgeRound), from the
+//   same files. Both are read at the start of every run.
 function createJudge({ ask, measure, readToolDefinition, measurements = [], storage, userId = "user", model = "model", runId = "judge",
                        readPreSet, whenCase: productWhenCase, readActionNames }) {
   for (const [n, f] of Object.entries({ ask, readToolDefinition })) {

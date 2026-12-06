@@ -13,6 +13,8 @@
  *   notify              the provider's notices, shown to the user before the tool runs
  *   callTool            the real tool call: your own tool; or the MCP server's
  *   store               where decision records and kept translations go
+ *   readPreSet, readActionNames   the user's file for each tool (users/<tool id>.md): what they keep, what
+ *                       they call the tool
  *   checkpointer        where a conversation waits while the user answers
  *
  * Keys and addresses come from the environment, never from this file:
@@ -26,6 +28,7 @@
  *   TOOLS_FILE       your declaration of the tools: MCP tool definitions, one JSON file each,
  *                    separated by commas (default ./tool.json, beside this file)
  *   MCP_SERVER_URL   only with the MCP connection below, uncommented: the server that serves the tools
+ *   USERS_DIR        optional: the folder of the user's files, one per tool (default ./users, beside this file)
  *
  * A function left unconnected fails closed: a measurement that is not connected is "not measured", so
  * a check that needs it is unverified and the run does not execute.
@@ -301,31 +304,78 @@ const baseStore = new InMemoryStore();
 const store = recordStore(baseStore);
 const steps = recordStore(baseStore, "steps");
 
+// ── the user's file for each tool: users/<tool id>.md ──────────────────────────────────────────
+// What the user calls the tool, the values they keep for it, and their conditions, one file per tool,
+//   under three headings: "What I call it", "Pre-set values", "Conditions". The gate reads it before
+//   every run (readPreSet, readActionNames); a missing file, or one with nothing under its headings,
+//   means nothing is set. The tool id is the tool's name; with tools from more than one server, give
+//   each an id no other has, and name its file by it. A name that could leave the folder ("..", "/")
+//   has no file.
+// The folder is USERS_DIR, or ./users beside this file. It holds one user's files: keep a folder per
+//   user and return it from usersDirOf.
+// The file is the user's. An item goes in only once the user agreed to keep it, as they stated it; the
+//   model does not write here. A line kept from a conversation ends with who approved it, when, and
+//   where: (approved by seller_1, 2026-11-20, in chat). The user can take any item back.
+const usersDirOf = userId => process.env.USERS_DIR ?? path.join(__dirname, "users");
+const APPROVED = /\s*\(approved by ([^,()]+),\s*([^,()]+),\s*in ([^()]+)\)\s*$/;
+function readUserFile(userId, toolId) {
+  const out = { names: [], preSet: {}, conditions: [] };
+  if (typeof toolId !== "string" || !/^[A-Za-z0-9_.-]+$/.test(toolId) || /^\.+$/.test(toolId)) return out;
+  const file = path.join(usersDirOf(userId), `${toolId}.md`);
+  if (!fs.existsSync(file)) return out;
+  let section = null;
+  for (const raw of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
+    const heading = raw.match(/^##\s+(.*?)\s*$/);
+    if (heading) { section = heading[1].toLowerCase(); continue; }
+    const line = raw.trim();
+    if (line === "") continue;
+    const m = line.match(APPROVED);
+    const approved = { approved_by: m ? m[1].trim() : null, approved_at: m ? m[2].trim() : null, approved_in: m ? m[3].trim() : null };
+    const body = m ? line.slice(0, m.index).trim() : line;
+    if (section === "what i call it") {
+      for (const q of body.matchAll(/"([^"]+)"/g)) out.names.push({ words: q[1], ...approved });
+    } else if (section === "pre-set values") {
+      const i = body.indexOf(":");
+      if (i > 0) out.preSet[body.slice(0, i).trim()] = { value: body.slice(i + 1).trim(), trust: "user", ...approved };
+    } else if (section === "conditions") {
+      out.conditions.push({ text: body, ...approved });
+    }
+  }
+  return out;
+}
+
 // ── readPreSet: the user's settings for a tool ─────────────────────────────────────────────────
-// (userId, toolName) → { field: { value, trust, approved_by, approved_at, approved_in } } (spec 5.2).
-//   trust "user": a setting the user approved; keep who approved it, when, and where, so the record can
-//   say so. Any other trust (a value a model remembered on its own) is shown to the user as a candidate,
-//   never used as a setting. How settings come to be stored, and the user's consent, is yours: a
-//   settings page, a "remember this?" in your agent, or a tool of its own that goes through the gate.
-//   This starting point has none.
-// Each setting is kept with the tool it is for: a provider's checklist is for one tool, a user's
-//   settings cover many. The user's standing conditions are kept the same way (spec 4.4): a condition
-//   the user stated, stored only when the user agreed to keep it, as they stated it (stated_as) with the
-//   form they confirmed, the tool it is for, and who approved it, when, and where. Load them at instruction time and hand them to the gate as
-//   userChecklist (judge.run, or the run's context with the middleware), where they are compared as a
-//   condition stated now would be. They are the user's: the user can take one back.
-async function readPreSet(userId, toolName) {
-  return {};
+// (userId, toolId) → { field: { value, trust, approved_by, approved_at, approved_in } } (spec 5.2), from
+//   "Pre-set values" in the tool's file, one "field: value" a line, the value as written. They are the
+//   user's (trust "user"). A value only your system may give, such as the buyer's contact, is not one
+//   the user can keep: the gate does not take it from here.
+// The "Conditions" of the file are not read yet. Until the library reads the user's labels, hand the
+//   user's standing conditions to the gate as userChecklist (judge.run, or the run's context with the
+//   middleware): as they stated them (stated_as), with the form they confirmed, and who approved them,
+//   when, and where. They are compared as a condition stated now would be (spec 4.4).
+async function readPreSet(userId, toolId) {
+  return readUserFile(userId, toolId).preSet;
 }
 
 // ── WHEN_CASE, readActionNames: what your system already settles (spec 1.2, 4.1.1) ─────────────
 // WHEN_CASE: "immediate" if your product only runs what is asked now; the gate then does not ask the
 //   model when to run. Left null, the model reads it. A run your scheduler starts says so per run instead.
-// readActionNames: (userId) → { "<their words>": { tool, trust: "user" } }, what the user calls your tools,
-//   as the user approved it. A name in it is matched by lookup. This starting point has none.
+// readActionNames: (userId) → { "<their words>": { tool, trust: "user" } }, from "What I call it" in every
+//   file in the user's folder, each name with the tool its file is for. A name in it is matched by
+//   lookup. A name two files claim is left out: it does not tell which tool, and the model reads it.
 const WHEN_CASE = null;
 async function readActionNames(userId) {
-  return {};
+  const dir = usersDirOf(userId);
+  if (!fs.existsSync(dir)) return {};
+  const byName = new Map();
+  for (const f of fs.readdirSync(dir).filter(f => f.endsWith(".md")).sort()) {
+    const tool = f.slice(0, -3);
+    for (const n of readUserFile(userId, tool).names) {
+      const seen = byName.get(n.words);
+      byName.set(n.words, seen === undefined || seen?.tool === tool ? { tool, trust: "user" } : null);
+    }
+  }
+  return Object.fromEntries([...byName].filter(([, v]) => v));
 }
 
 // ── checkpointer: where a conversation waits ───────────────────────────────────────────────────
@@ -335,7 +385,7 @@ const checkpointer = new MemorySaver();
 
 // chatModel: the agent's model itself, for LangChain's createAgent (middleware.js); chat is the same model,
 //   called one turn at a time (judge-only-example.js).
-module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, readChecklist, withChecklist, measure, labelInput, notify, callTool, store, steps, readPreSet, readActionNames, WHEN_CASE, checkpointer,
+module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, readChecklist, withChecklist, measure, labelInput, notify, callTool, store, steps, readUserFile, readPreSet, readActionNames, WHEN_CASE, checkpointer,
                    MEASUREMENTS, TOOLS, MODEL_NAME, readToolFile, askWith, structuredMethod, modelOptions };
 // With the MCP connection above uncommented:
 //   listTools: mcpListTools, readToolDefinition: mcpReadToolDefinition, callTool: mcpCallTool
