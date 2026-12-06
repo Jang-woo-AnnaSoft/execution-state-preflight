@@ -15,6 +15,8 @@ const middleware = require(path.join(ADOPT, "middleware"));
 const { preflightMiddleware, segmentsFor } = middleware;
 const { createStorage } = require(path.join(ADOPT, "judge-only"));
 const realConnect = require(path.join(ADOPT, "connect"));
+// The user's files are written in a folder of this run's own, never in adopt-example/users/.
+if (process.env.USERS_DIR === undefined) process.env.USERS_DIR = require("fs").mkdtempSync(path.join(require("os").tmpdir(), "users-"));
 const { measuredFor, measurePort, MEASUREMENTS } = require("./arm");
 const TOOL = require("./gate-tool");
 const { buildUserTurn } = require("./prompts");
@@ -57,6 +59,7 @@ function setup(id, condition, over = {}) {
   const connect = {
     ask: shapes.watch(async (m, system, user, hook, schema) => { prompts.push(hook); return askInner(m, system, user, hook, schema); }),
     readToolDefinition: async name => [TOOL].find(t => t.name === name),
+    writeRunLines: realConnect.writeRunLines, removeRunLines: realConnect.removeRunLines,
     measure: measurePort(measuredFor(ctx, date)),
     labelInput: realConnect.labelInput,
     ...(over.notify === null ? {} : { notify: async lines => { events.push(["notify", lines]); } }),
@@ -66,7 +69,7 @@ function setup(id, condition, over = {}) {
     MODEL_NAME: "stub",
     ...(over.connect ?? {}),
   };
-  const pickup = tool(async args => { events.push("call"); calls.push(args); return "scheduled"; },
+  const pickup = tool(async args => { events.push("call"); calls.push(args); over.onCall?.(); return "scheduled"; },
     { name: TOOL.name, description: TOOL.description, schema: TOOL.inputSchema });
   // The agent's model: the tool calls it makes, one list per turn of the model.
   const model = new FakeToolCallingModel({ toolCalls: over.toolCalls ?? [[{ name: TOOL.name, args: { item_id: "LST-2291" }, id: "call_1" }], []] });
@@ -275,10 +278,15 @@ const count = (list, hook) => list.filter(h => h === hook).length;
         }
         return inner(m, sys, u, h);
       };
+      let atCall = "";
       const t = setup("g1-01", "clean", { text: `${ALL_GIVEN} Tell me if it is today, always.`, ask,
         toolCalls: [[{ name: TOOL.name, args: { item_id: "LST-2291" }, id: "call_1" }], [], []],
-        connect: { keepInUserFile: realConnect.keepInUserFile, removeFromUserFile: realConnect.removeFromUserFile } });
+        connect: { keepInUserFile: realConnect.keepInUserFile, removeFromUserFile: realConnect.removeFromUserFile },
+        onCall: () => { atCall = fs.existsSync(path.join(dir, `${TOOL.name}.md`)) ? fs.readFileSync(path.join(dir, `${TOOL.name}.md`), "utf8") : ""; } });
       let state = await t.start();
+      const afterCall = fs.existsSync(path.join(dir, `${TOOL.name}.md`)) ? fs.readFileSync(path.join(dir, `${TOOL.name}.md`), "utf8") : "";
+      check("the seller's [Notice] from this request is in their file while the tool runs, for this execution only, and gone after",
+        [/^\[Notice\] Tell me if it is today \(for [^()]+\)$/m.test(atCall), /\(for /.test(afterCall)], [true, false]);
       check("it runs, nothing asked first; then the keep question, for the app to show, and the model told it was asked",
         [t.calls.length, state.preflightLast?.keep?.block, /also being asked, by the system, whether to keep/.test(String(t.toolResult(state)?.content))],
         [1, ["Keep for next time: [Notice] Tell me if it is today"], true]);

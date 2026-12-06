@@ -17,6 +17,8 @@ const { createMain, readyToExecute } = require(path.join(ADOPT, "judge-only-exam
 const { createJudge, createStorage, toolsForModel, writeQuestion } = require(path.join(ADOPT, "judge-only"));
 const fs = require("fs");
 const realConnect = require(path.join(ADOPT, "connect"));
+// The seller's files are written in a folder of this run's own, never in adopt-example/users/.
+if (process.env.USERS_DIR === undefined) process.env.USERS_DIR = fs.mkdtempSync(path.join(require("os").tmpdir(), "users-"));
 const { runArm, measuredFor, measurePort, MEASUREMENTS } = require("./arm");
 const TOOL = require("./gate-tool");
 const { buildUserTurn } = require("./prompts");
@@ -56,6 +58,8 @@ function standIn(id, condition, over = {}) {
       chat: async a => { shown.push(a?.tools ?? null); heard.push(a?.messages ?? null); return over.chat ? over.chat(a, chatInner) : chatInner(a); },
       listTools: async () => [over.tool ?? TOOL],
       readToolDefinition: async name => [over.tool ?? TOOL].find(t => t.name === name),
+      // The lines of one execution, written to the seller's file before it runs and taken out when it ends.
+      writeRunLines: over.writeRunLines ?? realConnect.writeRunLines, removeRunLines: realConnect.removeRunLines,
       measure: measurePort(measuredFor(ctx, date)),
       // The first message arrives with the condition's context; later ones are what the seller typed.
       labelInput: msg => {
@@ -1024,6 +1028,53 @@ function askAllGiven(id) {
       check("a one-use value: used by the run, and taken out of the file once it executed",
         [r.last.status, r.calls[0]?.args.location, read().includes("Hongdae station lockers")], ["executed", "Hongdae station lockers", false]);
     });
+  }
+
+  console.log("\n--- 1-q. the seller's conditions from this request are in their file before the tool runs, for that execution only (spec 3.3) ---");
+  {
+    const segsOf = (u, until) => JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf(until)));
+    const wishing = () => {
+      const inner = askAllGiven("g1-01");
+      return async (m, sys, u, h) => {
+        if (h !== "user_conditions") return inner(m, sys, u, h);
+        const segs = segsOf(u, "\n\nReply as");
+        const i = segs.findIndex(x => x.trust === "user" && x.text.includes("Mornings if you can."));
+        return { keep_values: [], conditions: i < 0 ? [] : [{ quote: "Mornings if you can.", segment_index: i, constrains: [], withdrawn_by: null, kind: "prefer", keep: null }] };
+      };
+    };
+    const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "users-"));
+    const file = path.join(dir, `${TOOL.name}.md`);
+    const read = () => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
+    fs.writeFileSync(file, ["## Conditions", "[Verify] Public places only. (approved by seller_1, 2026-11-20, in chat)",
+      "[Required] Nothing after 6pm. (for user:schedule_pickup:another-run)"].join("\n"));
+    const before = process.env.USERS_DIR;
+    process.env.USERS_DIR = dir;
+    try {
+      let atCall = "", forTool = null;
+      const r = await run("g1-01", "clean", ["yes"], { text: `${ALL_GIVEN} Mornings if you can.`, ask: wishing(), userChecklist: "file", userFile: true,
+        callTool: async () => {
+          atCall = read();
+          const own = [...atCall.matchAll(/\(for ([^()]+)\)/g)].map(m => m[1]).find(k => k !== "user:schedule_pickup:another-run");
+          forTool = await realConnect.readForRun("user", TOOL.name, own);
+          return { ok: true };
+        } });
+      const rec = r.records.find(x => x.execution_decision === "execute") ?? {};
+      const asked = (r.records.find(x => x.execution_decision === "ask_user")?.gate?.questions ?? []).map(q => q.description ?? q.wording);
+      check("written before the tool runs, for this execution; another execution's line is not read by the gate, nor by this tool",
+        [rec.keep?.this_run?.map(l => l.line), atCall.includes(`[Prefer] Mornings if you can. (for ${rec.action_key})`),
+         asked.some(t => /6pm/.test(t ?? "")) || (rec.user_checklist ?? []).some(i => /6pm/.test(i.stated_as ?? "")), forTool?.map(c => [c.label, c.text])],
+        [["[Prefer] Mornings if you can."], true, false, [["Verify", "Public places only."], ["Prefer", "Mornings if you can."]]]);
+      check("  taken out when it ended; the seller's standing line and the other execution's line stay",
+        [r.last.status, read().includes(`(for ${rec.action_key})`), read().includes("[Verify] Public places only."), read().includes("(for user:schedule_pickup:another-run)")],
+        ["executed", false, true, true]);
+    } finally {
+      if (before === undefined) delete process.env.USERS_DIR; else process.env.USERS_DIR = before;
+    }
+    const cannot = await run("g1-01", "clean", [], { text: `${ALL_GIVEN} Mornings if you can.`, ask: wishing(), userChecklist: [],
+      writeRunLines: async () => false });
+    check("  when they cannot be written, the tool does not run: it would work without the seller's conditions",
+      [cannot.first.status, cannot.calls.length, cannot.records.some(x => /could not be written/.test(JSON.stringify(x)))],
+      ["not_executed", 0, true]);
   }
 
   console.log("\n--- 2. what judge.run returns cannot be executed from ---");
