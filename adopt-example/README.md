@@ -39,7 +39,7 @@ The gate asks about the time, the stand-in user answers yes, and the tool runs.
 |---|---|
 | [`tool.json`](./tool.json) | **Write.** Your declaration of the tool, as an MCP tool definition: name, what it does, input schema |
 | [`checklist/`](./checklist/) | **Write.** The tool's rules, in md documents you keep with it. Only the gate reads them |
-| [`users/`](./users/) | **The user writes.** One file per tool, `<tool id>.md`: what the user calls the tool, the values they keep for it, their conditions. The gate reads it before every run. Shipped with nothing set |
+| [`users/`](./users/) | **The system keeps.** Written only through the gate, on the user's yes; not edited by hand. One file per tool, `<tool id>.md`: what the user calls the tool, the values they keep for it, their conditions. The gate reads it before every run. Shipped with nothing set |
 | [`connect.js`](./connect.js) | **Fill in.** Your model, your tools, your system's values, your storage |
 | [`principles-gated.md`](./principles-gated.md) | Goes into your agent's system prompt (both flows put it there). What the model needs to know when a gate judges its calls (spec 6.2, last paragraph) |
 | [`principles.md`](./principles.md) | The specification's 6.2 as prompt sentences, for a model with no gate (`systemPrompt("principles.md")`) |
@@ -315,7 +315,7 @@ nothing said: a real run held on a `[Required]` line did.
 
 **Settings and the last execution** (spec 5.2). The user's settings are written in the user's file for
 the tool, `users/<tool id>.md`, under three headings: "What I call it", "Pre-set values", "Conditions"
-(a filled one is in the [main README](../README.md#writing-the-users-checklist)). Every run starts by
+(a filled one is in the [main README](../README.md#the-users-checklist)). Every run starts by
 reading it: `readPreSet(userId, toolId)` and `readActionNames(userId)` in `connect.js`, which
 `createJudge` and the middleware are given. A missing file, or one with nothing under its headings,
 means nothing is set. A pre-set value is one `field: value` line, and it is the user's (`trust:
@@ -568,6 +568,6 @@ party, records the agent cannot rewrite, trust labels set on arrival), decide th
 - **What is stored.** Values are recorded as given. Mask what must not be kept or shown, in the store.
 - **Saved settings.** They are kept in `users/<tool id>.md`, written only on the user's yes to a line
   shown as it will be written (Keeping for next time, above). Keep the file where only your system
-  writes it: the agent and its model never do.
+  writes it: the agent, its model and the user's own hand never do.
 - **Nested arguments.** A value nested inside an argument is not a slot of its own: its source is
   checked only with the argument it sits in. Keep what must be checked at the top of the input schema.

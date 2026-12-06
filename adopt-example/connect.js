@@ -314,9 +314,10 @@ const steps = recordStore(baseStore, "steps");
 //   has no file.
 // The folder is USERS_DIR, or ./users beside this file. It holds one user's files: keep a folder per
 //   user and return it from usersDirOf.
-// The file is the user's. An item goes in only once the user agreed to keep it, as they stated it; the
-//   model does not write here. A line kept from a conversation ends with who approved it, when, and
-//   where: (approved by seller_1, 2026-11-20, in chat). The user can take any item back.
+// The system keeps the file, not the user: a line goes in, changes or goes only through the gate, on the
+//   user's yes to the line as it will be written (keepInUserFile, removeFromUserFile); neither the model
+//   nor the user edits it by hand. Each line ends with who approved it, when, and where:
+//   (approved by seller_1, 2026-11-20, in chat). The user takes a line back by saying so.
 const usersDirOf = userId => process.env.USERS_DIR ?? path.join(__dirname, "users");
 const APPROVED = /\s*\(approved by ([^,()]+),\s*([^,()]+),\s*in ([^()]+)\)\s*$/;
 // A value kept for one run only ends with (one-use): it is taken out once a run that used it executed.
