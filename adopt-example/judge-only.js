@@ -862,6 +862,10 @@ async function keepAfterRun({ judge, connect, userId = "user", model = "model" }
   const written = [];
   if (!record?.action_key || typeof connect.removeFromUserFile !== "function") return { ask: null, written };
   const toolId = record.tool_call?.name;
+  // The lines written for this execution (beforeRun) end with it, executed or not.
+  if (typeof connect.removeRunLines === "function" && await connect.removeRunLines(userId, toolId, record.action_key)) {
+    written.push({ removed: `the lines for ${record.action_key}` });
+  }
   const k = judge.keeps(record);
   for (const r of k.removals) {
     if (await connect.removeFromUserFile(userId, toolId, { section: r.section, line: r.line })) written.push({ removed: r.line, because: r.because ?? null });
@@ -877,6 +881,23 @@ async function keepAfterRun({ judge, connect, userId = "user", model = "model" }
   const text = (await writeQuestion({ ask: connect.ask, say: connect.say, model }, { questions: k.questions, conversation }))
     ?? "Keep these for next time?";
   return { ask: { text, block: k.block, message: [text, ...k.block.map(l => `- ${l}`)].join("\n"), questions: k.questions }, written };
+}
+// [KEEP] Before a call runs: the user's conditions and [Prefer] lines from this request (the record's
+//   keep.this_run), written to their file for the tool with (for <action_key>), so a tool's own model
+//   reads them before it works (spec 3.3). → { ok, lines }. Not ok: they could not be written, and the
+//   call does not run: the tool would work without the user's conditions.
+async function beforeRun({ judge, connect, userId = "user" }, { record }) {
+  const lines = Array.isArray(record?.keep?.this_run) ? record.keep.this_run : [];
+  if (lines.length === 0) return { ok: true, lines };
+  if (typeof connect.writeRunLines !== "function") return { ok: false, lines, why: "no place to write the user's conditions for this run" };
+  try {
+    const ok = await connect.writeRunLines(userId, record.tool_call?.name, record.action_key, lines);
+    if (!ok) return { ok: false, lines, why: "the user's conditions for this run could not be written" };
+  } catch (e) {
+    return { ok: false, lines, why: `the user's conditions for this run could not be written: ${e?.message ?? e}` };
+  }
+  await judge.recordKeep(record, { written_for_run: lines.map(l => l.line) });
+  return { ok: true, lines };
 }
 // The user's next words after the keep questions: each yes written to their file for the tool as it was
 //   shown, each no left out, both recorded with the user's words. A question not answered is not asked
@@ -1008,6 +1029,6 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
 }
 
 module.exports = {
-  createJudge, judgeRound, writeResult, noticesFor, keepQuestions, readKeepAnswers, keepAfterRun, answerKeeps, writeQuestion, writeStop, stopFacts, toolsForModel, messagesFor, afterCall, createHooks, createStorage, checkAgainst, segmentsOf, FORM_KINDS, WHEN_CASES,
+  createJudge, judgeRound, writeResult, noticesFor, keepQuestions, readKeepAnswers, beforeRun, keepAfterRun, answerKeeps, writeQuestion, writeStop, stopFacts, toolsForModel, messagesFor, afterCall, createHooks, createStorage, checkAgainst, segmentsOf, FORM_KINDS, WHEN_CASES,
   createPreflight, labelledLines, readTranslatedForms, renderValue, answerSchema, formSegments, SHAPES, extractionShape, openForm,
 };

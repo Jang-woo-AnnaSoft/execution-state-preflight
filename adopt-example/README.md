@@ -334,7 +334,7 @@ words (spec 3.3, 4.4):
   the user is asked to approve it for the values shown, as below.
 - `[Verify]`: the user approves it for the values shown, each run.
 - `[Notice]`: told before the tool runs, with the provider's notices. Nothing waits on it.
-- `[Prefer]`: what the user would like, handed to the tool's own model. Not counted, never a reason to stop.
+- `[Prefer]`: what the user would like, read by the tool's own model. Not counted, never a reason to stop.
 
 A condition said in a request takes its label the same way, from the user's words and answers: words
 asking to be told make it `[Notice]`, "if possible" makes it `[Prefer]`, a confirmed form makes it
@@ -359,6 +359,11 @@ written only on their yes:
 - **Changed.** A kept `[Required]` line no form compares is approved each run; after the run the user is
   asked to change it to `[Verify]`. A kept line they said is not something to ask, to `[Prefer]`.
 - **One-use.** A value line ending in `(one-use)` is taken out once a run that used it executed.
+- **This run's lines.** Before a call runs, the user's conditions and `[Prefer]` lines from this request
+  are written with `(for <action_key>)`, so a tool with its own model can read them before it works
+  (`connect.readForRun`: the standing lines and its own execution's, never another's). Not written,
+  not run. They are taken out when the execution ends, executed or not; the gate never reads them.
+  How the tool learns its `action_key` is yours.
 
 `judge-only-example.js` does this after each run (`keepAfterRun`) and on the next message
 (`answerKeeps`); the middleware puts the question in `preflightLast.keep.message` for your app to show

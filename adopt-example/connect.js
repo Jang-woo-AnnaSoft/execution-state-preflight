@@ -321,6 +321,10 @@ const usersDirOf = userId => process.env.USERS_DIR ?? path.join(__dirname, "user
 const APPROVED = /\s*\(approved by ([^,()]+),\s*([^,()]+),\s*in ([^()]+)\)\s*$/;
 // A value kept for one run only ends with (one-use): it is taken out once a run that used it executed.
 const ONE_USE = /\s*\(one-use\)\s*$/;
+// A condition written for one execution only ends with (for <its action_key>): written before it runs, so a
+//   tool's own model can read it, and taken out when it ends. The gate does not read these: it reads this
+//   request's conditions from the request itself.
+const FOR_RUN = /\s*\(for ([^()]+)\)\s*$/;
 const userFileOf = (userId, toolId) => (typeof toolId === "string" && /^[A-Za-z0-9_.-]+$/.test(toolId) && !/^\.+$/.test(toolId)
   ? path.join(usersDirOf(userId), `${toolId}.md`) : null);
 // A line's words, without who approved it and without (one-use): what a line is matched by.
@@ -347,8 +351,10 @@ function readUserFile(userId, toolId) {
       if (i > 0) out.preSet[body.slice(0, i).trim()] = { value: body.slice(i + 1).trim(), trust: "user", ...approved, ...(oneUse ? { one_use: true } : {}) };
     } else if (section === "conditions") {
       // One labelled line each, as in a provider's checklist; a line without a label is not a condition.
-      const l = body.match(/^(?:[-*+]\s+)?\[([^\]]+)\]\s*(.*)$/);
-      if (l && l[2].trim() !== "") out.conditions.push({ label: l[1].trim(), text: l[2].trim(), ...approved });
+      const run = body.match(FOR_RUN);
+      const words = run ? body.slice(0, run.index).trim() : body;
+      const l = words.match(/^(?:[-*+]\s+)?\[([^\]]+)\]\s*(.*)$/);
+      if (l && l[2].trim() !== "") out.conditions.push({ label: l[1].trim(), text: l[2].trim(), ...approved, ...(run ? { for: run[1].trim() } : {}) });
     }
   }
   return out;
@@ -419,11 +425,47 @@ async function removeFromUserFile(userId, toolId, { section, line, field }) {
 //   runs; a [Prefer] line is what the user would like, never a reason to stop. Who approved each, when and
 //   where, as the line says.
 async function readUserChecklist(userId, toolId) {
-  return readUserFile(userId, toolId).conditions.map(c => ({
+  return readUserFile(userId, toolId).conditions.filter(c => !c.for).map(c => ({
     id: `uf:${crypto.createHash("sha256").update(`${c.label}\u0000${c.text}`).digest("hex").slice(0, 12)}`,
     label: c.label, stated_as: c.text, description: c.text, in_words: true, trust: "user",
     approved_by: c.approved_by, approved_at: c.approved_at, approved_in: c.approved_in,
   }));
+}
+
+// ── writeRunLines, removeRunLines, readForRun: the lines of one execution ──────────────────────
+// Before a call runs, its user conditions and [Prefer] lines from the request (the record's
+//   keep.this_run) are written with (for <action_key>), so a tool's own model can read them before it
+//   works (spec 3.3); when the execution ends, executed or not, they are taken out. readForRun is what such
+//   a tool reads: the user's standing lines and the lines for its own execution, never another's. How the
+//   tool learns its action_key is yours.
+async function writeRunLines(userId, toolId, actionKey, lines) {
+  if (!userFileOf(userId, toolId) || typeof actionKey !== "string" || /[()]/.test(actionKey)) return false;
+  for (const l of lines ?? []) {
+    if (typeof l?.line !== "string") continue;
+    editUserFile(userId, toolId, "conditions", (rows, h, end) => {
+      const full = `${l.line} (for ${actionKey})`;
+      if (rows.some((r, i) => i > h && i < end && r.trim() === full)) return false;
+      let last = h;
+      for (let i = h + 1; i < end; i++) if (rows[i].trim() !== "") last = i;
+      rows.splice(last + 1, 0, full);
+      return true;
+    });
+  }
+  return true;
+}
+async function removeRunLines(userId, toolId, actionKey) {
+  return editUserFile(userId, toolId, "conditions", (rows, h, end) => {
+    const before = rows.length;
+    for (let i = end - 1; i > h; i--) {
+      const m = rows[i].trim().match(FOR_RUN);
+      if (m && m[1].trim() === actionKey) rows.splice(i, 1);
+    }
+    return rows.length !== before;
+  });
+}
+async function readForRun(userId, toolId, actionKey) {
+  return readUserFile(userId, toolId).conditions.filter(c => !c.for || c.for === actionKey)
+    .map(c => ({ label: c.label, text: c.text, ...(c.for ? { for: c.for } : {}) }));
 }
 
 // ── WHEN_CASE, readActionNames: what your system already settles (spec 1.2, 4.1.1) ─────────────
@@ -454,7 +496,7 @@ const checkpointer = new MemorySaver();
 
 // chatModel: the agent's model itself, for LangChain's createAgent (middleware.js); chat is the same model,
 //   called one turn at a time (judge-only-example.js).
-module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, readChecklist, withChecklist, measure, labelInput, notify, callTool, store, steps, readUserFile, readPreSet, readUserChecklist, readActionNames, keepInUserFile, removeFromUserFile, WHEN_CASE, checkpointer,
+module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, readChecklist, withChecklist, measure, labelInput, notify, callTool, store, steps, readUserFile, readPreSet, readUserChecklist, readActionNames, keepInUserFile, removeFromUserFile, writeRunLines, removeRunLines, readForRun, WHEN_CASE, checkpointer,
                    MEASUREMENTS, TOOLS, MODEL_NAME, readToolFile, askWith, structuredMethod, modelOptions };
 // With the MCP connection above uncommented:
 //   listTools: mcpListTools, readToolDefinition: mcpReadToolDefinition, callTool: mcpCallTool

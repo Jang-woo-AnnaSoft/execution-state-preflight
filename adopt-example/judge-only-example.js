@@ -49,7 +49,7 @@
 const fs = require("fs");
 const path = require("path");
 const { randomUUID } = require("crypto");
-const { keepAfterRun, answerKeeps, createJudge, writeQuestion, writeStop, messagesFor, afterCall } = require("./judge-only");
+const { beforeRun, keepAfterRun, answerKeeps, createJudge, writeQuestion, writeStop, messagesFor, afterCall } = require("./judge-only");
 const defaultConnect = require("./connect");
 
 function systemPrompt(file = "principles-gated.md") {
@@ -177,6 +177,12 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
       await connect.notify(notice.toShow.map(d => d.description));
       told.push(...notice.toShow.map(d => ({ id: d.id, description: d.description, when: "before_call" })));
     }
+    // 8. The user's conditions and [Prefer] lines from this request are written for this execution before
+    //   it runs, so a tool's own model can read them (spec 3.3). Not written, not run.
+    const forRun = await beforeRun({ judge, connect, userId }, { record });
+    if (!forRun.ok) return notRun(forRun.why, { told });
+    // They end with the execution, whatever its end.
+    const endRun = async () => { if (typeof connect.removeRunLines === "function") await connect.removeRunLines(userId, record.tool_call.name, record.action_key); };
     const name = record.tool_call.name, args = record.call_arguments;
     let result;
     // A call that fails is reported, not retried: whether the tool did anything is for you to find out
@@ -185,6 +191,7 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
     catch (e) {
       const error = String(e?.message ?? e);
       await judge.recordResult(record, { ok: false, error, told });                            // 5
+      await endRun();
       conversation.push(afterCall(toolCall, "failed", error));
       return { ...own, status: "call_failed", callError: error };
     }
@@ -192,6 +199,7 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
       const error = result.inputRequired ? "the tool asked for more input instead of completing"
         : ((result.content ?? []).map(c => c?.text ?? "").join(" ").trim() || "the tool reported an error");
       await judge.recordResult(record, { ok: false, error, told });
+      await endRun();
       conversation.push(afterCall(toolCall, "failed", error));
       return { ...own, status: "tool_error", callError: error };
     }

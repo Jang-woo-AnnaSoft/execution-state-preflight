@@ -24,7 +24,7 @@ const { createMiddleware, ToolMessage, HumanMessage, AIMessage, tool } = require
 const { interrupt, Command } = require("@langchain/langgraph");
 const { withLangGraph } = require("@langchain/langgraph/zod");
 const { z } = require("zod");
-const { createJudge, writeQuestion, writeStop, answerSchema, afterCall, messagesFor, toolsForModel, keepAfterRun, answerKeeps } = require("./judge-only");
+const { createJudge, writeQuestion, writeStop, answerSchema, afterCall, messagesFor, toolsForModel, beforeRun, keepAfterRun, answerKeeps } = require("./judge-only");
 const { whyNotReady, systemPrompt } = require("./judge-only-example");   // the executing side's own reading of the record
 const defaultConnect = require("./connect");
 
@@ -241,6 +241,11 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
         await connect.notify(notice.toShow.map(d => d.description));
         told.push(...notice.toShow.map(d => ({ id: d.id, description: d.description, when: "before_call" })));
       }
+      // The user's conditions and [Prefer] lines from this request, written for this execution before it
+      //   runs, so a tool's own model can read them (spec 3.3). Not written, not run.
+      const forRun = await beforeRun({ judge, connect, userId }, { record });
+      if (!forRun.ok) return notRun(forRun.why, { told });
+      const endRun = async () => { if (typeof connect.removeRunLines === "function") await connect.removeRunLines(userId, record.tool_call.name, record.action_key); };
       const args = record.call_arguments;
       let result;
       try { result = await handler({ ...request, toolCall: { ...toolCall, args } }); }
@@ -249,6 +254,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       catch (e) {
         const error = String(e?.message ?? e);
         await judge.recordResult(record, { ok: false, error, told });
+        await endRun();
         return done(reply(`The call failed: ${error}`, "error"),
           { status: typeof e?.kind === "string" ? e.kind : "call_failed", decision: record.execution_decision, reason: record.reason ?? null,
             callError: error, ...(e?.serverRequests ? { serverRequests: e.serverRequests } : {}) });
@@ -258,6 +264,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       const failedCall = message?.status === "error";
       if (failedCall) await judge.recordResult(record, { ok: false, error: textOf(message) || "the tool reported an error", told });
       else await judge.recordResult(record, { ok: true, told });
+      if (failedCall) await endRun();
       const k = failedCall ? { note: "", outcome: {}, state: {} } : await keepAsk(record, true);
       const outcome = { decision: record.execution_decision, reason: record.reason ?? null,
         ...(failedCall ? { status: "tool_error", callError: textOf(message) || "the tool reported an error" } : { status: "executed", executedWith: args, told }),
