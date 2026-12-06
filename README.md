@@ -248,7 +248,7 @@ This file is the overview. **The specification is the standard; the adopt exampl
 
 Start from [`adopt-example/`](./adopt-example/), with the library next to it.
 
-1. **Declare the tool** in [`tool.json`](./adopt-example/tool.json), an MCP tool definition: what it does and the input schema. **Write its rules** in [`checklist/schedule_pickup.md`](./adopt-example/checklist/schedule_pickup.md), one labelled line each.
+1. **Declare the tool** in [`tool.json`](./adopt-example/tool.json), an MCP tool definition: what it does and the input schema. **Write its rules** in [`checklist/schedule_pickup.md`](./adopt-example/checklist/schedule_pickup.md), one labelled line each. The user's settings for it go in [`users/schedule_pickup.md`](./adopt-example/users/schedule_pickup.md), shipped with nothing set.
 2. **Connect** your model, your tool and your system's data in [`connect.js`](./adopt-example/connect.js).
 3. **Put the gate in your agent** as LangChain `createAgent` middleware. Each tool call is judged before it runs; when the user has to answer, the call waits on `interrupt()`, and the tool runs with the record's arguments:
 
