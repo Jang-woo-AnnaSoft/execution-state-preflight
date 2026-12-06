@@ -49,7 +49,7 @@
 const fs = require("fs");
 const path = require("path");
 const { randomUUID } = require("crypto");
-const { createJudge, writeQuestion, writeStop, messagesFor, afterCall } = require("./judge-only");
+const { keepAfterRun, answerKeeps, createJudge, writeQuestion, writeStop, messagesFor, afterCall } = require("./judge-only");
 const defaultConnect = require("./connect");
 
 function systemPrompt(file = "principles-gated.md") {
@@ -100,6 +100,24 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
   });
   // Your agent's own state: each conversation, in order, with who wrote each part.
   const conversations = new Map();
+  // What the user was asked to keep after a run, until their next words: { record, questions, asked_through }.
+  const keeping = new Map();
+  // After a run ends, executed or not: what the user asked to keep is asked now, after the run, never
+  //   before it (spec 4.4). The question goes into the conversation as the assistant's.
+  async function afterRun(threadId, conversation, record, executed) {
+    const { ask, written } = await keepAfterRun({ judge, connect, userId, model }, { record, executed, conversation });
+    if (!ask) return written.length ? { written } : {};
+    conversation.push({ trust: "assistant", text: ask.message });
+    keeping.set(threadId, { record, questions: ask.questions, asked_through: conversation.length });
+    return { keep: { text: ask.text, block: ask.block, message: ask.message }, ...(written.length ? { written } : {}) };
+  }
+  // The user's next words, read for the keep questions before anything else is done with them.
+  async function readKeeping(threadId, conversation) {
+    const pending = keeping.get(threadId);
+    if (!pending) return null;
+    keeping.delete(threadId);
+    return answerKeeps({ judge, connect, userId }, { pending, conversation });
+  }
   // The calls each conversation waits on, each with the question it asked: { toolCall, question }.
   const waiting = new Map();
 
@@ -144,7 +162,8 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
         : await writeStop({ ask: connect.ask, say: connect.say, model }, { record, conversation });
       if (record?.action_key) await judge.recordResult(record, { executed: false, why, ...extra });      // 5
       conversation.push(afterCall(toolCall, "not_executed", stop.message));
-      return { ...own, status: "not_executed", reason: record?.reason ?? r.reason, message: stop.message, stop: stop.facts, notices: r.notices };
+      const kept = await afterRun(threadId, conversation, record, false);
+      return { ...own, status: "not_executed", reason: record?.reason ?? r.reason, message: stop.message, stop: stop.facts, notices: r.notices, ...kept };
     };
     const why = whyNotReady(record, toolCall.name);
     if (why !== null) return notRun(why);
@@ -178,7 +197,8 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
     }
     await judge.recordResult(record, { ok: true, told });                                      // 5
     conversation.push(afterCall(toolCall, "executed"));
-    return { ...own, status: "executed", executedWith: args, notices: r.notices, told };
+    const kept = await afterRun(threadId, conversation, record, true);
+    return { ...own, status: "executed", executedWith: args, notices: r.notices, told, ...kept };
   }
 
   // The answers for each waiting call (spec 6.3: an answer is for the question shown). From a form: with
@@ -203,7 +223,7 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
     const conversation = conversations.get(threadId) ?? [];
     conversations.set(threadId, conversation);
     const pending = waiting.get(threadId) ?? [];
-    let results;
+    let results, keptNow = null;
     if (pending.length > 0) {
       // 8. The answer to what waits. Each waiting call goes to the gate again with it, as it was made; the
       //   model is not asked first (the call waits for its answer, as in middleware.js). Words typed are
@@ -211,6 +231,7 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
       //   form was declined or cancelled ends: nothing runs, and the question stays open for a next call.
       const byCall = answers !== undefined ? answersByCall(pending, answers) : null;
       if (!byCall) conversation.push(...connect.labelInput(message));                          // 1
+      if (!byCall) keptNow = await readKeeping(threadId, conversation);
       waiting.delete(threadId);
       results = [];
       for (const p of pending) {
@@ -234,6 +255,7 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
     } else {
       if (answers !== undefined) throw new Error("nothing is waiting for answers in this conversation");
       conversation.push(...connect.labelInput(message));                                        // 1
+      keptNow = await readKeeping(threadId, conversation);
       const listed = await connect.listTools();
       const tools = judge.toolsForModel(listed);                                              // 6
       const out = await connect.chat({ system, messages: messagesFor(conversation), tools });
@@ -245,7 +267,7 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
       if (calls.length === 0) {
         const text = typeof out?.text === "string" ? out.text : "";
         if (text) conversation.push({ trust: "assistant", text });
-        return { status: "replied", reply: text, results: [] };
+        return { status: "replied", reply: text, results: [], ...(keptNow ? { kept: keptNow } : {}) };
       }
       results = [];
       for (const c of calls) results.push(await runCall(threadId, conversation, c, userChecklist));
@@ -261,10 +283,10 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
       return { status: "waiting",
                question: one ? one.question : { message: waits.map(x => x.question.message).join("\n\n"), calls: waits.map(x => x.tool_call_id) },
                waiting: waits.map(x => ({ tool_call_id: x.tool_call_id, name: x.name, question: x.question, notices: x.notices })),
-               notices: [...new Set(waits.flatMap(x => x.notices ?? []))], results: shown };
+               notices: [...new Set(waits.flatMap(x => x.notices ?? []))], results: shown, ...(keptNow ? { kept: keptNow } : {}) };
     }
-    if (shown.length === 1) return { ...shown[0], results: shown };
-    return { status: "several", results: shown };
+    if (shown.length === 1) return { ...shown[0], results: shown, ...(keptNow ? { kept: keptNow } : {}) };
+    return { status: "several", results: shown, ...(keptNow ? { kept: keptNow } : {}) };
   }
 
   return { turn };

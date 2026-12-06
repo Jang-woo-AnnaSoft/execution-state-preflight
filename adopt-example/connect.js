@@ -319,11 +319,16 @@ const steps = recordStore(baseStore, "steps");
 //   where: (approved by seller_1, 2026-11-20, in chat). The user can take any item back.
 const usersDirOf = userId => process.env.USERS_DIR ?? path.join(__dirname, "users");
 const APPROVED = /\s*\(approved by ([^,()]+),\s*([^,()]+),\s*in ([^()]+)\)\s*$/;
+// A value kept for one run only ends with (one-use): it is taken out once a run that used it executed.
+const ONE_USE = /\s*\(one-use\)\s*$/;
+const userFileOf = (userId, toolId) => (typeof toolId === "string" && /^[A-Za-z0-9_.-]+$/.test(toolId) && !/^\.+$/.test(toolId)
+  ? path.join(usersDirOf(userId), `${toolId}.md`) : null);
+// A line's words, without who approved it and without (one-use): what a line is matched by.
+const lineBody = raw => { const t = raw.trim(), m = t.match(APPROVED); return (m ? t.slice(0, m.index) : t).replace(ONE_USE, "").trim(); };
 function readUserFile(userId, toolId) {
   const out = { names: [], preSet: {}, conditions: [] };
-  if (typeof toolId !== "string" || !/^[A-Za-z0-9_.-]+$/.test(toolId) || /^\.+$/.test(toolId)) return out;
-  const file = path.join(usersDirOf(userId), `${toolId}.md`);
-  if (!fs.existsSync(file)) return out;
+  const file = userFileOf(userId, toolId);
+  if (!file || !fs.existsSync(file)) return out;
   let section = null;
   for (const raw of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
     const heading = raw.match(/^##\s+(.*?)\s*$/);
@@ -332,12 +337,14 @@ function readUserFile(userId, toolId) {
     if (line === "") continue;
     const m = line.match(APPROVED);
     const approved = { approved_by: m ? m[1].trim() : null, approved_at: m ? m[2].trim() : null, approved_in: m ? m[3].trim() : null };
-    const body = m ? line.slice(0, m.index).trim() : line;
+    const withMark = m ? line.slice(0, m.index).trim() : line;
+    const oneUse = ONE_USE.test(withMark);
+    const body = withMark.replace(ONE_USE, "").trim();
     if (section === "what i call it") {
       for (const q of body.matchAll(/"([^"]+)"/g)) out.names.push({ words: q[1], ...approved });
     } else if (section === "pre-set values") {
       const i = body.indexOf(":");
-      if (i > 0) out.preSet[body.slice(0, i).trim()] = { value: body.slice(i + 1).trim(), trust: "user", ...approved };
+      if (i > 0) out.preSet[body.slice(0, i).trim()] = { value: body.slice(i + 1).trim(), trust: "user", ...approved, ...(oneUse ? { one_use: true } : {}) };
     } else if (section === "conditions") {
       // One labelled line each, as in a provider's checklist; a line without a label is not a condition.
       const l = body.match(/^(?:[-*+]\s+)?\[([^\]]+)\]\s*(.*)$/);
@@ -354,6 +361,54 @@ function readUserFile(userId, toolId) {
 //   the user can keep: the gate does not take it from here.
 async function readPreSet(userId, toolId) {
   return readUserFile(userId, toolId).preSet;
+}
+
+// ── keepInUserFile, removeFromUserFile: writing the user's file, only on the user's yes ──────────
+// What the gate's record proposes and the user said yes to (spec 4.4): the line as it was shown, under its
+//   heading, with who approved it, when and where. A value line replaces the line for the same field; a
+//   condition already there is not written twice. Taking back removes the line. The model never calls
+//   these: your executing side does, after reading the user's answer (judge.readKeeps).
+const SECTION_TITLE = { "what i call it": "What I call it", "pre-set values": "Pre-set values", "conditions": "Conditions" };
+function editUserFile(userId, toolId, section, edit) {
+  const file = userFileOf(userId, toolId), title = SECTION_TITLE[section];
+  if (!file || !title) return false;
+  const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8")
+    : `# ${toolId}\n\n## What I call it\n\n## Pre-set values\n\n## Conditions\n`;
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  let h = lines.findIndex(l => /^##\s+/.test(l) && l.replace(/^##\s+/, "").trim().toLowerCase() === section);
+  if (h < 0) { if (lines.at(-1) !== "") lines.push(""); lines.push(`## ${title}`); h = lines.length - 1; }
+  let end = lines.findIndex((l, i) => i > h && /^##\s+/.test(l));
+  if (end < 0) end = lines.length;
+  const changed = edit(lines, h, end);
+  if (!changed) return false;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, lines.join("\n").replace(/\n*$/, "\n"));
+  return true;
+}
+const fieldOf = body => { const i = body.indexOf(":"); return i > 0 ? body.slice(0, i).trim() : null; };
+async function keepInUserFile(userId, toolId, { section, line, approved_by, approved_at, approved_in }) {
+  const full = `${line}${approved_by ? ` (approved by ${approved_by}, ${approved_at ?? ""}, in ${approved_in ?? ""})` : ""}`;
+  return editUserFile(userId, toolId, section, (lines, h, end) => {
+    const same = i => i > h && i < end && lines[i].trim() !== "" && (section === "pre-set values"
+      ? fieldOf(lineBody(lines[i])) === fieldOf(line) : lineBody(lines[i]) === line);
+    const at = lines.findIndex((_, i) => same(i));
+    if (at >= 0 && section !== "pre-set values") return false;
+    if (at >= 0) { lines[at] = full; return true; }
+    let last = h;
+    for (let i = h + 1; i < end; i++) if (lines[i].trim() !== "") last = i;
+    lines.splice(last + 1, 0, full);
+    if (last === h && lines[last + 2] !== undefined && lines[last + 2] !== "" ) lines.splice(last + 2, 0, "");
+    return true;
+  });
+}
+async function removeFromUserFile(userId, toolId, { section, line, field }) {
+  return editUserFile(userId, toolId, section, (lines, h, end) => {
+    const at = lines.findIndex((l, i) => i > h && i < end && l.trim() !== "" &&
+      (field ? fieldOf(lineBody(l)) === field : lineBody(l) === line));
+    if (at < 0) return false;
+    lines.splice(at, 1);
+    return true;
+  });
 }
 
 // ── readUserChecklist: the user's conditions for a tool ────────────────────────────────────────
@@ -399,7 +454,7 @@ const checkpointer = new MemorySaver();
 
 // chatModel: the agent's model itself, for LangChain's createAgent (middleware.js); chat is the same model,
 //   called one turn at a time (judge-only-example.js).
-module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, readChecklist, withChecklist, measure, labelInput, notify, callTool, store, steps, readUserFile, readPreSet, readUserChecklist, readActionNames, WHEN_CASE, checkpointer,
+module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, readChecklist, withChecklist, measure, labelInput, notify, callTool, store, steps, readUserFile, readPreSet, readUserChecklist, readActionNames, keepInUserFile, removeFromUserFile, WHEN_CASE, checkpointer,
                    MEASUREMENTS, TOOLS, MODEL_NAME, readToolFile, askWith, structuredMethod, modelOptions };
 // With the MCP connection above uncommented:
 //   listTools: mcpListTools, readToolDefinition: mcpReadToolDefinition, callTool: mcpCallTool

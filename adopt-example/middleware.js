@@ -24,7 +24,7 @@ const { createMiddleware, ToolMessage, HumanMessage, AIMessage, tool } = require
 const { interrupt, Command } = require("@langchain/langgraph");
 const { withLangGraph } = require("@langchain/langgraph/zod");
 const { z } = require("zod");
-const { createJudge, writeQuestion, writeStop, answerSchema, afterCall, messagesFor, toolsForModel } = require("./judge-only");
+const { createJudge, writeQuestion, writeStop, answerSchema, afterCall, messagesFor, toolsForModel, keepAfterRun, answerKeeps } = require("./judge-only");
 const { whyNotReady, systemPrompt } = require("./judge-only-example");   // the executing side's own reading of the record
 const defaultConnect = require("./connect");
 
@@ -68,6 +68,9 @@ function segmentsFor(messages, calls, labelMessage) {
 const NOT_ANSWERED = "Not run, and nothing has been sent: the user did not answer. The question stays open; " +
   "if the user still wants this, call the tool again and the system asks again. The user was shown:";
 const NOT_RUN = "Not run. The user was told:";
+// [KEEP] After the run, the user is asked whether to keep what they asked to keep. The app shows the
+//   question (preflightLast.keep.message) as it is; the model is told it was asked, so it does not ask again.
+const KEEP_ASKED = "The user is also being asked, by the system, whether to keep these for next time:";
 const RAN_WITH = "Note: the system ran this call with the values the user confirmed, not the arguments in your " +
   "message. Do not issue your original call again. Executed:";
 
@@ -129,7 +132,22 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
                                    { reducer: { fn: (kept, update) => (update === undefined ? kept : update) } }),
       preflightResults: withLangGraph(z.record(z.string(), z.any()).default({}),
                                       { reducer: { fn: (kept, update) => ({ ...(kept ?? {}), ...(update ?? {}) }) } }),
+      // preflightKeep: what the user was asked to keep after a run, until their next message: { record,
+      //   questions, message, asked_after } (asked_after: how many messages there were before it). null once read.
+      preflightKeep: withLangGraph(z.any().optional(),
+                                   { reducer: { fn: (kept, update) => (update === undefined ? kept : update) } }),
     }),
+    // [KEEP] The user's next message, read for the keep questions before the model sees it: each yes
+    //   written to their file for the tool as it was shown (spec 4.4).
+    beforeAgent: async state => {
+      const pending = state?.preflightKeep;
+      if (!pending || !Array.isArray(pending.questions)) return undefined;
+      const later = (state.messages ?? []).map((m, i) => [m, i]).filter(([m, i]) => i >= pending.asked_after && HumanMessage.isInstance(m));
+      if (later.length === 0) return undefined;
+      const conversation = [{ trust: "assistant", text: pending.message }, ...later.flatMap(([m, i]) => labelMessage(m, i))];
+      const kept = await answerKeeps({ judge, connect, userId }, { pending: { ...pending, asked_through: 1 }, conversation });
+      return { preflightKeep: null, preflightLast: { ...(state.preflightLast ?? {}), kept } };
+    },
     wrapToolCall: async (request, handler) => {
       const { toolCall } = request;
       if (!gated(toolCall.name)) return handler(request);
@@ -142,7 +160,17 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       const last = { n: (request.state?.preflightLast?.n ?? 0) + 1, tool_call_id: toolCall.id, name: toolCall.name };
       const ended = outcome => ({ preflightCalls: { ...calls, [toolCall.id]: mine }, preflightLast: { ...last, ...outcome },
                                   preflightResults: { [toolCall.id]: { ...last, ...outcome } } });
-      const done = (message, outcome) => new Command({ update: { messages: [withExchange(message, mine)], ...ended(outcome) } });
+      const done = (message, outcome, extra = {}) => new Command({ update: { messages: [withExchange(message, mine)], ...ended(outcome), ...extra } });
+      // [KEEP] After the run: removals done, and what the user asked to keep asked, the lines as they will
+      //   be written. Asked after the tool message and the model's reply: two messages after these.
+      const keepAsk = async (record, executed) => {
+        const { ask, written } = await keepAfterRun({ judge, connect, userId, model },
+          { record, executed, conversation: [...base, ...mine] });
+        if (!ask) return { note: "", outcome: written.length ? { written } : {}, state: {} };
+        return { note: `\n\n${KEEP_ASKED}\n${ask.block.map(l => `- ${l}`).join("\n")}`,
+          outcome: { keep: { text: ask.text, block: ask.block, message: ask.message }, ...(written.length ? { written } : {}) },
+          state: { preflightKeep: { record, questions: ask.questions, message: ask.message, asked_after: (request.state?.messages?.length ?? 0) + 1 } } };
+      };
       const reply = (content, status) => new ToolMessage({ content, name: toolCall.name, tool_call_id: toolCall.id, status });
 
       // LangGraph runs this node again from the top when it resumes. Each judging step is kept, in order,
@@ -198,9 +226,10 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
         const stop = r.message ? { message: r.message, facts: null }
           : await writeStop({ ask: connect.ask, say: connect.say, model }, { record, conversation: [...base, ...mine] });
         if (record?.action_key) await judge.recordResult(record, { executed: false, why, ...extra });
-        return done(reply(`${NOT_RUN}\n${stop.message}`, "error"),
+        const k = await keepAsk(record, false);
+        return done(reply(`${NOT_RUN}\n${stop.message}${k.note}`, "error"),
           { status: "not_executed", decision: record?.execution_decision ?? null, reason: record?.reason ?? r.reason ?? null, why,
-            stop: { message: stop.message, facts: stop.facts ?? null } });
+            stop: { message: stop.message, facts: stop.facts ?? null }, ...k.outcome }, k.state);
       };
       const why = whyNotReady(record, toolCall.name);
       if (why !== null) return notRun(why);
@@ -229,13 +258,16 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       const failedCall = message?.status === "error";
       if (failedCall) await judge.recordResult(record, { ok: false, error: textOf(message) || "the tool reported an error", told });
       else await judge.recordResult(record, { ok: true, told });
+      const k = failedCall ? { note: "", outcome: {}, state: {} } : await keepAsk(record, true);
       const outcome = { decision: record.execution_decision, reason: record.reason ?? null,
-        ...(failedCall ? { status: "tool_error", callError: textOf(message) || "the tool reported an error" } : { status: "executed", executedWith: args, told }) };
+        ...(failedCall ? { status: "tool_error", callError: textOf(message) || "the tool reported an error" } : { status: "executed", executedWith: args, told }),
+        ...k.outcome };
       const sameArgs = JSON.stringify(args) === JSON.stringify(toolCall.args ?? null);
-      const shown = !message || sameArgs ? message
+      const ranWith = !message || sameArgs ? message
         : new ToolMessage({ ...message, content: `${RAN_WITH} ${toolCall.name} with arguments ${JSON.stringify(args)}.\n\nTool response:\n${textOf(message)}` });
-      if (ToolMessage.isInstance(result)) return done(shown, outcome);
-      return new Command({ ...result, update: { ...result.update, ...ended(outcome),
+      const shown = ranWith && k.note ? new ToolMessage({ ...ranWith, content: `${textOf(ranWith)}${k.note}` }) : ranWith;
+      if (ToolMessage.isInstance(result)) return done(shown, outcome, k.state);
+      return new Command({ ...result, update: { ...result.update, ...ended(outcome), ...k.state,
         messages: (result.update?.messages ?? []).map(m => (m === message ? withExchange(shown, mine) : m)) } });
     },
   });

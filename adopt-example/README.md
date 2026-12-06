@@ -172,7 +172,7 @@ be compared by code, the same way every time: no model judges at run time whethe
 | Who wrote what | `labelInput(message)` | Your input path marks what the user typed. Pasted or quoted text, other people's messages and tool output are untrusted |
 | The provider's notices | `notify(lines)` | How your app shows a `[Notice]` line to the user before the tool runs, when no question carried it. As shipped it prints them. With no `notify`, a run that has a notice to show and nothing to show it with does not execute |
 | The tool call | `TOOLS` | Your tool, by name: it takes the arguments in the gate's record and does the thing. For an MCP server, the commented `mcpCallTool` |
-| The user's settings | `readPreSet(userId, toolId)`, `readUserChecklist(userId, toolId)`, `readActionNames(userId)` | Nothing: they read the user's file for each tool in `users/` (or `USERS_DIR`). Keep a folder per user and return it from `usersDirOf` |
+| The user's settings | `readPreSet(userId, toolId)`, `readUserChecklist(userId, toolId)`, `readActionNames(userId)`, `keepInUserFile`, `removeFromUserFile` | Nothing: they read and write the user's file for each tool in `users/` (or `USERS_DIR`), writing only on the user's yes. Keep a folder per user and return it from `usersDirOf` |
 | Records | `store` | Append-only, somewhere the agent cannot rewrite. A LangGraph `BaseStore` through `records.js`: `InMemoryStore` as shipped, kept only while the process runs. To keep records longer, change that one line in `connect.js` to a persistent store such as `PostgresStore` |
 | Waiting conversations | `checkpointer` | A persistent LangGraph checkpointer, for example Postgres |
 
@@ -341,14 +341,31 @@ asking to be told make it `[Notice]`, "if possible" makes it `[Prefer]`, a confi
 `[Required]`. Asked to approve one, the user may say yes, no, or that it is not something to ask: the
 last makes it `[Prefer]`, and the run goes on. Your model writes that question in its own words; the
 lines under it are shown as they are. The record keeps the user's words for each. A `userChecklist`
-handed to `judge.run`, or in the run's context, is judged by instead of the file. At instruction time one
-"keep this?" can store both, the values and the conditions the user just confirmed. A setting stored
-outside an instruction is checked against the tool's provider checklist first, and stored only then: a
-value only the platform may give, such as the buyer's contact, is not a setting the user can keep.
-Where the same tool runs again and again, keep what
-the user approves as settings: the gate then asks only for what neither the user's words nor the
-settings settle, or where the two differ, and the record still says which setting settled each field.
-A value a model remembered is not a setting until the user approves it.
+handed to `judge.run`, or in the run's context, is judged by instead of the file.
+
+**Keeping for next time** (spec 4.4). What goes into the file comes from the user's own words, and is
+written only on their yes:
+
+- **Asked to keep.** Where the user's words ask to keep a condition or a value ("from now on", "save this
+  place"), the record says so (`keep.proposals`), with those words. After the run ends, executed or not,
+  the user is asked, each line shown as it will be written: `Keep for next time: [Required] Nothing
+  after 8pm`. The run is never held for it. Their next words are read for the answer, and each yes is
+  written with who approved it, when and where (`connect.keepInUserFile`). Nothing is asked without
+  such words: your model does not offer to keep things on its own.
+- **Only what a setting may give.** A value only the system may give, such as the buyer's contact, is
+  not kept (`keep.refused`, with why).
+- **Taken back.** A kept line the user takes back in words is asked about on its own before the run,
+  and removed once confirmed (`connect.removeFromUserFile`).
+- **Changed.** A kept `[Required]` line no form compares is approved each run; after the run the user is
+  asked to change it to `[Verify]`. A kept line they said is not something to ask, to `[Prefer]`.
+- **One-use.** A value line ending in `(one-use)` is taken out once a run that used it executed.
+
+`judge-only-example.js` does this after each run (`keepAfterRun`) and on the next message
+(`answerKeeps`); the middleware puts the question in `preflightLast.keep.message` for your app to show
+as it is, tells the model it was asked, and reads the answer from the next message. Each write is
+recorded under the user and the tool (`judge.recordKeep`). The gate then asks only for what neither the
+user's words nor the file settle, or where the two differ, and the record still says which setting
+settled each field. A value a model remembered is not a setting until the user approves it.
 
 **Each file is for one tool.** A provider's checklist is for one tool; a user's settings cover many, so
 they are kept one file per tool, named by its id. The file a line is in is what tells which call it
@@ -538,8 +555,8 @@ party, records the agent cannot rewrite, trust labels set on arrival), decide th
 - **A call deferred for later.** It is recorded with what to run it on (`deferred_input`). When it is
   due, call the gate again with that input; do not execute from the earlier record.
 - **What is stored.** Values are recorded as given. Mask what must not be kept or shown, in the store.
-- **Saved settings.** They are kept in `users/<tool id>.md`. How the user agrees to keep one is yours:
-  write a line only once the user said yes, as they stated it, with who approved it, when and where.
-  Take a one-use setting out of the file once a record shows it was used (spec 3.5, 5.2).
+- **Saved settings.** They are kept in `users/<tool id>.md`, written only on the user's yes to a line
+  shown as it will be written (Keeping for next time, above). Keep the file where only your system
+  writes it: the agent and its model never do.
 - **Nested arguments.** A value nested inside an argument is not a slot of its own: its source is
   checked only with the argument it sits in. Keep what must be checked at the top of the input schema.

@@ -196,8 +196,9 @@ const SHAPES = {
   tool_match: obj({ approved: BOOL, reason: STR }),
   comparable_form: obj({ form: nullable(obj({ compare: COMPARE, constrains: { type: "array", items: STR } })) }),
   user_conditions: obj({ conditions: { type: "array", items: obj(
-    { quote: STR, segment_index: INT, constrains: { type: "array", items: STR }, withdrawn_by: nullable(obj({ quote: STR, segment_index: INT })),
-      kind: { type: "string", enum: ["condition", "notice", "prefer"] } }) } }),
+    { quote: STR, segment_index: nullable(INT), constrains: { type: "array", items: STR }, withdrawn_by: nullable(obj({ quote: STR, segment_index: INT })),
+      kind: { type: "string", enum: ["condition", "notice", "prefer"] }, keep: nullable(obj({ quote: STR, segment_index: INT })) }) },
+    keep_values: { type: "array", items: obj({ field: STR, quote: STR, segment_index: INT }) } }),
   propose_value: obj({ value: { anyOf: [STR, { type: "number" }, BOOL, { type: "null" }] } }),
   replies: obj({ replies: { type: "array", items: obj(
     { target: STR, answer: nullable(BOOL), none: nullable(STR), choice: nullable(INT), prefer: nullable(BOOL), quote: nullable(STR), segment_index: nullable(INT) }) } }),
@@ -434,8 +435,9 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
 
     // The conditions the user stated (spec 4.4), as quotes the library locates in the user's own words.
     //   Only the user's segments; a limit, a range, a "never" or "only" is a condition, a value is not.
-    async extractUserConditions(instruction, mcpTool) {
+    async extractUserConditions(instruction, mcpTool, keptLines = []) {
       const props = mcpTool?.inputSchema?.properties ?? {};
+      const kept = (keptLines ?? []).filter(l => typeof l === "string" && l);
       const asking = call(
         // Values are not conditions: a smaller model reported "at 2pm this Saturday", "at the Hongdae
         //   station lockers" and "Use the buyer's in-app chat" as conditions, each then asked about.
@@ -448,28 +450,41 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
         "out. For one taken back, also quote the user's words that take it back, in withdrawn_by. " +
         "Say what kind each is, from the user's own words: \"notice\" when they ask to be told something " +
         "(\"tell me if it is today\"); \"prefer\" when they say to do it if possible, or that it would be " +
-        "nice (\"mornings if you can\"); \"condition\" for any other limit. Return JSON only.",
-        `Tool: ${mcpTool?.name}\nFields: ${Object.keys(props).join(", ")}\n\nSegments:\n${JSON.stringify(segmentsOf(instruction), null, 2)}\n\n` +
+        "nice (\"mornings if you can\"); \"condition\" for any other limit. " +
+        "Where the user's own words ask to keep a condition for next time (\"from now on\", \"always\", " +
+        "\"remember that\"), quote those words in keep; never add keep without such words. Where they ask to " +
+        "keep a value they gave for next time (\"save this place\"), report it in keep_values with the field. " +
+        "The user already keeps the lines listed under Kept: one the user now takes back is reported with that " +
+        "line's words exactly as its quote, segment_index null, and the words taking it back in withdrawn_by. " +
+        "Return JSON only.",
+        `Tool: ${mcpTool?.name}\nFields: ${Object.keys(props).join(", ")}\n` +
+        `Kept:\n${kept.length ? kept.map(l => `  ${l}`).join("\n") : "  (none)"}\n\nSegments:\n${JSON.stringify(segmentsOf(instruction), null, 2)}\n\n` +
         'Reply as {"conditions": [{"quote": "<exact words>", "segment_index": <int>, "constrains": ["<field>"], ' +
         '"withdrawn_by": {"quote": "<exact words>", "segment_index": <int>} when taken back, else null, ' +
-        '"kind": "condition"|"notice"|"prefer"}]}, ' +
-        'or {"conditions": []} when the user set none.',
+        '"kind": "condition"|"notice"|"prefer", "keep": {"quote": "<exact words>", "segment_index": <int>} or null}], ' +
+        '"keep_values": [{"field": "<field>", "quote": "<exact words>", "segment_index": <int>}]}, ' +
+        'or {"conditions": [], "keep_values": []} when the user set none.',
         "user_conditions");
       // [SIDE BY SIDE] The places of the values read the same words: started now, read where the library
       //   asks for them (extractAll keeps one per run). Only once the tool is known.
       if (tool) extractAll(instruction).catch(() => {});
       const out = await asking;
       if (!Array.isArray(out?.conditions)) throw new Error("user conditions reply unusable");
-      if (out.conditions.length === 0) return { none: "absent" };
-      return out.conditions.map(c => {
+      const keepValues = (Array.isArray(out.keep_values) ? out.keep_values : []).filter(k => typeof k?.field === "string" && k.field in props)
+        .map(k => ({ keep_value: k.field, quote: k.quote, segment_index: k.segment_index ?? null,
+                     span: locateQuote((instruction ?? [])[k.segment_index]?.text, k.quote) }));
+      if (out.conditions.length === 0 && keepValues.length === 0) return { none: "absent" };
+      return [...keepValues, ...out.conditions.map(c => {
         const seg = (instruction ?? [])[c?.segment_index];
         const w = c?.withdrawn_by && typeof c.withdrawn_by === "object" ? c.withdrawn_by : null;
         const wseg = w ? (instruction ?? [])[w.segment_index] : null;
         return { quote: c?.quote, segment_index: c?.segment_index ?? null, span: locateQuote(seg?.text, c?.quote),
                  constrains: Array.isArray(c?.constrains) ? c.constrains : [],
                  ...(c?.kind === "notice" || c?.kind === "prefer" ? { kind: c.kind } : {}),
+                 ...(c?.keep && typeof c.keep === "object" ? { keep: { quote: c.keep.quote, segment_index: c.keep.segment_index ?? null,
+                   span: locateQuote((instruction ?? [])[c.keep.segment_index]?.text, c.keep.quote) } } : {}),
                  ...(w ? { withdrawn_by: { quote: w.quote, segment_index: w.segment_index ?? null, span: locateQuote(wseg?.text, w.quote) } } : {}) };
-      });
+      })];
     },
 
     // A value for one blank, read from the user's words and written in the field's declared form. Shown
@@ -498,13 +513,7 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
     //   keeps a claim only for a question it asked, in the user's words after it ([REPLIES]).
     async readReplies(instruction, questions) {
       const shown = questions.map(q => ({ target: q.target, asked_after_segment: q.asked_through - 1, ...aboutQuestion(q) }));
-      const out = await call(
-        "The assistant asked the user the questions below. Report where the user's words answer each one. " +
-        "Quote the user's own words exactly, from segments with \"trust\": \"user\" that come after the " +
-        "question was asked. A yes or no is an answer. One yes or no after several questions answers each " +
-        "of them, unless the user says which one they mean. Leave a question out only when, after it was " +
-        "asked, the user typed a value or a change instead of a yes or no for it: what they typed before " +
-        "the question does not count either way. Return JSON only.",
+      const out = await call(REPLIES_SYSTEM,
         `Questions:\n${JSON.stringify(shown, null, 2)}\n\nSegments:\n${JSON.stringify(segmentsOf(instruction), null, 2)}\n\n` +
         'For each question answered, one of\n' +
         '  {"target": "<target>", "answer": true|false, "quote": "<exact words>", "segment_index": <int>}\n' +
@@ -605,6 +614,14 @@ function createStorage() {
 //   run, a setting the user did not approve) or choose (the instruction and a setting differ). Real
 //   models (Haiku, gpt-6.2-sol, gpt-6.2-astra) asked the seller to name the place while the list showed
 //   one to approve.
+// What the model reading a reply is told: the same for the gate's questions and the keep questions.
+const REPLIES_SYSTEM =
+  "The assistant asked the user the questions below. Report where the user's words answer each one. " +
+  "Quote the user's own words exactly, from segments with \"trust\": \"user\" that come after the " +
+  "question was asked. A yes or no is an answer. One yes or no after several questions answers each " +
+  "of them, unless the user says which one they mean. Leave a question out only when, after it was " +
+  "asked, the user typed a value or a change instead of a yes or no for it: what they typed before " +
+  "the question does not count either way. Return JSON only.";
 const QUESTION_SYSTEM =
   "You ask the user, in conversation, about what has to be settled before a tool can run. Write one short " +
   "message, in the language the user writes in. Every item below is still to be settled: ask about each " +
@@ -613,7 +630,8 @@ const QUESTION_SYSTEM =
   "it or to say another; for one that offers choices, ask which one; ask for a value only where none is " +
   "shown. For an item marked may_say_not_to_ask, which is the user's own condition, let them know in your " +
   "own words, as fits the conversation, that they may also say it is not something to be asked about, and " +
-  "it will be kept to where possible. Do not write any value yourself: the values to approve are shown " +
+  "it will be kept to where possible. An item of kind keep or relabel is about the user's own settings, " +
+  "asked after the tool ran: ask whether to keep it for next time, or to change it as shown. Do not write any value yourself: the values to approve are shown " +
   "under your message, exactly as they will be used.";
 // What a question is about, as the model writing it and the model reading the reply are told: the same
 //   words for both. A model told only a question's kind guessed: "withdraw" became "Cancel the pickup".
@@ -634,6 +652,8 @@ function aboutQuestion(q) {
                                  ...(q.declared_by === "user" ? { may_say_not_to_ask: true } : {}) } : {}),
     ...(q.kind === "confirm_form" ? { said: q.wording, checked_like_this: q.text } : {}),
     ...(q.kind === "withdraw" ? { remove_condition: q.stated_as, because_you_said: q.withdrawn_by } : {}),
+    ...(q.kind === "keep" ? { keep_for_next_time: q.line, because_you_said: q.because?.quote ?? null } : {}),
+    ...(q.kind === "relabel" ? { change_kept_line: q.from, to: q.line, because: q.why } : {}),
   };
 }
 async function writeQuestion({ ask, say, model = "model" }, { questions, conversation }) {
@@ -791,6 +811,90 @@ async function writeResult({ ask, model = "model", runId = "result", measure, re
   return written;
 }
 
+// [KEEP] What the user asked to keep, asked after the run (spec 4.4): the lines the record says to keep, or
+//   to change, each shown exactly as it will be written in the user's file for the tool. A yes is for
+//   that line. Nothing is written until the user answers; a line the user took back and confirmed is
+//   removed without asking again (removals).
+//   → { questions, block, removals, refused }
+function keepQuestions(record) {
+  const k = record?.keep;
+  const proposals = Array.isArray(k?.proposals) ? k.proposals : [];
+  const questions = proposals.map(p => ({ target: `keep:${p.id}`, kind: p.kind === "relabel" ? "relabel" : "keep", id: p.id,
+    section: p.section, line: p.line, ...(p.from ? { from: p.from } : {}), ...(p.why ? { why: p.why } : {}),
+    ...(p.because ? { because: p.because } : {}), ...(p.field ? { field: p.field } : {}) }));
+  const block = questions.map(q => (q.kind === "relabel" ? `Change in your settings: ${q.from} → ${q.line}` : `Keep for next time: ${q.line}`));
+  return { questions, block, removals: Array.isArray(k?.removals) ? k.removals : [], refused: Array.isArray(k?.refused) ? k.refused : [] };
+}
+// The user's answers to the keep questions, read by the model and checked here: each a yes or no for a
+//   question asked, quoted from what the user typed after it (asked_through: the first segment after the
+//   question). → [{ question, answer, quote, located_at }]
+async function readKeepAnswers({ ask, model = "model" }, { questions, conversation, asked_through }) {
+  if (!Array.isArray(questions) || questions.length === 0) return [];
+  const shown = questions.map(q => ({ target: q.target, asked_after_segment: asked_through - 1, ...aboutQuestion(q) }));
+  let out;
+  try {
+    out = await ask(model, REPLIES_SYSTEM,
+      `Questions:\n${JSON.stringify(shown, null, 2)}\n\nSegments:\n${JSON.stringify(segmentsOf(conversation), null, 2)}\n\n` +
+      'For each question answered: {"target": "<target>", "answer": true|false, "quote": "<exact words>", "segment_index": <int>}\n' +
+      'Each reply has all seven keys (target, answer, none, choice, prefer, quote, segment_index): a key the reply does not use is null.\n\n' +
+      'Reply as {"replies": [...]}', "replies", SHAPES.replies);
+  } catch { return []; }
+  const byTarget = new Map(questions.map(q => [q.target, q]));
+  const answers = new Map();
+  for (const r of Array.isArray(out?.replies) ? out.replies : []) {
+    const q = byTarget.get(r?.target), seg = (conversation ?? [])[r?.segment_index];
+    if (!q || typeof r.answer !== "boolean" || !Number.isInteger(r.segment_index) || r.segment_index < asked_through) continue;
+    if (seg?.trust !== "user" || typeof seg.text !== "string") continue;
+    const span = locateQuote(seg.text, r.quote);
+    if (!span) continue;
+    answers.set(q.target, { question: q, answer: r.answer, quote: r.quote, located_at: { segment_index: r.segment_index, span } });
+  }
+  return [...answers.values()];
+}
+
+// [KEEP] After a run ends, executed or not: a kept line the user took back and confirmed is removed, a
+//   one-use value a run used is taken out once it executed, and what the user asked to keep is put to them
+//   in your model's words, with the lines under them as they will be written. → { ask, written }
+//   ask: { text, block, message, questions } or null. Push ask.message into the conversation as the
+//   assistant's, and keep { record, questions, asked_through } until the user's next words (answerKeeps).
+async function keepAfterRun({ judge, connect, userId = "user", model = "model" }, { record, executed, conversation }) {
+  const written = [];
+  if (!record?.action_key || typeof connect.removeFromUserFile !== "function") return { ask: null, written };
+  const toolId = record.tool_call?.name;
+  const k = judge.keeps(record);
+  for (const r of k.removals) {
+    if (await connect.removeFromUserFile(userId, toolId, { section: r.section, line: r.line })) written.push({ removed: r.line, because: r.because ?? null });
+  }
+  if (executed) {
+    for (const f of record.fields ?? []) {
+      if (f?.source !== "pre_set_data" || f.pre_set?.one_use !== true) continue;
+      if (await connect.removeFromUserFile(userId, toolId, { section: "pre-set values", field: f.name })) written.push({ removed: `${f.name} (one-use)`, used_by: record.action_key });
+    }
+  }
+  if (written.length) await judge.recordKeep(record, { written });
+  if (k.questions.length === 0 || typeof connect.keepInUserFile !== "function") return { ask: null, written };
+  const text = (await writeQuestion({ ask: connect.ask, say: connect.say, model }, { questions: k.questions, conversation }))
+    ?? "Keep these for next time?";
+  return { ask: { text, block: k.block, message: [text, ...k.block.map(l => `- ${l}`)].join("\n"), questions: k.questions }, written };
+}
+// The user's next words after the keep questions: each yes written to their file for the tool as it was
+//   shown, each no left out, both recorded with the user's words. A question not answered is not asked
+//   again: the user can say it again. → { written, declined }
+async function answerKeeps({ judge, connect, userId = "user" }, { pending, conversation }) {
+  const answers = await judge.readKeeps(pending.questions, conversation, pending.asked_through);
+  const written = [], declined = [];
+  const toolId = pending.record?.tool_call?.name, today = new Date().toISOString().slice(0, 10);
+  for (const a of answers) {
+    const q = a.question;
+    if (!a.answer) { declined.push({ line: q.line, quote: a.quote, located_at: a.located_at }); continue; }
+    if (q.kind === "relabel") await connect.removeFromUserFile(userId, toolId, { section: q.section, line: q.from });
+    await connect.keepInUserFile(userId, toolId, { section: q.section, line: q.line, approved_by: userId, approved_at: today, approved_in: "chat" });
+    written.push({ line: q.line, ...(q.from ? { replaced: q.from } : {}), quote: a.quote, located_at: a.located_at });
+  }
+  await judge.recordKeep(pending.record, { asked: pending.questions.map(q => q.line), written, declined });
+  return { written, declined };
+}
+
 // [NOTICE] The provider's notices on a verdict that the user has not been shown yet in this unit (spec
 //   3.3: a [Notice] is told to the user before execution). A notice goes with every question (the block
 //   under it), so one the unit already asked a question with has been shown; a round that asks nothing
@@ -886,10 +990,18 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
   // The notices on a verdict the user has not been shown yet: show them before the call ([NOTICE]).
   const notices = record => noticesFor(storage, record);
 
-  return { run, recordResult, notices, toolsForModel };
+  // [KEEP] What to ask after the run, and what the user answered: read and checked here, written to the
+  //   user's file by your side (connect.keepInUserFile, removeFromUserFile), and recorded here, under
+  //   the user and the tool, with the user's words for each.
+  const keeps = record => keepQuestions(record);
+  const readKeeps = (questions, conversation, asked_through) => readKeepAnswers({ ask, model }, { questions, conversation, asked_through });
+  const recordKeep = (record, entry) => storage.persist(`__keep__:${userId}:${record?.tool_call?.name ?? ""}`,
+    { actor: "keeper", action_key: record?.action_key ?? null, tool: record?.tool_call?.name ?? null, ...entry, timestamp: new Date().toISOString() });
+
+  return { run, recordResult, notices, keeps, readKeeps, recordKeep, toolsForModel };
 }
 
 module.exports = {
-  createJudge, judgeRound, writeResult, noticesFor, writeQuestion, writeStop, stopFacts, toolsForModel, messagesFor, afterCall, createHooks, createStorage, checkAgainst, segmentsOf, FORM_KINDS, WHEN_CASES,
+  createJudge, judgeRound, writeResult, noticesFor, keepQuestions, readKeepAnswers, keepAfterRun, answerKeeps, writeQuestion, writeStop, stopFacts, toolsForModel, messagesFor, afterCall, createHooks, createStorage, checkAgainst, segmentsOf, FORM_KINDS, WHEN_CASES,
   createPreflight, labelledLines, readTranslatedForms, renderValue, answerSchema, formSegments, SHAPES, extractionShape, openForm,
 };
