@@ -3581,6 +3581,9 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
 //   removals   a kept line the user took back and confirmed: already the user's answer, written without
 //              asking again
 //   refused    what the user asked to keep that cannot be: why
+//   this_run   the user's conditions and [Prefer] lines from this request, with the labels they were judged
+//              by: written for this execution only, before it runs, so a tool's own model can read them
+//              (3.3); taken out when it ends. Asking to keep one is still asked after the run.
 const LABEL_WORD = { required: "Required", verify: "Verify", notice: "Notice", prefer: "Prefer" };
 function judgedLabel(it) {
   if (it.status === "prefer") return "prefer";
@@ -3590,7 +3593,7 @@ function judgedLabel(it) {
   return null;
 }
 function keepFacts(items, values, keepValues) {
-  const proposals = [], removals = [], refused = [];
+  const proposals = [], removals = [], refused = [], this_run = [];
   const line = (label, words) => `[${LABEL_WORD[label]}] ${words}`;
   const id = (kind, text) => `keep:${ruleHash(`${kind}\u0000${text}`)}`;
   for (const it of items ?? []) {
@@ -3606,8 +3609,10 @@ function keepFacts(items, values, keepValues) {
       }
       continue;
     }
-    if (it.extracted !== true || !it.keep_request || it.status === "withdrawn") continue;
+    if (it.extracted !== true || it.status === "withdrawn") continue;
     const label = judgedLabel(it);
+    if (label) this_run.push({ section: "conditions", item_id: it.id, line: line(label, it.stated_as) });
+    if (!it.keep_request) continue;
     if (!label) { refused.push({ item_id: it.id, words: it.stated_as, because: it.keep_request, why: "its label is not settled yet: its form is not confirmed, or it was not approved" }); continue; }
     proposals.push({ id: id("condition", line(label, it.stated_as)), kind: "condition", section: "conditions", item_id: it.id,
       line: line(label, it.stated_as), because: it.keep_request });
@@ -3623,7 +3628,7 @@ function keepFacts(items, values, keepValues) {
     proposals.push({ id: id("value", `${k.field}: ${text}`), kind: "value", section: "pre-set values", field: k.field,
       line: `${k.field}: ${text}`, because: { quote: k.quote, located_at: k.located_at } });
   }
-  return proposals.length || removals.length || refused.length ? { proposals, removals, refused } : null;
+  return proposals.length || removals.length || refused.length || this_run.length ? { proposals, removals, refused, this_run } : null;
 }
 
 // [OPTIONAL] Rendering only; not part of the decision.
