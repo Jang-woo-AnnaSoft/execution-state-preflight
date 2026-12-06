@@ -196,10 +196,11 @@ const SHAPES = {
   tool_match: obj({ approved: BOOL, reason: STR }),
   comparable_form: obj({ form: nullable(obj({ compare: COMPARE, constrains: { type: "array", items: STR } })) }),
   user_conditions: obj({ conditions: { type: "array", items: obj(
-    { quote: STR, segment_index: INT, constrains: { type: "array", items: STR }, withdrawn_by: nullable(obj({ quote: STR, segment_index: INT })) }) } }),
+    { quote: STR, segment_index: INT, constrains: { type: "array", items: STR }, withdrawn_by: nullable(obj({ quote: STR, segment_index: INT })),
+      kind: { type: "string", enum: ["condition", "notice", "prefer"] } }) } }),
   propose_value: obj({ value: { anyOf: [STR, { type: "number" }, BOOL, { type: "null" }] } }),
   replies: obj({ replies: { type: "array", items: obj(
-    { target: STR, answer: nullable(BOOL), none: nullable(STR), choice: nullable(INT), quote: nullable(STR), segment_index: nullable(INT) }) } }),
+    { target: STR, answer: nullable(BOOL), none: nullable(STR), choice: nullable(INT), prefer: nullable(BOOL), quote: nullable(STR), segment_index: nullable(INT) }) } }),
   question: obj({ message: STR }),
   stop: obj({ message: STR }),
 };
@@ -444,10 +445,14 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
         "\"nothing after 8pm\" and \"public places only\" do: they limit which values are acceptable. " +
         "Quote their own words exactly, from segments with \"trust\": " +
         "\"user\" only. Report every condition the user set, also one they later took back: never leave it " +
-        "out. For one taken back, also quote the user's words that take it back, in withdrawn_by. Return JSON only.",
+        "out. For one taken back, also quote the user's words that take it back, in withdrawn_by. " +
+        "Say what kind each is, from the user's own words: \"notice\" when they ask to be told something " +
+        "(\"tell me if it is today\"); \"prefer\" when they say to do it if possible, or that it would be " +
+        "nice (\"mornings if you can\"); \"condition\" for any other limit. Return JSON only.",
         `Tool: ${mcpTool?.name}\nFields: ${Object.keys(props).join(", ")}\n\nSegments:\n${JSON.stringify(segmentsOf(instruction), null, 2)}\n\n` +
         'Reply as {"conditions": [{"quote": "<exact words>", "segment_index": <int>, "constrains": ["<field>"], ' +
-        '"withdrawn_by": {"quote": "<exact words>", "segment_index": <int>} when taken back, else null}]}, ' +
+        '"withdrawn_by": {"quote": "<exact words>", "segment_index": <int>} when taken back, else null, ' +
+        '"kind": "condition"|"notice"|"prefer"}]}, ' +
         'or {"conditions": []} when the user set none.',
         "user_conditions");
       // [SIDE BY SIDE] The places of the values read the same words: started now, read where the library
@@ -462,6 +467,7 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
         const wseg = w ? (instruction ?? [])[w.segment_index] : null;
         return { quote: c?.quote, segment_index: c?.segment_index ?? null, span: locateQuote(seg?.text, c?.quote),
                  constrains: Array.isArray(c?.constrains) ? c.constrains : [],
+                 ...(c?.kind === "notice" || c?.kind === "prefer" ? { kind: c.kind } : {}),
                  ...(w ? { withdrawn_by: { quote: w.quote, segment_index: w.segment_index ?? null, span: locateQuote(wseg?.text, w.quote) } } : {}) };
       });
     },
@@ -504,7 +510,8 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
         '  {"target": "<target>", "answer": true|false, "quote": "<exact words>", "segment_index": <int>}\n' +
         '  {"target": "<target>", "none": "absent", "quote": "<exact words>", "segment_index": <int>}  (a value question the user says has no value)\n' +
         '  {"target": "<target>", "choice": <int>, "quote": "<exact words>", "segment_index": <int>}  (a question with choose_one: which one the user chose; a yes chooses none)\n' +
-        'Each reply has all six keys (target, answer, none, choice, quote, segment_index): a key the reply does not use is null.\n\n' +
+        '  {"target": "<target>", "prefer": true, "quote": "<exact words>", "segment_index": <int>}  (a question with may_say_not_to_ask: the user says it is not something to ask them, or to do it if possible; not a yes, not a no)\n' +
+        'Each reply has all seven keys (target, answer, none, choice, prefer, quote, segment_index): a key the reply does not use is null.\n\n' +
         'Reply as {"replies": [...]}',
         "replies");
       if (!Array.isArray(out?.replies)) throw new Error("replies reply unusable");
@@ -604,8 +611,10 @@ const QUESTION_SYSTEM =
   "one, and follow the tool's lines on how to ask. The lines say who gives a value and what it must meet: " +
   "ask for a value that meets them, and do not ask the user whether a line holds, which code checks. For an item that shows a value, ask the user to confirm " +
   "it or to say another; for one that offers choices, ask which one; ask for a value only where none is " +
-  "shown. Do not write any value yourself: the values to approve are shown under your message, exactly as " +
-  "they will be used.";
+  "shown. For an item marked may_say_not_to_ask, which is the user's own condition, let them know in your " +
+  "own words, as fits the conversation, that they may also say it is not something to be asked about, and " +
+  "it will be kept to where possible. Do not write any value yourself: the values to approve are shown " +
+  "under your message, exactly as they will be used.";
 // What a question is about, as the model writing it and the model reading the reply are told: the same
 //   words for both. A model told only a question's kind guessed: "withdraw" became "Cancel the pickup".
 // [FORM FIELDS] The questions as a form: the library's formSchema (5.2). An app that asks in fields
@@ -621,7 +630,8 @@ function aboutQuestion(q) {
     ...(q.kind === "value" ? { field: q.slot,
       ...(Array.isArray(q.choices) ? { choose_one: q.choices.map((c, i) => ({ choice: i, value: c.shown_text, from: c.from_text })) }
                                    : { shown: q.candidate?.shown_text ?? null }) } : {}),
-    ...(q.kind === "approve" ? { item: q.description, for: q.shown_text } : {}),
+    ...(q.kind === "approve" ? { item: q.description, for: q.shown_text,
+                                 ...(q.declared_by === "user" ? { may_say_not_to_ask: true } : {}) } : {}),
     ...(q.kind === "confirm_form" ? { said: q.wording, checked_like_this: q.text } : {}),
     ...(q.kind === "withdraw" ? { remove_condition: q.stated_as, because_you_said: q.withdrawn_by } : {}),
   };
@@ -808,9 +818,11 @@ async function noticesFor(storage, record) {
 //   user's file for the tool (connect.js, users/<tool id>.md). Optional: without it there are none.
 // whenCase: for every run, where your product settles it (see judgeRound); a run's own whenCase wins.
 // readActionNames: (userId) → what the user calls your tools (userActionName, see judgeRound), from the
-//   same files. Both are read at the start of every run.
+//   same files.
+// readUserChecklist: (userId, toolId) → the user's conditions for the tool, from the same file (spec 4.4).
+//   All three are read at the start of every run.
 function createJudge({ ask, measure, readToolDefinition, measurements = [], storage, userId = "user", model = "model", runId = "judge",
-                       readPreSet, whenCase: productWhenCase, readActionNames }) {
+                       readPreSet, whenCase: productWhenCase, readActionNames, readUserChecklist }) {
   for (const [n, f] of Object.entries({ ask, readToolDefinition })) {
     if (typeof f !== "function") throw new Error(`createJudge: ${n} is required`);
   }
@@ -828,9 +840,12 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
   // unitKey: the same for every turn of one conversation. A reply counts only for a question asked in it.
   // conversation: every segment so far, each with who wrote it ("user" only for what the user typed).
   // preSetData, priorExecutionState: as judgeRound takes them; left out, read through readPreSet and loadPrior.
+  // userChecklist: left out, read through readUserChecklist; given, it is what this run is judged by.
   // whenCase: this run's, where your scheduler started it (see judgeRound).
-  async function run({ unitKey, conversation, toolCall, userChecklist = [], preSetData, priorExecutionState, whenCase }) {
+  async function run({ unitKey, conversation, toolCall, userChecklist: given, preSetData, priorExecutionState, whenCase }) {
     round += 1;
+    const userChecklist = given !== undefined ? given
+      : typeof readUserChecklist === "function" ? ((await readUserChecklist(userId, toolCall?.name)) ?? []) : [];
     const settings = preSetData !== undefined ? preSetData
       : typeof readPreSet === "function" ? ((await readPreSet(userId, toolCall?.name)) ?? {}) : {};
     const names = typeof readActionNames === "function" ? ((await readActionNames(userId)) ?? undefined) : undefined;

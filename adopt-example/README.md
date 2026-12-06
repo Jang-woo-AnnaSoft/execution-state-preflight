@@ -172,7 +172,7 @@ be compared by code, the same way every time: no model judges at run time whethe
 | Who wrote what | `labelInput(message)` | Your input path marks what the user typed. Pasted or quoted text, other people's messages and tool output are untrusted |
 | The provider's notices | `notify(lines)` | How your app shows a `[Notice]` line to the user before the tool runs, when no question carried it. As shipped it prints them. With no `notify`, a run that has a notice to show and nothing to show it with does not execute |
 | The tool call | `TOOLS` | Your tool, by name: it takes the arguments in the gate's record and does the thing. For an MCP server, the commented `mcpCallTool` |
-| The user's settings | `readPreSet(userId, toolId)`, `readActionNames(userId)` | Nothing: they read the user's file for each tool in `users/` (or `USERS_DIR`). Keep a folder per user and return it from `usersDirOf` |
+| The user's settings | `readPreSet(userId, toolId)`, `readUserChecklist(userId, toolId)`, `readActionNames(userId)` | Nothing: they read the user's file for each tool in `users/` (or `USERS_DIR`). Keep a folder per user and return it from `usersDirOf` |
 | Records | `store` | Append-only, somewhere the agent cannot rewrite. A LangGraph `BaseStore` through `records.js`: `InMemoryStore` as shipped, kept only while the process runs. To keep records longer, change that one line in `connect.js` to a persistent store such as `PostgresStore` |
 | Waiting conversations | `checkpointer` | A persistent LangGraph checkpointer, for example Postgres |
 
@@ -236,9 +236,10 @@ It executes nothing, and what it returns carries no arguments and no decision to
 
 ```js
 const { createJudge } = require("./judge-only");
-const judge = createJudge({ ask, measure, readToolDefinition, measurements, storage, userId });
+const judge = createJudge({ ask, measure, readToolDefinition, measurements, storage, userId,
+                           readPreSet, readUserChecklist, readActionNames });   // the user's file for each tool
 
-const r = await judge.run({ unitKey, conversation, toolCall, userChecklist });
+const r = await judge.run({ unitKey, conversation, toolCall });
 if (r.questions.length > 0) {
   // show your model's words, then r.block exactly as it is; add the reply to the conversation; run again
 } else if (r.ask && r.message) {
@@ -294,7 +295,7 @@ breaking one leaves a record that is right about an execution that was not.
    values the gate already holds that the call does not carry as they are, so the model does not ask
    for them itself: a real model shown the gate's reason
    as its own words took it back, on the next turn, as made up.
-7. **Show the provider's notices before the tool runs** (spec 3.3). They go with every question. When
+7. **Show the notices before the tool runs** (spec 3.3), the provider's and the user's own. They go with every question. When
    a run asks nothing, `judge.notices(record)` gives the ones not yet shown: show them (`notify`), then
    call the tool, and `recordResult` records which were told. A run that has a notice to show and no
    way to show it does not execute.
@@ -326,11 +327,21 @@ them ("same place as last time"), again only once approved. When the user's word
 value and the file holds another, both are shown and the user chooses.
 
 **Most runs can be settled by settings.** A value the user saved and approved as a setting is not asked
-again. The file's "Conditions" are not read yet: until the library reads the user's labels, a condition
-the user saved as a standing setting goes in `userChecklist`, already confirmed by the user, and is
-compared as one stated now (spec 4.4). Store a condition as you store a value: as the
-user stated it (`stated_as`), with the form they confirmed, `trust: "user"`, and `approved_by`,
-`approved_at` and `approved_in`; the record keeps them with the condition. At instruction time one
+again. The file's "Conditions" are read by `readUserChecklist`, one labelled line each, in the user's
+words (spec 3.3, 4.4):
+
+- `[Required]`: put into a form the user confirms once; code compares it from then on. If no form fits,
+  the user is asked to approve it for the values shown, as below.
+- `[Verify]`: the user approves it for the values shown, each run.
+- `[Notice]`: told before the tool runs, with the provider's notices. Nothing waits on it.
+- `[Prefer]`: what the user would like, handed to the tool's own model. Not counted, never a reason to stop.
+
+A condition said in a request takes its label the same way, from the user's words and answers: words
+asking to be told make it `[Notice]`, "if possible" makes it `[Prefer]`, a confirmed form makes it
+`[Required]`. Asked to approve one, the user may say yes, no, or that it is not something to ask: the
+last makes it `[Prefer]`, and the run goes on. Your model writes that question in its own words; the
+lines under it are shown as they are. The record keeps the user's words for each. A `userChecklist`
+handed to `judge.run`, or in the run's context, is judged by instead of the file. At instruction time one
 "keep this?" can store both, the values and the conditions the user just confirmed. A setting stored
 outside an instruction is checked against the tool's provider checklist first, and stored only then: a
 value only the platform may give, such as the buyer's contact, is not a setting the user can keep.
@@ -365,7 +376,7 @@ const agent = createAgent({
   model: await connect.chatModel(), tools: await langChainTools(connect), systemPrompt: systemPrompt(),
   checkpointer: new MemorySaver(), middleware: [preflightMiddleware({ connect })],
 });
-const config = { configurable: { thread_id: "conversation-1" }, context: { userChecklist } };   // one per conversation
+const config = { configurable: { thread_id: "conversation-1" } };   // one per conversation
 
 let state = await agent.invoke({ messages: [humanMessage(connect.labelInput({ typed }))] }, config);
 const asked = state.__interrupt__?.[0]?.value;   // { type: "preflight_question", message, block, questions, notices }
@@ -426,7 +437,7 @@ tests' demonstration, which wires these same lines.
 - **Records the agent cannot rewrite** (spec 8.2). Keep `store` outside the agent's reach.
 - **Trust labels are set on arrival** (spec 5.2). Your input path decides what the user typed, never
   the model.
-- **A notice is shown, not acknowledged.** The provider's `[Notice]` lines go with every question. When
+- **A notice is shown, not acknowledged.** The `[Notice]` lines, the provider's and the user's, go with every question. When
   a run asks nothing, the executing side shows them before it calls the tool (`notify` in `connect.js`,
   spec 3.3), and its record says which were told and when (`told`). Nothing waits for the user to
   acknowledge one; if your tool needs that, ask for it before the call. With no `notify` connected, a
@@ -439,8 +450,8 @@ tests' demonstration, which wires these same lines.
 - **Each check is its own slot in the record**: each value, its format, the payload, each line, each
   condition the user stated, each reply.
 - **Measures when it needs a value**, with the values it has settled, and records each measurement.
-- **The user's own conditions** (spec 4.4): taken from what the user typed, confirmed by the user. A
-  standing setting the user saved goes in `userChecklist` (`judge.run`, or the run's context).
+- **The user's own conditions** (spec 3.3, 4.4): taken from what the user typed and from their file for
+  the tool, each labelled from the user's words and answers, confirmed by the user.
 - **Replies bound to what they answered** (spec 6.3): a yes counts only for a question asked, for the
   values it showed, and for the version of the rule it was given under.
 - **Which version of the rules was used** (spec 6.1): every line, condition and the input schema.

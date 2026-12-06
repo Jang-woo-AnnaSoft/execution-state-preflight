@@ -92,10 +92,11 @@ function withExchange(message, mine) {
 }
 
 // gated(name): which tools are judged. All of them, unless you say otherwise.
-// userChecklist: the user's standing settings, already confirmed by them (spec 4.4). Or per run, in the
-//   run's context: invoke(input, { configurable, context: { userChecklist } }).
+// userChecklist: left out, the user's conditions for each tool are read from their file
+//   (connect.readUserChecklist, users/<tool id>.md, spec 4.4). Given here, or per run in the run's context
+//   (invoke(input, { configurable, context: { userChecklist } })), it is what the run is judged by instead.
 // whenCase: a run your scheduler starts at its trigger says so in its context: context: { whenCase: "immediate" }.
-function preflightMiddleware({ connect = defaultConnect, userId = "user", gated = () => true, userChecklist = [],
+function preflightMiddleware({ connect = defaultConnect, userId = "user", gated = () => true, userChecklist,
                                labelMessage = userSegments } = {}) {
   const model = connect.MODEL_NAME ?? "model";
   const store = connect.store;
@@ -103,7 +104,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
   const judge = createJudge({
     ask: connect.ask, measure: connect.measure, readToolDefinition: connect.readToolDefinition,
     measurements: Object.keys(connect.MEASUREMENTS ?? {}), storage: store, userId, model, readPreSet: connect.readPreSet,
-    whenCase: connect.WHEN_CASE, readActionNames: connect.readActionNames,
+    whenCase: connect.WHEN_CASE, readActionNames: connect.readActionNames, readUserChecklist: connect.readUserChecklist,
   });
 
   async function askUser(conversation, r) {
@@ -262,8 +263,8 @@ async function langChainTools(connect) {
 }
 
 /**
- * @param userChecklist  (on start) the user's standing settings, already confirmed by the user: items
- *                       with a JSON Schema the slot's value must satisfy (spec 3.3, 4.4). See README.
+ * @param userChecklist  (on start) the user's conditions, judged by instead of their file for each tool
+ *                       (users/<tool id>.md, spec 3.3, 4.4). Left out, the file is read. See README.
  * @param callbacks      LangChain callbacks for every run, to watch the model's turns (optional)
  */
 

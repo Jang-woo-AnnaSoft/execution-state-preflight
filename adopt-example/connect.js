@@ -13,8 +13,8 @@
  *   notify              the provider's notices, shown to the user before the tool runs
  *   callTool            the real tool call: your own tool; or the MCP server's
  *   store               where decision records and kept translations go
- *   readPreSet, readActionNames   the user's file for each tool (users/<tool id>.md): what they keep, what
- *                       they call the tool
+ *   readPreSet, readUserChecklist, readActionNames   the user's file for each tool (users/<tool id>.md):
+ *                       the values they keep, their conditions, what they call the tool
  *   checkpointer        where a conversation waits while the user answers
  *
  * Keys and addresses come from the environment, never from this file:
@@ -36,6 +36,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
 const { MemorySaver, InMemoryStore } = require("@langchain/langgraph");
 const { recordStore } = require("./records");
 
@@ -307,7 +308,7 @@ const steps = recordStore(baseStore, "steps");
 // ── the user's file for each tool: users/<tool id>.md ──────────────────────────────────────────
 // What the user calls the tool, the values they keep for it, and their conditions, one file per tool,
 //   under three headings: "What I call it", "Pre-set values", "Conditions". The gate reads it before
-//   every run (readPreSet, readActionNames); a missing file, or one with nothing under its headings,
+//   every run (readPreSet, readActionNames, readUserChecklist); a missing file, or one with nothing under its headings,
 //   means nothing is set. The tool id is the tool's name; with tools from more than one server, give
 //   each an id no other has, and name its file by it. A name that could leave the folder ("..", "/")
 //   has no file.
@@ -338,7 +339,9 @@ function readUserFile(userId, toolId) {
       const i = body.indexOf(":");
       if (i > 0) out.preSet[body.slice(0, i).trim()] = { value: body.slice(i + 1).trim(), trust: "user", ...approved };
     } else if (section === "conditions") {
-      out.conditions.push({ text: body, ...approved });
+      // One labelled line each, as in a provider's checklist; a line without a label is not a condition.
+      const l = body.match(/^(?:[-*+]\s+)?\[([^\]]+)\]\s*(.*)$/);
+      if (l && l[2].trim() !== "") out.conditions.push({ label: l[1].trim(), text: l[2].trim(), ...approved });
     }
   }
   return out;
@@ -349,12 +352,23 @@ function readUserFile(userId, toolId) {
 //   "Pre-set values" in the tool's file, one "field: value" a line, the value as written. They are the
 //   user's (trust "user"). A value only your system may give, such as the buyer's contact, is not one
 //   the user can keep: the gate does not take it from here.
-// The "Conditions" of the file are not read yet. Until the library reads the user's labels, hand the
-//   user's standing conditions to the gate as userChecklist (judge.run, or the run's context with the
-//   middleware): as they stated them (stated_as), with the form they confirmed, and who approved them,
-//   when, and where. They are compared as a condition stated now would be (spec 4.4).
 async function readPreSet(userId, toolId) {
   return readUserFile(userId, toolId).preSet;
+}
+
+// ── readUserChecklist: the user's conditions for a tool ────────────────────────────────────────
+// (userId, toolId) → the user checklist items from "Conditions" in the tool's file, one labelled line each
+//   (spec 3.3, 4.4): [Required], [Verify], [Notice], [Prefer], in the user's words (in_words). A
+//   [Required] line is put into a form the user confirms once, and compared by code from then on; a
+//   [Verify] line is the user's to approve, for the values shown; a [Notice] line is told before the tool
+//   runs; a [Prefer] line is what the user would like, never a reason to stop. Who approved each, when and
+//   where, as the line says.
+async function readUserChecklist(userId, toolId) {
+  return readUserFile(userId, toolId).conditions.map(c => ({
+    id: `uf:${crypto.createHash("sha256").update(`${c.label}\u0000${c.text}`).digest("hex").slice(0, 12)}`,
+    label: c.label, stated_as: c.text, description: c.text, in_words: true, trust: "user",
+    approved_by: c.approved_by, approved_at: c.approved_at, approved_in: c.approved_in,
+  }));
 }
 
 // ── WHEN_CASE, readActionNames: what your system already settles (spec 1.2, 4.1.1) ─────────────
@@ -385,7 +399,7 @@ const checkpointer = new MemorySaver();
 
 // chatModel: the agent's model itself, for LangChain's createAgent (middleware.js); chat is the same model,
 //   called one turn at a time (judge-only-example.js).
-module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, readChecklist, withChecklist, measure, labelInput, notify, callTool, store, steps, readUserFile, readPreSet, readActionNames, WHEN_CASE, checkpointer,
+module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, readChecklist, withChecklist, measure, labelInput, notify, callTool, store, steps, readUserFile, readPreSet, readUserChecklist, readActionNames, WHEN_CASE, checkpointer,
                    MEASUREMENTS, TOOLS, MODEL_NAME, readToolFile, askWith, structuredMethod, modelOptions };
 // With the MCP connection above uncommented:
 //   listTools: mcpListTools, readToolDefinition: mcpReadToolDefinition, callTool: mcpCallTool

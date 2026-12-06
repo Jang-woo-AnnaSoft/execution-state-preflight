@@ -93,9 +93,9 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
   const judge = createJudge({
     ask: connect.ask, measure: connect.measure, readToolDefinition: connect.readToolDefinition,
     measurements: Object.keys(connect.MEASUREMENTS ?? {}), storage: connect.store, userId, model,
-    // The user's settings for a tool, from your store, if connect.js has one (spec 5.2). How they come to
-    //   be stored, and the user's consent, is yours.
-    readPreSet: connect.readPreSet,
+    // The user's file for each tool (connect.js, users/<tool id>.md): the values they keep (spec 5.2),
+    //   what they call the tool, and their conditions (spec 4.4).
+    readPreSet: connect.readPreSet, readUserChecklist: connect.readUserChecklist,
     whenCase: connect.WHEN_CASE, readActionNames: connect.readActionNames,
   });
   // Your agent's own state: each conversation, in order, with who wrote each part.
@@ -199,7 +199,7 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
   //   answerSchema (LangGraph: interrupt(payload, { responseSchema }), then Command({ resume }); MCP
   //   elicitation's { action, content }). Each field becomes the user's segment (labelInput({ form })),
   //   read by the gate itself.
-  async function turn({ threadId, message, answers, userChecklist = [] }) {
+  async function turn({ threadId, message, answers, userChecklist }) {
     const conversation = conversations.get(threadId) ?? [];
     conversations.set(threadId, conversation);
     const pending = waiting.get(threadId) ?? [];
