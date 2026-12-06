@@ -64,6 +64,7 @@ function setup(id, condition, over = {}) {
     readPreSet: async () => ins.pre_set ?? {},
     MEASUREMENTS: Object.fromEntries(MEASUREMENTS.map(n => [n, async () => undefined])),
     MODEL_NAME: "stub",
+    ...(over.connect ?? {}),
   };
   const pickup = tool(async args => { events.push("call"); calls.push(args); return "scheduled"; },
     { name: TOOL.name, description: TOOL.description, schema: TOOL.inputSchema });
@@ -246,6 +247,49 @@ const count = (list, hook) => list.filter(h => h === hook).length;
     check("  a result is text; more input asked, or a reported failure, is an error of its kind",
       [await kindOf(), await kindOf(), await kindOf()],
       ["scheduled", "input_required: the tool asked for more input instead of completing", "tool_error: slot taken"]);
+  }
+
+  console.log("\n--- [KEEP] what the user asks to keep: asked after the run, read from their next message (spec 4.4) ---");
+  {
+    const fs = require("fs"), os = require("os");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "users-"));
+    const before = process.env.USERS_DIR;
+    process.env.USERS_DIR = dir;
+    try {
+      const inner = askAllGiven("g1-01");
+      const segsOf = (u, until) => JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf(until)));
+      const ask = async (m, sys, u, h) => {
+        if (h === "user_conditions") {
+          const segs = segsOf(u, "\n\nReply as");
+          const i = segs.findIndex(x => x.trust === "user" && x.text.includes("Tell me if it is today"));
+          return { keep_values: [], conditions: i < 0 ? [] : [{ quote: "Tell me if it is today", segment_index: i, constrains: [], withdrawn_by: null,
+                   kind: "notice", keep: { quote: "always", segment_index: i } }] };
+        }
+        if (h === "replies") {
+          const qs = JSON.parse(u.slice(u.indexOf("Questions:\n") + 11, u.indexOf("\n\nSegments:")));
+          const segs = segsOf(u, "\n\nFor each question");
+          return { replies: qs.flatMap(q => {
+            const i = segs.findIndex((x, j) => j > q.asked_after_segment && x.trust === "user" && /\byes\b/i.test(x.text));
+            return i < 0 ? [] : [{ answer: true, none: null, choice: null, prefer: null, quote: "yes", segment_index: i, target: q.target }];
+          }) };
+        }
+        return inner(m, sys, u, h);
+      };
+      const t = setup("g1-01", "clean", { text: `${ALL_GIVEN} Tell me if it is today, always.`, ask,
+        toolCalls: [[{ name: TOOL.name, args: { item_id: "LST-2291" }, id: "call_1" }], [], []],
+        connect: { keepInUserFile: realConnect.keepInUserFile, removeFromUserFile: realConnect.removeFromUserFile } });
+      let state = await t.start();
+      check("it runs, nothing asked first; then the keep question, for the app to show, and the model told it was asked",
+        [t.calls.length, state.preflightLast?.keep?.block, /also being asked, by the system, whether to keep/.test(String(t.toolResult(state)?.content))],
+        [1, ["Keep for next time: [Notice] Tell me if it is today"], true]);
+      state = await t.say("yes");
+      const file = fs.readFileSync(path.join(dir, `${TOOL.name}.md`), "utf8");
+      check("  the user's yes in their next message: written to their file, read before the model saw it",
+        [file.includes("[Notice] Tell me if it is today (approved by user,"), state.preflightLast?.kept?.written?.length, state.preflightKeep ?? null],
+        [true, 1, null]);
+    } finally {
+      if (before === undefined) delete process.env.USERS_DIR; else process.env.USERS_DIR = before;
+    }
   }
 
   console.log("\n--- [ANSWER SHAPES] ---");

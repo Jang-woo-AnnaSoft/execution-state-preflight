@@ -173,8 +173,8 @@ function makeAsk(instructionId, extractor = "faithful") {
       const items = S.instructions.find(i => i.id === instructionId)?.user_checklist ?? [];
       return { conditions: items.flatMap(it => {
         const seg = segs.find(sg => sg.trust === "user" && sg.text.includes(it.stated_as));
-        return seg ? [{ quote: it.stated_as, segment_index: seg.index, constrains: it.constrains ?? [], withdrawn_by: null, kind: "condition" }] : [];
-      }) };
+        return seg ? [{ quote: it.stated_as, segment_index: seg.index, constrains: it.constrains ?? [], withdrawn_by: null, kind: "condition", keep: null }] : [];
+      }), keep_values: [] };
     }
     if (hook === "propose_value") {
       const segs = segmentsIn(user);

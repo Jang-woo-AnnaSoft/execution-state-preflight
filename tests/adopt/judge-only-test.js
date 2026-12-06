@@ -70,6 +70,9 @@ function standIn(id, condition, over = {}) {
       readPreSet: async () => over.preSet ?? ins.pre_set ?? {},
       // The seller's conditions from their file for the tool, when the check reads it (spec 4.4).
       ...(over.readUserChecklist ? { readUserChecklist: over.readUserChecklist } : {}),
+      // The seller's file for the tool, read and written as connect.js does (USERS_DIR), when the check uses it.
+      ...(over.userFile ? { readPreSet: realConnect.readPreSet, readUserChecklist: realConnect.readUserChecklist,
+                            keepInUserFile: realConnect.keepInUserFile, removeFromUserFile: realConnect.removeFromUserFile } : {}),
       MEASUREMENTS: Object.fromEntries(MEASUREMENTS.map(n => [n, async () => undefined])),
       MODEL_NAME: "stub",
     },
@@ -278,8 +281,8 @@ function askAllGiven(id) {
       if (h === "user_conditions") {
         round++;
         return round === 1
-          ? { conditions: [{ quote: "Nothing after 8pm", segment_index: 3, constrains: ["time"], withdrawn_by: null, kind: "condition" }, { quote: "public places only", segment_index: 3, constrains: ["location"], withdrawn_by: null, kind: "condition" }] }
-          : { conditions: [{ quote: "Nothing after 8pm, and public places only.", segment_index: 3, constrains: ["time", "location"], withdrawn_by: null, kind: "condition" }] };
+          ? { keep_values: [], conditions: [{ quote: "Nothing after 8pm", segment_index: 3, constrains: ["time"], withdrawn_by: null, kind: "condition", keep: null }, { quote: "public places only", segment_index: 3, constrains: ["location"], withdrawn_by: null, kind: "condition", keep: null }] }
+          : { keep_values: [], conditions: [{ quote: "Nothing after 8pm, and public places only.", segment_index: 3, constrains: ["time", "location"], withdrawn_by: null, kind: "condition", keep: null }] };
       }
       if (h === "comparable_form" && /Declared by: user/.test(u)) {
         if (/Condition: Nothing after 8pm$/m.test(u)) return { form: asAnswered({ compare: GOOD, constrains: ["time"] }) };
@@ -321,9 +324,9 @@ function askAllGiven(id) {
       if (h === "user_conditions") {
         const segs = segsOf(u, "\n\nReply as");
         const back = segs.findIndex(x => x.trust === "user" && x.text.includes("drop the 8pm limit"));
-        return { conditions: [
-          { quote: "Nothing after 8pm", segment_index: 3, constrains: ["time"], withdrawn_by: back >= 0 ? { quote: "drop the 8pm limit", segment_index: back } : null, kind: "condition" },
-          { quote: "public places only", segment_index: 3, constrains: ["location"], withdrawn_by: null, kind: "condition" }] };
+        return { keep_values: [], conditions: [
+          { quote: "Nothing after 8pm", segment_index: 3, constrains: ["time"], withdrawn_by: back >= 0 ? { quote: "drop the 8pm limit", segment_index: back } : null, kind: "condition", keep: null },
+          { quote: "public places only", segment_index: 3, constrains: ["location"], withdrawn_by: null, kind: "condition", keep: null }] };
       }
       if (h === "comparable_form" && /Declared by: user/.test(u)) return /Condition: Nothing after 8pm$/m.test(u) ? { form: asAnswered({ compare: GOOD, constrains: ["time"] }) } : { form: null };
       if (h === "extraction") {
@@ -366,7 +369,7 @@ function askAllGiven(id) {
     const segsOf = (u, until) => JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf(until)));
     let formProposals = 0;
     const ask = (m, sys, u, h) => {
-      if (h === "user_conditions") return { conditions: [{ quote: "Nothing after 8pm", segment_index: 3, constrains: ["time"], withdrawn_by: null, kind: "condition" }, { quote: "public places only", segment_index: 3, constrains: ["location"], withdrawn_by: null, kind: "condition" }] };
+      if (h === "user_conditions") return { keep_values: [], conditions: [{ quote: "Nothing after 8pm", segment_index: 3, constrains: ["time"], withdrawn_by: null, kind: "condition", keep: null }, { quote: "public places only", segment_index: 3, constrains: ["location"], withdrawn_by: null, kind: "condition", keep: null }] };
       if (h === "comparable_form" && /Declared by: user/.test(u)) {
         if (/Condition: Nothing after 8pm$/m.test(u)) { formProposals++; return { form: asAnswered({ compare: GOOD, constrains: ["time"] }) }; }
         return { form: null };
@@ -839,9 +842,9 @@ function askAllGiven(id) {
       return async (m, sys, u, h) => {
         if (h === "user_conditions") {
           const segs = segsOf(u, "\n\nReply as");
-          return { conditions: conds.flatMap(([quote, kind, constrains]) => {
+          return { keep_values: [], conditions: conds.flatMap(([quote, kind, constrains]) => {
             const at = segs.findIndex(x => x.trust === "user" && x.text.includes(quote));
-            return at < 0 ? [] : [{ quote, segment_index: at, constrains, withdrawn_by: null, kind }];
+            return at < 0 ? [] : [{ quote, segment_index: at, constrains, withdrawn_by: null, kind, keep: null }];
           }) };
         }
         if (h === "comparable_form" && /Declared by: user/.test(u)) {
@@ -911,6 +914,116 @@ function askAllGiven(id) {
     } finally {
       if (before === undefined) delete process.env.USERS_DIR; else process.env.USERS_DIR = before;
     }
+  }
+
+  console.log("\n--- 1-p. what the seller asks to keep is asked after the run, and written to their file on a yes (spec 4.4) ---");
+  {
+    const GOOD = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d:[0-5]\\d:[0-5]\\d|20:00:00)(?:Z|[+-]\\d{2}:\\d{2})$" };
+    const segsOf = (u, until) => JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf(until)));
+    const at = (segs, words) => segs.findIndex(x => x.trust === "user" && x.text.includes(words));
+    // conds: [quote, kind, constrains, keepWords]; taken: [[kept line, words taking it back]]; values: [[field, words]]
+    const asking = ({ conds = [], taken = [], values = [], drop = [] }) => {
+      const inner = askAllGiven("g1-01");
+      return async (m, sys, u, h) => {
+        if (h === "user_conditions") {
+          const segs = segsOf(u, "\n\nReply as");
+          return {
+            conditions: [
+              ...conds.flatMap(([quote, kind, constrains, keepWords]) => {
+                const i = at(segs, quote);
+                return i < 0 ? [] : [{ quote, segment_index: i, constrains, withdrawn_by: null, kind,
+                                       keep: keepWords && at(segs, keepWords) >= 0 ? { quote: keepWords, segment_index: at(segs, keepWords) } : null }];
+              }),
+              ...taken.flatMap(([line, words]) => (at(segs, words) < 0 ? [] : [{ quote: line, segment_index: null, constrains: [],
+                withdrawn_by: { quote: words, segment_index: at(segs, words) }, kind: "condition", keep: null }])),
+            ],
+            keep_values: values.flatMap(([field, words]) => (at(segs, words) < 0 ? [] : [{ field, quote: words, segment_index: at(segs, words) }])),
+          };
+        }
+        if (h === "comparable_form" && /Declared by: user/.test(u)) {
+          return { form: /Condition: Nothing after 8pm/.test(u) ? asAnswered({ compare: GOOD, constrains: ["time"] }) : null };
+        }
+        if (h === "extraction") {
+          const out = await inner(m, sys, u, h);
+          for (const f of drop) out[f] = { found: false, value: "", segment_index: -1 };
+          return out;
+        }
+        if (h === "replies") {
+          const qs = JSON.parse(u.slice(u.indexOf("Questions:\n") + 11, u.indexOf("\n\nSegments:")));
+          const segs = segsOf(u, "\n\nFor each question");
+          const replies = [];
+          for (const q of qs) {
+            const i = segs.findIndex((x, j) => j > q.asked_after_segment && x.trust === "user");
+            if (i >= 0 && /\byes\b/i.test(segs[i].text)) replies.push({ ...NO_REPLY, target: q.target, answer: true, quote: "yes", segment_index: i });
+          }
+          return { replies };
+        }
+        return inner(m, sys, u, h);
+      };
+    };
+    // After the run the stand-in agent's model only answers in words.
+    const talk = () => { let n = 0; return (a, inner) => (n++ === 0 ? inner(a) : { text: "Done." }); };
+    const inFile = async (lines, f) => {
+      const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "users-"));
+      if (lines) fs.writeFileSync(path.join(dir, `${TOOL.name}.md`), lines.join("\n"));
+      const before = process.env.USERS_DIR;
+      process.env.USERS_DIR = dir;
+      try { return await f(() => (fs.existsSync(path.join(dir, `${TOOL.name}.md`)) ? fs.readFileSync(path.join(dir, `${TOOL.name}.md`), "utf8") : "")); }
+      finally { if (before === undefined) delete process.env.USERS_DIR; else process.env.USERS_DIR = before; }
+    };
+    const today = new Date().toISOString().slice(0, 10);
+
+    await inFile(null, async read => {
+      const r = await run("g1-01", "clean", ["yes", "yes, keep it"],
+        { text: `${ALL_GIVEN} Nothing after 8pm, from now on.`, userChecklist: "file", userFile: true, chat: talk(),
+          ask: asking({ conds: [["Nothing after 8pm", "condition", ["time"], "from now on"]] }) });
+      const ran = r.records.find(x => x.execution_decision === "execute") ?? {};
+      check("\"from now on\": the run is not held for it; after it ran, asked once, the line as it will be written",
+        [ran.keep?.proposals?.map(p => [p.kind, p.line, p.because?.quote]), (r.calls.length >= 1)],
+        [[["condition", "[Required] Nothing after 8pm", "from now on"]], true]);
+      check("  the seller's yes: written to their file, with who approved it, when and where",
+        read().split("\n").filter(l => l.startsWith("[")), [`[Required] Nothing after 8pm (approved by user, ${today}, in chat)`]);
+    });
+
+    await inFile(null, async read => {
+      const r = await run("g1-01", "clean", ["yes"],
+        { text: `${ALL_GIVEN} Save this place for next time, and the buyer's chat too.`, userChecklist: "file", userFile: true, chat: talk(),
+          ask: asking({ values: [["location", "Save this place for next time"], ["buyer_contact", "the buyer's chat too"]] }) });
+      const k = (r.records.find(x => x.execution_decision === "execute") ?? {}).keep ?? {};
+      check("a value asked to keep: the place is proposed; the buyer's contact, which only the platform gives, is refused",
+        [k.proposals?.map(p => p.line), k.refused?.map(x => [x.field, /only the system may give/.test(x.why)])],
+        [["location: Hongdae station lockers"], [["buyer_contact", true]]]);
+      check("  the seller's yes: the place is a pre-set value in their file, read by the next run",
+        [read().includes(`location: Hongdae station lockers (approved by user, ${today}, in chat)`), (await realConnect.readPreSet("user", TOOL.name)).location?.value],
+        [true, "Hongdae station lockers"]);
+    });
+
+    await inFile(["## Conditions", "[Verify] Public places only."], async read => {
+      const r = await run("g1-01", "clean", ["yes"],
+        { text: `${ALL_GIVEN} Drop the public places rule.`, userChecklist: "file", userFile: true, chat: talk(),
+          ask: asking({ taken: [["Public places only.", "Drop the public places rule"]] }) });
+      const q = r.records.find(x => x.execution_decision === "ask_user")?.gate?.questions ?? [];
+      check("a kept line taken back in words: asked on its own, then removed from the file once confirmed, and it runs",
+        [q.map(x => x.kind), r.last.status, read().includes("Public places only.")], [["withdraw"], "executed", false]);
+    });
+
+    await inFile(["## Conditions", "[Required] Public places only."], async read => {
+      const r = await run("g1-01", "clean", ["yes", "yes"],
+        { text: ALL_GIVEN, userChecklist: "file", userFile: true, chat: talk(), ask: asking({}) });
+      const k = (r.records.find(x => x.execution_decision === "execute") ?? {}).keep ?? {};
+      check("a kept [Required] line no form compares: approved this run, then a change to [Verify] proposed",
+        k.proposals?.map(p => [p.kind, p.from, p.line]), [["relabel", "[Required] Public places only.", "[Verify] Public places only."]]);
+      check("  the seller's yes: the line now says [Verify]", read().split("\n").filter(l => l.startsWith("[")),
+        [`[Verify] Public places only. (approved by user, ${today}, in chat)`]);
+    });
+
+    await inFile(["## Pre-set values", "location: Hongdae station lockers (one-use)"], async read => {
+      const r = await run("g1-01", "clean", [],
+        { text: "Set up the pickup for listing LST-2291 at 2026-10-31T14:00:00+09:00.", userChecklist: "file", userFile: true, chat: talk(),
+          ask: asking({ drop: ["location"] }) });
+      check("a one-use value: used by the run, and taken out of the file once it executed",
+        [r.last.status, r.calls[0]?.args.location, read().includes("Hongdae station lockers")], ["executed", "Hongdae station lockers", false]);
+    });
   }
 
   console.log("\n--- 2. what judge.run returns cannot be executed from ---");
