@@ -97,10 +97,11 @@
 
 // 1-1. Library defenses — "hooks must not throw" is a contract, not a guarantee.
 const WHEN_CASES = ["immediate", "scheduled", "conditional", "recurring"];
-// The five sources of 5.2, in search order. Not a trust ranking.
-const SOURCES = ["user_answer", "instruction", "pre_set_data", "measured_data", "prior_state"];
+// The sources of 5.2, in search order. Not a trust ranking. derived_data is last: a value the tool's own
+//   model made inside an execution already under way.
+const SOURCES = ["user_answer", "instruction", "pre_set_data", "measured_data", "prior_state", "derived_data"];
 
-// A declared allowed set, normalized. Absent or malformed means all five — so an adopter who declares
+// A declared allowed set, normalized. Absent or malformed means all of them — so an adopter who declares
 //   nothing gets the behavior this library had before the field existed.
 // BREAKS: default to the empty set and every slot dies closed with no route and no blank.
 function allowedSourceSet(declared) {
@@ -222,6 +223,10 @@ function checklistLines(documents) {
   }
   return out;
 }
+// The lines a provider's checklist declares. A [Prefer] line is not read there: what the user would like
+//   is the user's alone (3.3), and a provider's limit is a [Required] line.
+const providerLines = documents => checklistLines(documents)
+  .filter(l => String(l.label ?? "").trim().toLowerCase().replace(/^\[/, "").replace(/\]$/, "") !== "prefer");
 
 // The tools as the agent's model is given them: each definition without its checklist documents (4.2.1: the
 //   model does not read them).
@@ -631,7 +636,7 @@ function getProviderConditions(mcpTool) {
     ids.add(id);
     return id;
   };
-  return checklistLines(mcpTool?.checklist).map(l => ({
+  return providerLines(mcpTool?.checklist).map(l => ({
     id: idOf(`[${l.label}] ${l.text}`, l.document),
     label: l.label, description: l.text, constrains: [], compare: null, declared_in: "checklist",
     document: l.document,
@@ -753,7 +758,7 @@ function limitWordingAt(userChecklist, fieldName, segmentIndex, span, textAtSpan
   return { checkedAgainst: limits };
 }
 
-// 4. Per-field lookup chain The five sources decide only whether a value EXISTS. Format validation comes
+// 4. Per-field lookup chain The sources decide only whether a value EXISTS. Format validation comes
 //   after (applyFieldPolicy → validateFieldSchema).
 // BREAKS: reorder and a later intent loses to an earlier one; demoting user_answer ignores the answer just
 //   given.
@@ -777,7 +782,7 @@ async function resolveField(h, fieldName, ctx) {
   if (settledAtExecution && !rangeDeclared) allowed_sources = allowed_sources.filter(s => s !== "measured_data");
   const settledFacts = { ...ruleFacts, ...(settledAtExecution ? { settled_at_execution: true, range_declared: rangeDeclared } : {}) };
   if (allowed_sources.length === 0) {
-    // Nothing may settle the slot. Not "all five": an empty list here is the rules' result, not a missing
+    // Nothing may settle the slot. Not "all of them": an empty list here is the rules' result, not a missing
     //   declaration (allowedSourceSet would read it as one).
     const why = settledAtExecution && !rangeDeclared && allowedSourceSet(declared).has("measured_data") &&
       (!sourceRule || sourceRule.sources.has("measured_data"))
@@ -1162,23 +1167,36 @@ async function lookupField(h, fieldName, ctx) {
   //   slot; the value counts only once the user confirms it, and then as user_answer.
   // BREAKS: let it settle — as this did when a policy hook passed it through — and a payment's amount
   //   arrives in a refund as KNOWN (policy-test part 5).
+  let fromPriorState;
   if (allowed.has("prior_state")) {
     const priorNone = mapNone(priorExecutionState);
     const executed = priorExecutionState?.execution_decision === "executed";
-    const fromPriorState = !priorNone && executed
+    fromPriorState = !priorNone && executed
       ? priorExecutionState.fields?.find(f => f.name === fieldName && f.status === "known")
       : undefined;
-    if (fromPriorState) {
-      saw("prior_state", "candidate");
-      return traced({ name: fieldName, value: undefined, status: "unknown", source: null, origin_source: null,
-                      prior_candidate: { value: fromPriorState.value,
-                                         origin_source: fromPriorState.origin_source ?? null,
-                                         action_key: priorExecutionState.action_key ?? null },
-                      ...(storedCandidate ? { stored_candidate: storedCandidate } : {}) });
-    }
-    saw("prior_state", priorNone ? priorNone
+    saw("prior_state", fromPriorState ? "candidate" : priorNone ? priorNone
       : executed ? "absent"
       : priorExecutionState == null ? "no_report" : "rejected");
+  }
+  // Source 6 — derived_data: a value the tool's own model made inside an execution under way (5.2). Its
+  //   location is that execution: taken only when the gate found its verdict to execute (ctx.derived.ok).
+  //   It is then judged like any other value: its format, and the provider's and the user's checklists.
+  //   A line on who gives the value leaves it out: [Verify] asks the user, [Required] reads the system.
+  if (allowed.has("derived_data")) {
+    const d = ctx.derived;
+    if (d && d.ok === true && d.values && Object.prototype.hasOwnProperty.call(d.values, fieldName)) {
+      saw("derived_data", "found");
+      return fresh({ name: fieldName, value: d.values[fieldName], status: "known", source: "derived_data",
+                     derived: { execution: d.from } });
+    }
+    saw("derived_data", !d ? "no_report" : d.ok === true ? "absent" : "rejected");
+  }
+  if (fromPriorState) {
+    return traced({ name: fieldName, value: undefined, status: "unknown", source: null, origin_source: null,
+                    prior_candidate: { value: fromPriorState.value,
+                                       origin_source: fromPriorState.origin_source ?? null,
+                                       action_key: priorExecutionState.action_key ?? null },
+                    ...(storedCandidate ? { stored_candidate: storedCandidate } : {}) });
   }
   // All empty → unknown. The allowed set rides along: the route is chosen from it (4.5), and a record that
   //   does not carry it cannot say why nothing was asked of the user.
@@ -1186,7 +1204,7 @@ async function lookupField(h, fieldName, ctx) {
                   ...(storedCandidate ? { stored_candidate: storedCandidate } : {}) });
 }
 
-// (fieldName, mcpTool) → a subset of SOURCES, or null for all five. Do not throw.
+// (fieldName, mcpTool) → a subset of SOURCES, or null for all of them. Do not throw.
 //   "May be consulted", not "may settle"; prior_state never settles.
 function getAllowedSources(fieldName, mcpTool) {
   return null;
@@ -1856,7 +1874,7 @@ function describeForm(form, label) {
 async function readTranslatedForms(storage, toolDefinition, { measurements = [] } = {}) {
   const h = { storage };
   const out = [];
-  for (const l of checklistLines(toolDefinition?.checklist)) {
+  for (const l of providerLines(toolDefinition?.checklist)) {
     const key = formTranslationKey({ tool: toolDefinition?.name ?? null, label: l.label, wording: l.text });
     const t = await loadFormTranslation(h, key);
     const rec = t && !t.unavailable ? t : null;
@@ -2170,7 +2188,7 @@ async function runPreflight(h, input) {
 // NOTE: there is no agentPolicy input. The gate compares declared conditions against the state of the world
 //   at execution time; it does not judge the actor's permission, which belongs to the executing party or the
 //   policy layer.
-async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mcpToolIn, preSetData, fixedPreSet, user_action_name, measured_data: measuredIn, priorExecutionState, userChecklist, userAnswers: userAnswersIn, checklistAnswers: checklistAnswersIn, intent_attempt, tool_attempt, ask_attempt, lookup_attempt, checklist_digest_at_instruction }) {
+async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mcpToolIn, preSetData, fixedPreSet, user_action_name, measured_data: measuredIn, priorExecutionState, userChecklist, userAnswers: userAnswersIn, checklistAnswers: checklistAnswersIn, intent_attempt, tool_attempt, ask_attempt, lookup_attempt, checklist_digest_at_instruction, derived: derivedIn }) {
   // Each item carries the version it is judged under (6.1), written by the gate, over anything the caller
   //   put there: its label, its wording, its comparison form.
   const withUserHash = items => items.map(i => (i && typeof i === "object" && !Array.isArray(i))
@@ -2362,7 +2380,7 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   const schemaHash = ruleHash(stableJson(mcpTool.inputSchema ?? null));
   // [CHECKLIST DOCUMENTS] With documents, the hash covers the lines that apply, each with its document, and
   //   documents names them; a definition without documents hashes as before.
-  const fromDocuments = checklistLines(mcpTool.checklist);
+  const fromDocuments = providerLines(mcpTool.checklist);
   const tool_definition = { name: mcpTool.name,
     hash: ruleHash(stableJson({ description: mcpTool.description ?? null, inputSchema: mcpTool.inputSchema ?? null,
       ...(Array.isArray(mcpTool.checklist) ? { checklist: fromDocuments.map(l => [l.document, l.label, l.text]) } : {}) })),
@@ -2557,7 +2575,29 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
     return out;
   }
 
-  const ctx = { userAnswers, checklistAnswers, instruction, preSetData, priorExecutionState,
+  // [DERIVED] Values the tool's own model made inside an execution under way (5.2 derived_data): { from:
+  //   the action_key of that execution, values: { field: value } }. Taken only when the latest record under
+  //   that key is the gate's verdict to execute: the execution has started, and its executing side has not
+  //   recorded its end. Otherwise none is taken, and the record says why.
+  let derived = null;
+  const derivedChecks = [];
+  if (derivedIn !== undefined && derivedIn !== null) {
+    const from = typeof derivedIn?.from === "string" && derivedIn.from !== "" ? derivedIn.from : null;
+    const values = derivedIn?.values && typeof derivedIn.values === "object" && !Array.isArray(derivedIn.values) ? derivedIn.values : null;
+    const recs = from && values ? await listRecords(h, from) : null;
+    const last = Array.isArray(recs) ? recs.filter(r => r && typeof r === "object" && "execution_decision" in r).at(-1) : null;
+    const ok = Boolean(last) && last.actor !== "executor" && last.execution_decision === "execute";
+    const why = !from || !values ? "derived values need { from: <action_key of the execution>, values: { field: value } }"
+      : !Array.isArray(recs) ? "the records of the execution they came from cannot be listed"
+      : !last ? "no verdict under the execution they came from"
+      : last.actor === "executor" ? `the execution they came from has ended (${last.execution_decision})`
+      : last.execution_decision !== "execute" ? `the execution they came from was not ruled to execute (${last.execution_decision})`
+      : null;
+    derived = { ok, from, values: values ?? {}, ...(why ? { why } : {}) };
+    derivedChecks.push({ id: "derived_data", kind: "derived", slot: null, status: ok ? "checked" : "rejected",
+      source: ok ? "derived_data" : null, located_at: { execution: from }, note: why ?? "the execution they came from is under way" });
+  }
+  const ctx = { userAnswers, checklistAnswers, instruction, preSetData, priorExecutionState, derived,
                 // read by resolveField: does a range exist for a slot settled at execution (3.3). Not what the
                 //   user asked to be told, nor what they would like: neither limits a value.
                 userChecklist: checklist.filter(i => !userNotALimit(i) && !preferAnswered(i)),
@@ -2793,7 +2833,7 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   const extra_fields = resolvedAll.filter(f => !slotNames.has(f.name));
 
   // The value checks (format, limit wording), from the field records.
-  const value_checks = [...valueChecksFrom(fields, extra_fields, ctx.fieldSchemas), ...extractionChecks, ...answerChecks];
+  const value_checks = [...valueChecksFrom(fields, extra_fields, ctx.fieldSchemas), ...extractionChecks, ...answerChecks, ...derivedChecks];
   const valueCheckRepair = value_checks.filter(c => c.status === "unverified");
   const unverified_value_check_count = valueCheckRepair.length;
   const valueCheckRepairList = () => valueCheckRepair.map(c =>
@@ -3878,7 +3918,7 @@ module.exports = { createPreflight, defaultHooks, intentFingerprint, ruleHash, l
  * Step 2-3. resolveField per candidate                      ← common to both phases
  *      │ └─ slots a measurement may settle go last, so they are measured with the values settled before
  *      │    them (measure port, every call recorded in measurements)
- *      │ └─ lookupField walks five sources → all empty means "unknown"
+ *      │ └─ lookupField walks the sources, derived_data last → all empty means "unknown"
  *      │    an instruction/measurement hook that THROWS settles unknown on the spot — no later source,
  *      │    no applyFieldPolicy
  *      │    (known then goes applyFieldPolicy → validateFieldSchema; a violation demotes to unknown)

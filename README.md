@@ -219,6 +219,7 @@ Two gates. Neither produces a value or a justification, and neither executes —
 | 2 | `pre_set_data` | settings the user approved and stored in advance; a value the model proposed and the user approved belongs here too |
 | 3 | `measured_data` | measured from the environment |
 | 4 | `prior_state` | a value in a prior `executed` record. Never settles a slot; it is shown to the user as a candidate and counts, as `user_answer`, only once confirmed |
+| 5 | `derived_data` | a value a tool's own model made inside an execution under way. Located at that execution, and judged by the provider's and the user's checklists when it enters an input schema |
 
 A search order, not a ranking by trustworthiness. Text the user did not write cannot settle a value on its own; how the user's words are labelled is in [adopt example, section 3](./adopt-example/README.md#3-connect-your-system-connectjs).
 
