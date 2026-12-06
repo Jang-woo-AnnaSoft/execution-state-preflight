@@ -505,6 +505,11 @@ const state = await preflight.runPreflightAndRecord({
   ],
   toolCall: { name: "transfer_funds", arguments },   // the call the model made; its arguments are recorded, never used as values
   preSetData, priorExecutionState, userChecklist,
+  // Optional. Values a tool's own model made inside an execution under way (spec 5.2 derived_data):
+  //   { from: <action_key of that execution>, values: { field: value } }. Taken only while that
+  //   execution's latest record is the gate's verdict to execute, and judged like any other value.
+  //   judge.run takes the same as derived.
+  // derived,
   // Optional. What this user calls a tool, settled earlier in conversation with consent (spec 4.1.1).
   //   Read only by the tool gate, as reference; it never stands in for what the user said now.
   user_action_name: { "send": { tool: "transfer_funds", trust: "user" } },
