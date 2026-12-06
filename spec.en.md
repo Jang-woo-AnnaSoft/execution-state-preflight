@@ -208,7 +208,7 @@ Validation today looks at values only. The input schema checks a value's type an
   - Act: what state change is wanted, and for what. It is settled from the user's words in this request, with its location specified (5.2), and nothing else fills it. The user may call the act by a name other than the tool name the system set, and which name points to which tool differs from user to user.
   - Timing: whether it runs now, or at a given time or when a given event happens. A time inside the act is an argument, not a timing. Only when the call itself is put off is it scheduled or conditional.
   - Tool: whether that tool actually provides the requested state change.
-- Value: what goes into that unit's tool arguments. What is needed, its format, and what counts as the value, the provider declares; the blanks that remain, the user fills, and a value only the system can answer, the system fills.
+- Value: what goes into that unit's tool arguments. What is needed, its format, and what counts as the value, the provider declares; the blanks that remain, the user fills, and a value only the system can answer, the system fills. After an execution has started, the tool's model may make a value within it (derived_data, 5.2).
   - Words are easily misread. A range or a negation the user stated can be read as a value, and the gate only compares the words with the user's text (5.2). That is why criteria for the ruling are needed. For example, a time is a single point, and a range is not a value.
   - Who may give a value is marked with a label. A value that may be confirmed only from a system source is marked [Required]; it is not filled from the user's words or answers. A value the user must give is marked [Verify]; a value the user did not give directly becomes the value only with the user's approval. A value confirmed by measurement inside a range the user set is approved in advance by that range.
   - A value settled at execution time, one the user does not set when instructing but that is decided by the state at execution, needs a range. The user sets that range at instruction time (4.5). Without a range, the value does not confirm the slot even if it was measured. If the situation changes at execution time, the value is judged within that range. Which values are settled at execution time is declared by whoever declares the slot.
@@ -219,6 +219,7 @@ Validation today looks at values only. The input schema checks a value's type an
     - [Notice]: something the user must be told before execution. It is not a condition to confirm, so it is not counted, and the user is not asked to acknowledge it. Telling it is the executing party's part.
   - A condition can be declared as a range, by the provider or by the user. If a value or state confirmed by measurement at execution time falls within that range, the condition is met and the user is not asked again. Who produced the value is not considered; only whether it was confirmed by measurement. A value the model read is not a measurement (5.2).
   - Conditions are declared in natural language. When a sentence is clear, the user, the provider and a third party can all check it. A declared sentence is put into a form that can be compared, and at execution time only that form is compared. A user's condition is confirmed by the user, who is asked when the meaning is not clear. A condition that could not be put into a form, and one that had to be confirmed and was not, stay unconfirmed (4.5).
+  - [Prefer]: not a condition, and written only in the user checklist. It is what the user would like, handed to the tool's model when the tool's execution starts. It creates no slot and is not counted. What must stop an execution is written as [Required] or [Verify]. A [Prefer] in a provider checklist is not read.
 
 #### 3.3.1 Slots on the same footing (Intent, Value, Condition)
 
@@ -296,7 +297,7 @@ Every intent, value, and condition item is registered in an external checklist, 
 
 ### 4.3 User Checklist: varies per user and environment.
 
-- The context within the execution unit, ranges of values and state, checks before execution or termination, safety, user preferences (conditions in 3.3).
+- The context within the execution unit, ranges of values and state, checks before execution or termination, safety (conditions in 3.3), and what the user would like ([Prefer], 3.3).
 - Of the values the provider declares, the blanks the user is to give are filled by the user (values in 3.3).
 
 **Role of the user checklist: sets the ranges of values and state within the settled execution unit. It is filled in after the unit is settled, so it comes after the fixed checklist.**
@@ -356,7 +357,7 @@ Items are counted the same way, but resolve differently when unconfirmed. An imp
 
 The order below is a lookup order, not a trust tier. Once a value is confirmed at an earlier source, the lookup stops there. No per-source trust weights are computed. But when a value confirmed in the instruction differs from a value stored for the same field in pre_set_data, the lookup does not stop there: both values are shown, and the user chooses. And when the user states a value for a field after approving one for it (user_answer), the lookup does not stop at the approval: the later words are read. When a source reports "nothing," the lookup does not stop — it moves to the next source, and the fact that this source was checked stays on the record. No report and a report of nothing are different things: the first means the source was not checked.
 
-user_answer → instruction → pre_set_data → measured_data → prior_state
+user_answer → instruction → pre_set_data → measured_data → prior_state → derived_data
 
 - user_answer: a value or a choice the gate showed that the user approved or picked, or the user's answer that there is none. Empty on the first round. A value the user typed while answering is instruction (5.3).
 - instruction: a value taken, with its location specified, from a segment the user typed directly. When segments are labeled as the user's, pasted text, forwarded or quoted text, and attachments are excluded; they stay in the input as untrusted segments, even inside the user's message. The labels are set by the adopting system when the message arrives, before the model sees it, never by the model. Where the input path does not preserve that distinction, the labels cannot be trusted either. A field of a form made from the gate's questions is also a segment the user entered directly, and the field is the location. There is one field per question, none is filled in beforehand, and a field is the user's only when the input path hands it over as the user's.
@@ -364,6 +365,8 @@ user_answer → instruction → pre_set_data → measured_data → prior_state
 - measured_data: system state confirmed on the spot by calling a system API. The lookup must be a live measurement, and a measurement used in a verdict must be from that verdict. A measurement whose target depends on another value is made once that value is confirmed. That value must be a required argument the tool declares.
 - prior_state: a value inherited from a previous execution that the record confirms was executed. Applies to values only; conditions are not inherited. Inheritance alone does not confirm a slot. The value counts only after the user confirms it.
   - A value found at this source does not end the search. Once the user confirms it, it is confirmed as user_answer.
+- derived_data: a value the tool's model makes within a tool's execution after it has started. Its location is the execution it came from, and it is a source only when that execution started through a decision record. When the value enters an input schema, the gate rules on it by the provider checklist and the user checklist, like any other value.
+  - The tool's model: a model that makes values after a tool's execution has started. Where this specification says only "the model," it does not mean the tool's model. A value a model makes before an execution has started is not derived_data.
 - If no value is confirmed by the last step, the slot is UNKNOWN. It is NULL only when every declared check has reported nothing and no route remains (5.1). A route that ended at its ceiling has not reported nothing (4.5). Even when the model offers a value, that is only a claim about a location, and the gate compares it with what is actually there. This structure does not assume the model is honest.
 
 ### 5.3 What instruction covers
