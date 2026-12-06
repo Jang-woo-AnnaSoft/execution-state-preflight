@@ -1122,7 +1122,7 @@ async function lookupField(h, fieldName, ctx) {
         saw("pre_set_data", "found");
         return fresh({ name: fieldName, value: entry.value, status: "known", source: "pre_set_data",
                        pre_set: { approved_by: entry.approved_by ?? null, approved_at: entry.approved_at ?? null,
-                                  approved_in: entry.approved_in ?? null } });
+                                  approved_in: entry.approved_in ?? null, ...(entry.one_use === true ? { one_use: true } : {}) } });
       } else if (entry && typeof entry === "object" && "value" in entry && typeof entry.trust === "string" && entry.trust !== "") {
         saw("pre_set_data", "candidate");
         storedCandidate = { value: entry.value, stored_by: entry.trust };
@@ -1366,7 +1366,10 @@ async function unitHistory(h, actionKey, phase) {
       }
     }
     const took = (Array.isArray(r.value_checks) ? r.value_checks : []).find(c => c?.id === "user_conditions" && Number.isInteger(c?.read_through));
-    if (took) out.conditions = { read_through: took.read_through, items: (r.user_checklist ?? []).filter(i => i?.extracted === true) };
+    if (took) out.conditions = { read_through: took.read_through, items: (r.user_checklist ?? []).filter(i => i?.extracted === true),
+      keep_values: Array.isArray(took.keep_values) ? took.keep_values : [],
+      standing_withdrawals: Object.fromEntries((r.user_checklist ?? []).filter(i => i?.in_words === true && i.withdrawal)
+        .map(i => [i.id, i.withdrawal.status === "confirmed" || i.withdrawal.status === "declined" ? i.withdrawal : { ...i.withdrawal, status: "proposed" }])) };
     const through = Number.isInteger(g.asked_through) ? g.asked_through : null;
     if (through !== null) {
       for (const q of Array.isArray(g.questions) ? g.questions : []) {
@@ -1936,14 +1939,30 @@ function locatedWithdrawal(claim, condAt, instruction) {
   }
   return { quote: w.quote, located_at: at.located_at, status: "proposed" };
 }
+// [KEEP] Where the user's words ask to keep something for next time ("from now on", "save it"): located in
+//   the user's own words, as a taking back is. Nothing is kept from it here: the record says what the user
+//   asked to keep, and the adopting system asks, after the run, before it writes (4.4).
+function locatedKeep(k, instruction) {
+  if (!k || typeof k !== "object") return null;
+  const at = checkC2Claim({ value: k.quote, segment_index: k.segment_index, span: k.span }, instruction);
+  return at.ok ? { quote: k.quote, located_at: at.located_at } : { bad: `the words asking to keep it are not located: ${at.why}` };
+}
 async function userConditionsFromInstruction(h, instruction, mcpTool, existing, carried, answers = {}) {
   const FAILED = Symbol("failed");
   const segs = Array.isArray(instruction) ? instruction : null;
   const from = segs && Number.isInteger(carried?.read_through) && carried.read_through <= segs.length ? carried.read_through : 0;
   const readThrough = segs ? { read_through: segs.length } : {};
+  // What the user asked to keep, and the kept lines they take back, carried with the words already read.
+  const keepValues = from > 0 && Array.isArray(carried?.keep_values) ? carried.keep_values.slice() : [];
+  const standingWithdrawals = from > 0 && carried?.standing_withdrawals && typeof carried.standing_withdrawals === "object"
+    ? { ...carried.standing_withdrawals } : {};
   const check = (status, note) => [{ id: "user_conditions", kind: "extraction", slot: null, status,
-    source: status === "checked" ? "instruction" : null, note, ...readThrough }];
+    source: status === "checked" ? "instruction" : null, note, ...readThrough,
+    ...(keepValues.length ? { keep_values: keepValues } : {}) }];
+  const done = (items, checks) => ({ items: settleWithdrawals(items, answers), checks, keepValues, standingWithdrawals });
   const seen = new Set((existing ?? []).map(i => foldActionText(i?.stated_as ?? i?.description ?? "")));
+  // The lines the user already keeps (their file for the tool): words the user may take back.
+  const standing = (existing ?? []).filter(i => i && typeof i === "object" && i.in_words === true && typeof i.stated_as === "string");
   // The items carried, as items: what was taken and where, not what was decided about them last round.
   const kept = [];
   if (from > 0) {
@@ -1958,29 +1977,50 @@ async function userConditionsFromInstruction(h, instruction, mcpTool, existing, 
         located_at: it.located_at ?? null, ...(it.unlocated ? { unlocated: it.unlocated } : {}),
         ...(it.form_none ? { form_none: it.form_none } : {}),
         ...(it.withdrawal ? { withdrawal: it.withdrawal } : {}),
+        ...(it.keep_request ? { keep_request: it.keep_request } : {}),
       });
     }
     if (!segs.slice(from).some(s => s?.trust === "user")) {
-      return { items: settleWithdrawals(kept, answers),
-               checks: check("checked", `${kept.length} condition(s) carried from words already read; nothing new from the user since segment ${from}`) };
+      return done(kept, check("checked", `${kept.length} condition(s) carried from words already read; nothing new from the user since segment ${from}`));
     }
   }
-  const out = await safeHook(h.extractUserConditions, [instruction, mcpTool], e => ({ [FAILED]: e?.message ?? String(e) }));
-  if (out === undefined) return { items: settleWithdrawals(kept, answers), checks: [] };   // not wired: nothing extracted, and unsafeDefaults says so
-  if (out?.[FAILED]) return { items: settleWithdrawals(kept, answers), checks: check("unverified", `extractUserConditions failed: ${out[FAILED]}`) };
-  if (out?.none === "absent") return { items: settleWithdrawals(kept, answers), checks: check("checked", kept.length ? `${kept.length} condition(s) carried; none new` : "no condition stated") };
-  if (!Array.isArray(out)) return { items: settleWithdrawals(kept, answers), checks: check("unverified", "extractUserConditions returned neither a list nor { none: \"absent\" }") };
+  const out = await safeHook(h.extractUserConditions, [instruction, mcpTool, standing.map(i => i.stated_as)],
+    e => ({ [FAILED]: e?.message ?? String(e) }));
+  if (out === undefined) return done(kept, []);   // not wired: nothing extracted, and unsafeDefaults says so
+  if (out?.[FAILED]) return done(kept, check("unverified", `extractUserConditions failed: ${out[FAILED]}`));
+  if (out?.none === "absent") return done(kept, check("checked", kept.length ? `${kept.length} condition(s) carried; none new` : "no condition stated"));
+  if (!Array.isArray(out)) return done(kept, check("unverified", "extractUserConditions returned neither a list nor { none: \"absent\" }"));
   const items = [...kept];
   let setAside = 0;
-  const badWithdrawals = [];
+  const badWithdrawals = [], badKeeps = [];
   for (const claim of out) {
+    // [KEEP] A value the user asks to keep for next time: the field, and the words that ask it.
+    if (typeof claim?.keep_value === "string") {
+      const k = locatedKeep(claim, instruction);
+      if (k?.bad) badKeeps.push(k.bad);
+      else if (k && !keepValues.some(v => v.field === claim.keep_value)) keepValues.push({ field: claim.keep_value, quote: k.quote, located_at: k.located_at });
+      continue;
+    }
+    // [KEEP] A line the user already keeps, taken back in their words: asked about, as a condition taken
+    //   back is, and removed from their file once confirmed.
+    const keptLine = typeof claim?.quote === "string" ? standing.find(i => foldActionText(i.stated_as) === foldActionText(claim.quote)) : null;
+    if (keptLine) {
+      const w = locatedWithdrawal(claim, null, instruction);
+      if (w?.bad) badWithdrawals.push(w.bad);
+      else if (w && standingWithdrawals[keptLine.id]?.status !== "confirmed") standingWithdrawals[keptLine.id] = w;
+      continue;
+    }
     if (from > 0 && Number.isInteger(claim?.segment_index) && claim.segment_index < from) {
-      // Words already read. Only a taking back in the new words is news: it goes to the carried item.
+      // Words already read. Only a taking back, or a keeping, in the new words is news: it goes to the
+      //   carried item.
       const target = typeof claim?.quote === "string" ? kept.find(i => foldActionText(i.stated_as) === foldActionText(claim.quote)) : null;
       const w = target && claim?.withdrawn_by?.segment_index >= from ? locatedWithdrawal(claim, target.located_at, instruction) : null;
+      const k = target && !target.keep_request && claim?.keep?.segment_index >= from ? locatedKeep(claim.keep, instruction) : null;
+      if (k?.bad) badKeeps.push(k.bad);
+      else if (k) target.keep_request = k;
       if (w && !w.bad && target.withdrawal?.status !== "confirmed" && target.withdrawal?.status !== "proposed") {
         target.withdrawal = w;
-      } else {
+      } else if (!k || k.bad) {
         if (w?.bad) badWithdrawals.push(w.bad);
         setAside++;
       }
@@ -1994,6 +2034,8 @@ async function userConditionsFromInstruction(h, instruction, mcpTool, existing, 
     const located = checkC2Claim({ value: quote, segment_index: claim.segment_index, span: claim.span }, instruction);
     const w = located.ok ? locatedWithdrawal(claim, located.located_at, instruction) : null;
     if (w?.bad) badWithdrawals.push(w.bad);
+    const k = located.ok ? locatedKeep(claim?.keep, instruction) : null;
+    if (k?.bad) badKeeps.push(k.bad);
     // [USER LABELS] Words asking to be told make it [Notice]; "if possible" makes it [Prefer] (3.3). Any
     //   other condition gets its label from what follows: a confirmed form, or the user's answer.
     const fromWords = claim?.kind === "notice" || claim?.kind === "prefer" ? claim.kind : null;
@@ -2005,14 +2047,16 @@ async function userConditionsFromInstruction(h, instruction, mcpTool, existing, 
       located_at: located.ok ? located.located_at : null,
       ...(located.ok ? {} : { unlocated: located.why }),
       ...(w && !w.bad ? { withdrawal: w } : {}),
+      ...(k && !k.bad ? { keep_request: k } : {}),
     });
   }
   const fresh = items.length - kept.length;
-  const bad = badWithdrawals.length ? `; ${badWithdrawals.length} taking back not kept (${badWithdrawals.join("; ")})` : "";
-  return { items: settleWithdrawals(items, answers), checks: check("checked", (from > 0
+  const bad = (badWithdrawals.length ? `; ${badWithdrawals.length} taking back not kept (${badWithdrawals.join("; ")})` : "") +
+    (badKeeps.length ? `; ${badKeeps.length} request to keep not taken (${badKeeps.join("; ")})` : "");
+  return done(items, check("checked", (from > 0
     ? `${kept.length} condition(s) carried, ${fresh} taken from the user's new words` +
       (setAside ? ` (${setAside} claim(s) about words already read set aside)` : "")
-    : `${items.length} condition(s) taken from the user's words`) + bad) };
+    : `${items.length} condition(s) taken from the user's words`) + bad));
 }
 // The user's answers about the items themselves, kept with them so a later round of the unit carries them
 //   and does not ask again.
@@ -2090,9 +2134,13 @@ function checkFormRuns() {
   return null;
 }
 
-// [OPTIONAL — UNSAFE DEFAULT] (instruction, mcpTool) → the user's conditions for this tool, located:
-//   [{ quote, segment_index, span, constrains?, withdrawn_by?, kind? }], { none: "absent" }, or undefined.
+// [OPTIONAL — UNSAFE DEFAULT] (instruction, mcpTool, keptLines) → the user's conditions for this tool, located:
+//   [{ quote, segment_index, span, constrains?, withdrawn_by?, kind?, keep? }], { none: "absent" }, or undefined.
 //   kind: "notice" when the words ask to be told, "prefer" when they say "if possible"; otherwise left out.
+//   keep: { quote, segment_index, span }, the user's words asking to keep it for next time.
+//   keptLines: the words of the lines the user already keeps; one taken back is reported with its words
+//   as the quote and withdrawn_by located.
+//   A value the user asks to keep: { keep_value: <field>, quote, segment_index, span }, the words asking it.
 //   A condition taken back is still reported, with withdrawn_by located like the condition.
 function extractUserConditions() {
   return undefined;
@@ -2444,6 +2492,11 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   //   tool, 4.4): a [Required] one with no form yet is put into one as a condition stated now would be; a
   //   [Verify] one is the user's to approve. A standing item without in_words is compared as before: by its
   //   form, or by the adopter's own verifyUserChecklistItem.
+  // [KEEP] A kept line the user takes back in their words: asked about, as a condition taken back is.
+  checklist = settleWithdrawals(checklist.map(it => {
+    const w = it && typeof it === "object" ? extraction.standingWithdrawals?.[it.id] : null;
+    return w && !it.withdrawal ? { ...it, withdrawal: w } : it;
+  }), { withdrawals: replies.withdrawals });
   const standingItems = [];
   for (const it of checklist) {
     standingItems.push(it && typeof it === "object" && !Array.isArray(it) && userLabelOf(it)
@@ -3439,10 +3492,12 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
     ];
   }
 
+  const keep = keepFacts(finalUserChecklist, [...fields, ...extra_fields], extraction.keepValues);
   return {
     fixed, ...toolFacts, measurements, action_key, phase, fields, extra_fields,
     advisory_notes: advisoryNotes,   // Recorded only. Not part of the gate
     user_checklist: finalUserChecklist,
+    ...(keep ? { keep } : {}),
     provider_checklist: finalProviderChecklist,
     unknown_count, unverified_checklist_count, unverified_provider_count,
     value_checks,
@@ -3473,6 +3528,62 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
         : await h.formatReason(execution_decision, gate),
     timestamp: h.now(),
   };
+}
+
+// [KEEP] What the user asked to keep for next time, and what their kept lines should now say (4.4). The
+//   record only says it: the adopting system asks the user after the run, and writes only on a yes. Each
+//   line is written as it will stand in the user's file for the tool.
+//   proposals  condition  a condition from this request, with its label, the user's words asking to keep it
+//              value      a value the user asked to keep: one a setting may give (pre_set_data), settled
+//              relabel    a kept line whose label no longer says how it is judged: a [Required] line with no
+//                         form to compare it in is approved each time ([Verify]); one the user said is not
+//                         something to ask is what they would like ([Prefer])
+//   removals   a kept line the user took back and confirmed: already the user's answer, written without
+//              asking again
+//   refused    what the user asked to keep that cannot be: why
+const LABEL_WORD = { required: "Required", verify: "Verify", notice: "Notice", prefer: "Prefer" };
+function judgedLabel(it) {
+  if (it.status === "prefer") return "prefer";
+  if (it.status === "disclosure_required") return "notice";
+  if (it.form_approval && it.compare && it.compare.kind !== "user_approval") return "required";
+  if (it.form_none || it.compare?.kind === "user_approval" || (it.status === "verified" && it.source === "user_answer")) return "verify";
+  return null;
+}
+function keepFacts(items, values, keepValues) {
+  const proposals = [], removals = [], refused = [];
+  const line = (label, words) => `[${LABEL_WORD[label]}] ${words}`;
+  const id = (kind, text) => `keep:${ruleHash(`${kind}\u0000${text}`)}`;
+  for (const it of items ?? []) {
+    if (!it || typeof it !== "object" || typeof it.stated_as !== "string") continue;
+    if (it.in_words === true) {
+      const was = userLabelOf(it);
+      if (it.status === "withdrawn") { removals.push({ id: id("remove", line(was, it.stated_as)), section: "conditions", item_id: it.id, line: line(was, it.stated_as), because: it.withdrawal ?? null }); continue; }
+      const now = judgedLabel(it);
+      if (was && now && now !== was && !(was === "required" && now === "verify" && !it.form_none)) {
+        proposals.push({ id: id("relabel", line(now, it.stated_as)), kind: "relabel", section: "conditions", item_id: it.id,
+          from: line(was, it.stated_as), line: line(now, it.stated_as),
+          why: now === "prefer" ? "the user said it is not something to ask" : "no form compares it: it is approved each time" });
+      }
+      continue;
+    }
+    if (it.extracted !== true || !it.keep_request || it.status === "withdrawn") continue;
+    const label = judgedLabel(it);
+    if (!label) { refused.push({ item_id: it.id, words: it.stated_as, because: it.keep_request, why: "its label is not settled yet: its form is not confirmed, or it was not approved" }); continue; }
+    proposals.push({ id: id("condition", line(label, it.stated_as)), kind: "condition", section: "conditions", item_id: it.id,
+      line: line(label, it.stated_as), because: it.keep_request });
+  }
+  for (const k of keepValues ?? []) {
+    const f = (values ?? []).find(v => v?.name === k.field);
+    if (!f || f.status !== "known") { refused.push({ field: k.field, because: k, why: "no value of it was settled in this run" }); continue; }
+    if (!(f.allowed_sources ?? []).includes("pre_set_data")) {
+      refused.push({ field: k.field, because: k, why: "only the system may give this value: it is not a setting the user can keep (4.4)" });
+      continue;
+    }
+    const text = typeof f.value === "string" ? f.value : JSON.stringify(f.value);
+    proposals.push({ id: id("value", `${k.field}: ${text}`), kind: "value", section: "pre-set values", field: k.field,
+      line: `${k.field}: ${text}`, because: { quote: k.quote, located_at: k.located_at } });
+  }
+  return proposals.length || removals.length || refused.length ? { proposals, removals, refused } : null;
 }
 
 // [OPTIONAL] Rendering only; not part of the decision.
@@ -3549,6 +3660,8 @@ async function recordExecutionState(h, executionState) {
     reason: executionState.reason,
     timestamp: executionState.timestamp,
     ...(executionState.deferred_input !== undefined ? { deferred_input: executionState.deferred_input } : {}),
+    // What the user asked to keep for next time, and what their kept lines should now say ([KEEP]).
+    ...(executionState.keep ? { keep: executionState.keep } : {}),
     // Who wrote this record (6.4: the executing party reads the verdict, then leaves its own decision as a
     //   record of its own). "gate": a verdict. "executor": the executing side's decision on the verdict it
     //   read — executed, failed or not_executed — written as that verdict with its own decision on it. told:
