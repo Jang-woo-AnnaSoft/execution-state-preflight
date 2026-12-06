@@ -179,9 +179,9 @@ Each condition goes on a labelled line of its own in a checklist document: an md
 
 `[Required]`: only a value the system reads counts, and red stops the run, whatever the user says. `[Verify]`: the user is asked, for the color shown, and a yes lets it run. `[Notice]`: the user is told, and the run goes on. The documents are kept with the tool by its developer, and every one of them is that tool's, whatever its name; the record names the document each line came from. How to write them is in [adopt example, section 1](./adopt-example/README.md#1-declare-the-tool-tooljson-and-checklist).
 
-## Writing the user's checklist
+## The user's checklist
 
-The user's part sits beside the provider's, one file per tool: `users/<tool id>.md`. It holds what the user calls the tool, the values they keep for it, and their conditions. The gate reads it before every run; a file with nothing in it means nothing is set. The tool id is the tool's `name`; with tools from more than one server, an id your system gives each so that no two are the same.
+The user's part sits beside the provider's, one file per tool: `users/<tool id>.md`. It holds what the user calls the tool, the values they keep for it, and their conditions. The gate reads it before every run; a file with nothing in it means nothing is set. The system keeps it, not the user: a line goes in, changes or goes only through the gate, on the user's yes to the line as it will be written. Notes a user writes for their agent, like a CLAUDE.md, are another thing: the model reads those, the gate does not. The tool id is the tool's `name`; with tools from more than one server, an id your system gives each so that no two are the same.
 
 ```text
 # schedule_meeting
