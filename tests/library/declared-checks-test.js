@@ -396,6 +396,15 @@ const cond = (r, i = 0) => (r.provider_checklist ?? [])[i] ?? {};
     check("  with the seller's range: the buyer's request settles it", [field(ranged.r, "time").source, cond(ranged.r, 2).status, cond(ranged.r, 2).source],
       ["measured_data", "checked", "measured_data"]);
     check("  and executes", ranged.r.execution_decision, "execute");
+    // [USER LABELS] The same words as what the seller would like, or asked to be told: no range (3.3).
+    const notRanges = [];
+    for (const label of ["Prefer", "Notice"]) {
+      const nr = await run({ text: silent, extract: exSilent, measured: offer, conditions: [CONTACT, PLACE, TIME], verify,
+        over: { verifyUserChecklistItem: inRange } }, { userChecklist: [{ ...RANGE, label }], userAnswers: { location: "Gangnam station exit 3" } });
+      notRanges.push([field(nr.r, "time").status, field(nr.r, "time").range_declared]);
+    }
+    check("  the same words as a [Prefer] or a [Notice] of the seller's: no range, the buyer's time is not used",
+      notRanges, [["unknown", false], ["unknown", false]]);
 
     const bad = async (c) => (await run({ measured: ALL_MEASURED, conditions: [c], verify })).r;
     check("a value_source with no slot: definition_repair",
@@ -562,6 +571,17 @@ const cond = (r, i = 0) => (r.provider_checklist ?? [])[i] ?? {};
       { checklistAnswers: { [cond(v1.r).id]: true } });
     check("  the seller's yes, bound: checked from user_answer, executes", [cond(v2.r).status, cond(v2.r).source, v2.r.execution_decision],
       ["checked", "user_answer", "execute"]);
+    // [NOT TO ASK] "Not something to ask" makes only the user's own condition what they would like: a
+    //   provider's [Verify] line stays the user's to approve.
+    const sV = memStorage();
+    await run({ storage: sV, measured: ALL_MEASURED, tool: tool(VLINE), over: { proposeComparableForm: asApproval } });
+    const notToAsk = (instr, questions) => questions.map(x => ({ target: x.target, prefer: true, quote: "just try", segment_index: instr.length - 1, span: [0, 8] }));
+    const v3 = await run({ storage: sV, instruction: [...SAID, { trust: "user", text: "just try" }], measured: ALL_MEASURED, tool: tool(VLINE),
+      over: { proposeComparableForm: asApproval, readReplies: notToAsk } });
+    const v3claim = (v3.r.value_checks ?? []).find(c => c.target === `approve:${cond(v3.r).id}`) ?? {};
+    check("  a provider's [Verify] line answered \"not something to ask\": refused, still asked, nothing runs",
+      [v3claim.status, /only the user's own condition/.test(v3claim.note ?? ""), cond(v3.r).status, v3.r.execution_decision],
+      ["rejected", true, "unverified", "ask_user"]);
   }
 
   // ══ 8 ══════════════════════════════════════════════════════════════════════════════════
