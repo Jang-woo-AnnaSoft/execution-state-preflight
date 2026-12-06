@@ -23,29 +23,42 @@
  * @property {string} name
  * @property {*} value
  * @property {"known"|"unknown"|"null"} status
- * @property {"instruction"|"pre_set_data"|"measured_data"|"user_answer"|null} source
- * @property {"instruction"|"pre_set_data"|"measured_data"|"user_answer"|null} [origin_source]
+ * @property {"instruction"|"pre_set_data"|"measured_data"|"user_answer"|"derived_data"|null} source
+ * @property {"instruction"|"pre_set_data"|"measured_data"|"user_answer"|"derived_data"|null} [origin_source]
+ * @property {Object} [located_at]     // Where the value was found: { segment_index, span } in the instruction,
+ *                                     //   or { execution } for derived_data — the execution it came from
  * @property {boolean} [pending_at_trigger]
  * @property {boolean} [lookup_failed]  // The instruction or measurement hook threw. Set by lookupField only.
  * @property {string} [_diag_note]      // Hook exception text. Logs only — never copied into note
  * @property {string} [note]
  * @property {string} resolved_at
- * @property {string[]} allowed_sources // Which of the five 5.2 sources this slot may consult (getAllowedSources)
+ * @property {string[]} allowed_sources // Which of the 5.2 sources this slot may consult (getAllowedSources)
  * @property {{source: string, result: "found"|"absent"|"no_place"|"no_report"|"cannot_answer"|"rejected"|"failed"|"candidate"|"superseded"}[]} lookup_trace
  * @property {{status: "checked"|"rejected"|"unverified", source: string|null, note?: string}} [format_check]
  * @property {{item: string|null, status: "checked"|"rejected", source: "instruction", note: string}[]} [limit_checks]
  * @property {(string|null)[]} [source_rule_ids] // The value_source conditions that narrowed allowed_sources
  * @property {boolean} [optional]      // An optional argument the user gave a value for that did not settle
- * @property {boolean} [derived]       // The value was computed from the span plus other inputs, not stated
+ * @property {boolean} [derived]       // The value was computed from the span plus other inputs, not stated.
+ *                                     //   An instruction value. Not derived_data (a tool's own model's value)
  * @property {Object[]} [derived_from]  // Every other input a derived value rests on, as the gate verified it
+ * @property {{one_use?: boolean, approved_by: string|null, approved_at: string|null, approved_in: string|null}} [pre_set]
  * @property {{value: *, origin_source: string|null, action_key: string|null}} [prior_candidate]
  * @property {"ask_user"|"system_lookup"|"definition_repair"|null} route
  *
  * @typedef {Object} UserChecklistItem
  * @property {string} id           // Required. The key that reattaches an ask_user answer — without it, hold.
  * @property {string} description
- * @property {"verified"|"unverified"} status
+ * @property {string} [stated_as]  // The user's words
+ * @property {"Required"|"Verify"|"Notice"|"Prefer"} [label]  // Given (a kept line), or from the user's words
+ *                                 //   and answers (3.3). Left out on a condition whose label is still settling
+ * @property {boolean} [in_words]  // A kept line in words alone: put into a form, or approved, as one stated now
+ * @property {boolean} [extracted] // Taken from this request's words
+ * @property {"verified"|"unverified"|"unmet"|"pending_on_slot"|"withdrawn"|"disclosure_required"|"prefer"} status
+ *                                 // disclosure_required: a [Notice], told before the call; prefer: what the
+ *                                 //   user would like, not a slot. Neither is counted
  * @property {"measured_data"|"user_answer"|null} [source]
+ * @property {{quote: string, located_at: Object}} [keep_request]   // The user's words asking to keep it
+ * @property {Object} [withdrawal]  // The user's words taking it back, and whether they confirmed it
  * @property {string} [verified_at]
  * @property {string} [note]
  *
@@ -90,6 +103,9 @@
  * @property {GateResult|null} gate     // The authoritative decision. Consumers read this, not reason.
  * @property {"execute"|"ask_user"|"system_lookup"|"definition_repair"|"exhausted"|"hold"|"deferred"|"executed"|"failed"|"not_executed"} execution_decision
  * @property {Object} [deferred_input]  // Present only on deferred records — the input for re-running at trigger time
+ * @property {{proposals: Object[], removals: Object[], refused: Object[], this_run: Object[]}} [keep]
+ *                                      // What the user asked to keep, what cannot be, kept lines taken back,
+ *                                      //   and this request's lines written for the execution before it runs
  * @property {string} reason            // A derived rendering. gate is authoritative.
  * @property {string} timestamp
  */
@@ -954,7 +970,7 @@ async function lookupField(h, fieldName, ctx) {
   let answerSuperseded = null;
   const traced = rec => ({ ...rec, lookup_trace: trace, ...(limitChecks.length ? { limit_checks: limitChecks } : {}),
                            ...(answerSuperseded ? { answer_superseded: answerSuperseded } : {}) });
-  // For the first four sources, this decision is itself the origin.
+  // For every source but prior_state, this decision is itself the origin.
   const fresh = rec => traced({ ...rec, origin_source: rec.source });
   const failedAt = failure => { saw(failure.source, "failed"); return traced(lookupFailureRecord(fieldName, failure)); };
 
