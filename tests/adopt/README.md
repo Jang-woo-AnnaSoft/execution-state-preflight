@@ -158,6 +158,7 @@ over-eager one also quotes the seller's limits.
 - that it holds only the files an adopter keeps; that its `tool.json` is the tool these tests run;
 - that its `connect.js`, as shipped, fails closed: no server, no definition; no measurement, no run;
 - that the definition is read from `tool.json` by default, or from the files in `TOOLS_FILE`, and its rules from `checklist/`, or `CHECKLIST_DIR`, run after run; that the model's list carries none of the documents; and that the MCP connection kept as comments is still code;
+- that `users/` holds the user's file for the tool, named by its id and shipped with nothing set; that a filled one gives the gate its pre-set values and names, with who approved them, and that an id that could leave the folder has no file;
 - that start, ask, reply and execute run end to end;
 - that the executing step starts from the record: the arguments are the record's, nothing runs when the
   record cannot be read back, and the result is written back;
@@ -170,6 +171,18 @@ over-eager one also quotes the seller's limits.
 - that what judging returns carries no arguments and no decision, and that judging executes nothing;
 - that a record that is not ready is not executed, for each thing the agent's side reads;
 - that a call that does not complete is recorded as failed;
+- that the user's conditions take their labels from the user's words and answers: words asking to be
+  told make a `[Notice]`, told with the provider's; "if you can" makes a `[Prefer]`, no slot and no
+  range; "not something to ask" turns an approval into a `[Prefer]`; and the labelled lines of the
+  user's file are read before the run;
+- that what the user asks to keep is asked after the run and written to their file only on a yes; that
+  a value only the system gives is refused; that a kept line taken back is removed once confirmed; that
+  a kept `[Required]` line no form compares is proposed as `[Verify]`; and that a one-use value goes once
+  a run used it;
+- that this request's conditions and `[Prefer]` lines are in the user's file while the tool runs, for
+  that execution only, and gone when it ends; and that the tool does not run when they cannot be written;
+- that `judge.run` takes the values a tool's own model made (derived_data), located at the execution
+  under way;
 - that its first decision equals this folder's in all 35 runs, and that the agent's side reads every
   decision record the same way the gate decided.
 
@@ -178,7 +191,9 @@ over-eager one also quotes the seller's limits.
 `middleware-test.js` checks `adopt-example/middleware.js` in LangChain's `createAgent`: the call waits
 on `interrupt()` and is not judged twice when it resumes; it runs with the record's arguments, not the
 model's; when it is not ready it is not run, and the user is told why; a declined or unanswered
-question stays open; and the call's result tells the model what the user was asked and answered.
+question stays open; the call's result tells the model what the user was asked and answered; this
+request's lines are in the user's file while the tool runs and gone after; and what the user asks to
+keep is asked after the run and read from their next message.
 `records-test.js` checks `adopt-example/records.js`, the records in a LangGraph `BaseStore`.
 
 [`demo-agent.js`](./demo-agent.js) is the middleware wired whole, as `adopt-example/README.md`
