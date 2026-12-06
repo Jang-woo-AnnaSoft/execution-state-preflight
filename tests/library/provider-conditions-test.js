@@ -170,7 +170,7 @@ function len(x) { return (x ?? []).length; }
   }
 
   // ── 3. [Required] cleared from anything but a system source. MUST be refused. ──
-  // Of the five sources in 5.2, four are the user speaking at different times. Naming only
+  // Of the six sources in 5.2, four are the user speaking at different times. Naming only
   // user_answer here would leave instruction, pre_set_data and prior_state open — and
   // instruction is the vector 8.4 is about: the claim typed into the request itself.
   {

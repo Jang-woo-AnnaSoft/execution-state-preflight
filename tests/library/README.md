@@ -35,7 +35,7 @@ npm run check                     # everything below. No API calls
 | `declared-checks-test.js` | The checks the library makes itself, each its own slot in the record: the labelled lines of the checklist documents and the forms they are translated into and kept in, each value's format and the payload's, the checklist's version, who may give a value, words inside a declared limit, the conditions the user stated in the instruction, replies read from the user's words and bound to what they answered, the tool's definition read by the gate, and measurements made with the values it settled |
 | `policy-test.js` | A swap that satisfies the specification gives the same result; a removal gives a named failure. At the end it prints "what the specification requires · how this library does it · what the adopter decides" |
 | `gate-test.js` | Runs `hooks.js` through the real library (via `arm-gate.js`) |
-| `value-source-test.js` | Seats one value in each of the five sources in turn. Includes the storage round trip and allowed sources |
+| `value-source-test.js` | Seats one value in each of the first five sources in turn (derived_data, a tool's own model's value, is in `declared-checks-test.js`). Includes the storage round trip and allowed sources |
 | `provider-conditions-test.js` | Direction, route and source constraints of provider conditions |
 | `payment-limit-test.js` | An approval limit declared as a provider condition |
 | `ports.js` | Not a test: wires the gate's ports from a test case — the tool it reads (`readToolDefinition`), what the system measures (`measure`), and the user's reply appended to the conversation (`readReplies`) |
@@ -48,7 +48,7 @@ Where the three checklists are covered:
 |---|---|---|
 | **Fixed** | C1 timing · C2 the user's words · C3 tool match — `gate-test` | — |
 | **Provider** | Input schema — `declaration-test`, `gate-test` | `declaration-test`, `provider-conditions-test`, `payment-limit-test` |
-| **User** | The five sources fill the provider's slots — `value-source-test` | `gate-test` (user checklist) |
+| **User** | The sources fill the provider's slots — `value-source-test` | `gate-test` (user checklist) |
 
 ---
 
@@ -191,14 +191,14 @@ Not plugged in this folder (its tool has no checklist documents, so the library'
 
 ## Allowed sources
 
-`getAllowedSources` declares, per slot, which of the five sources may be looked up. If it isn't plugged, all five may. The route of an unconfirmed slot is set by this declaration (spec 4.5). A slot that does not allow `user_answer` does not go to the user.
+`getAllowedSources` declares, per slot, which of the six sources may be looked up. If it isn't plugged, all six may. The route of an unconfirmed slot is set by this declaration (spec 4.5). A slot that does not allow `user_answer` does not go to the user.
 
 ```
-no declaration (all five)          → ask_user if unconfirmed
+no declaration (all six)           → ask_user if unconfirmed
 measured_data only                 → instruction is not looked up
   measurement cannot answer        → system_lookup. No blank for the user
   measurement reports "nothing"    → slot NULL. If required, unmet: hold
-unreadable declaration             → falls back to all five
+unreadable declaration             → falls back to all six
 ```
 
 This folder's declarations (`tool.js`):
@@ -207,7 +207,7 @@ This folder's declarations (`tool.js`):
 |---|---|
 | `buyer_contact` | `measured_data` only (`ALLOWED_SOURCES`) |
 | `time`, `location` | Values settled at execution time (`SETTLED_AT_EXECUTION`, through `isSettledAtExecution`). The library allows `measured_data` only when a user checklist item constrains the slot (spec 3.3, 4.5). Otherwise measurements are not looked up and the slot becomes a blank |
-| `item_id` | All five |
+| `item_id` | All six |
 
 Allowed sources decide whether a source may be looked up; `applyFieldPolicy` decides whether to downgrade what answered. A policy hook can only downgrade.
 

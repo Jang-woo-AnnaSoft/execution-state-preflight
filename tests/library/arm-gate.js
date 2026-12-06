@@ -5,7 +5,7 @@
  * of the call.
  *
  * The model still proposes. What changes is that a proposed value does not
- * settle a slot: each slot is looked up through the five sources and the gate
+ * settle a slot: each slot is looked up through the sources and the gate
  * counts what never settled.
  *
  * A run ends as one outcome per decision word, never folded together:

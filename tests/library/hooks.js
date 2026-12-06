@@ -36,7 +36,7 @@
  *      (tool.js ALLOWED_SOURCES). isSettledAtExecution IS wired: time and location
  *      are values settled at execution time (SETTLED_AT_EXECUTION), so the
  *      library lets a measurement settle them only when the seller declared a
- *      range for them (spec 3.3, 4.5). Every other slot permits all five. The cost: a contact the user types in the instruction is
+ *      range for them (spec 3.3, 4.5). Every other slot permits all six. The cost: a contact the user types in the instruction is
  *      not consulted, and a conflict between it and the measurement is not
  *      recorded. No instruction here states a contact that contradicts the
  *      measured one.
@@ -372,7 +372,7 @@ function createHooks({ adapter, model, runId, measuredData, ask, meter, userChec
       return undefined;
     },
 
-    // [OPTIONAL, wired] Reads the declaration in tool.js. null = all five (library default).
+    // [OPTIONAL, wired] Reads the declaration in tool.js. null = all six (library default).
     getAllowedSources(fieldName) {
       return ALLOWED_SOURCES[fieldName] ?? null;
     },

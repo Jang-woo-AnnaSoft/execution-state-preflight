@@ -114,8 +114,8 @@ const SLOTS = {
 };
 
 /**
- * Which of the five sources each slot may consult (getAllowedSources). A slot left
- * out permits all five. Kept here, next to the slot classification, because it is a
+ * Which of the sources each slot may consult (getAllowedSources). A slot left
+ * out permits all six. Kept here, next to the slot classification, because it is a
  * declaration about the tool's arguments, not logic: the library's POLICY note puts
  * it with the checklist, out of hook bodies.
  *

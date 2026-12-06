@@ -6,7 +6,7 @@
  *   node value-source-test.js
  *
  * No API calls, no model. Spec 4.2 gives the provider's values as the input schema, and the user's
- * values have no list of their own: they arrive through the five sources of 5.2 and fill the
+ * values have no list of their own: they arrive through the sources of 5.2 and fill the
  * provider's slots. So there is nothing to test by declaring many values. There is one thing to
  * test, over and over: THE SAME VALUE IN A DIFFERENT SEAT.
  *
@@ -16,7 +16,8 @@
  * are the same string, and the record is readable only if it says where the string came from.
  *
  * The parts:
- *   1. the same value in each of the five seats, one at a time
+ *   1. the same value in each of the first five seats, one at a time (the sixth, derived_data, a
+ *      tool's own model's value, is in declared-checks-test.js)
  *   2. two seats at once — the order is a search order, not a ranking by trustworthiness
  *   3. pre_set_data's wrapper, which is the trap a migration falls into
  *   4. the prior_state round trip through storage, end to end
@@ -182,7 +183,7 @@ async function run({ locate, instruction, preSetData, measured, userAnswers, pri
 const slotOf = state => (state.fields ?? []).find(f => f.name === SLOT) ?? {};
 
 (async () => {
-  // ── 1. The same value in each of the five seats, one at a time. ────────────────
+  // ── 1. The same value in each of the first five seats, one at a time. ──────────
   console.log("--- part 1: one value, five seats ---");
   {
     const ins = instructionHolding(ACCOUNT);
@@ -407,7 +408,7 @@ const slotOf = state => (state.fields ?? []).find(f => f.name === SLOT) ?? {};
       instruction: ins.segments, locate: ins.locate,
       allowed: () => ["typo_source"],
     });
-    check("an unreadable declaration falls back to all five", slotOf(junk).source, "instruction");
+    check("an unreadable declaration falls back to all six", slotOf(junk).source, "instruction");
   }
 
   // ── 8. What the slot itself records. ─────────────────────────────────────────
@@ -418,9 +419,9 @@ const slotOf = state => (state.fields ?? []).find(f => f.name === SLOT) ?? {};
   {
     const trace = s => (slotOf(s).lookup_trace ?? []).map(t => `${t.source}:${t.result}`).join(",");
 
-    // Nothing anywhere, all five permitted. Every seat consulted, every one silent.
+    // Nothing anywhere, all six permitted. Every seat consulted, every one silent.
     const { state: empty, store } = await run({});
-    check("all five silent: route", slotOf(empty).route, "ask_user");
+    check("all six silent: route", slotOf(empty).route, "ask_user");
     check("  every seat is on the record, as no_report", trace(empty),
       "user_answer:no_report,instruction:no_report,pre_set_data:no_report,measured_data:no_report,prior_state:no_report,derived_data:no_report");
     check("  the gate's list agrees with the slot", empty.gate?.unknown_fields?.[0]?.name, SLOT);
@@ -555,10 +556,10 @@ const slotOf = state => (state.fields ?? []).find(f => f.name === SLOT) ?? {};
     check("  recorded as unmet, of kind required_null", said.gate?.unmet?.[0]?.kind, "required_null");
     check("  the NULL slot is not in the arguments", SLOT in (said.call_arguments ?? {}), false);
     check("  and it is not counted as unknown", said.unknown_count, 0);
-    // With all five permitted, the user's "none" closes the ask route but not the others. The
+    // With all six permitted, the user's "none" closes the ask route but not the others. The
     //   measurement gave no report, so the system still owes an answer — not NULL, and not asked again.
     const { state: saidAll } = await run({ userAnswers: { [SLOT]: ABSENT } });
-    check("D1 with all five: not NULL while a source is silent", slotOf(saidAll).status, "unknown");
+    check("D1 with all six: not NULL while a source is silent", slotOf(saidAll).status, "unknown");
     check("  the user is not asked again", slotOf(saidAll).route, "system_lookup");
 
     // D3. The caller may report its own maps empty. An absent KEY is still no report.
@@ -722,10 +723,10 @@ const slotOf = state => (state.fields ?? []).find(f => f.name === SLOT) ?? {};
     check("the hook returns a non-boolean: read as settled", slotOf(odd).status, "unknown");
 
     // The declarer allowed only a measurement. With no range, nothing may settle it — and an empty
-    //   list must not read as "nothing declared", which is all five.
+    //   list must not read as "nothing declared", which is all six.
     const { state: onlyMeasured } = await run({ ...viaMeasurement, tool: SETTLED_TOOL, allowed: () => ["measured_data"] });
     check("measurement-only and no range: nothing allowed", (slotOf(onlyMeasured).allowed_sources ?? ["?"]).length, 0);
-    check("  not read as all five", slotOf(onlyMeasured).status, "unknown");
+    check("  not read as all six", slotOf(onlyMeasured).status, "unknown");
     check("  back to the declarer", slotOf(onlyMeasured).route, "definition_repair");
     check("  and the run does not execute", onlyMeasured.execution_decision !== "execute", true);
   }

@@ -27,7 +27,7 @@
  *
  * Two halves, matching spec 4.2: the provider's VALUES are the input schema, and the provider's
  * CONDITIONS are a declaration of their own. The user's half is in value-source-test.js (one value
- * moved between the five sources) and gate-test.js case 7. A closing summary prints the whole
+ * moved between the sources) and gate-test.js case 7. A closing summary prints the whole
  * inventory with where each line is covered.
  */
 
@@ -249,7 +249,7 @@ const UNMET = { status: "unmet", source: "measured_data", note: "limit exceeded"
     const a = await run({ schema: FULL, conditions: [cond("c", "Required", C)],
       verify: () => ({ status: "checked", source: "instruction", note: "the CFO approved on a call" }) });
     row("[Required] cleared from instruction", a.execution_decision, "definition_repair",
-      "four of the five sources are the user speaking");
+      "four of the six sources are the user speaking");
     row("  refused and routed", a.provider_checklist?.[0]?.route, "definition_repair",
       "spec 8.4: a request does not move the comparison");
 
@@ -323,8 +323,8 @@ THE WHOLE INVENTORY — what gets declared, by whom, and where it is covered
     declared or not · which of the three labels · allowed source
     a well-formed declaration · a reachable source                     this file, 6-10
 
-  USER — values (no list of their own: the five sources fill the provider's slots)
-    which of the five a slot may use is declared per slot, and an unknown's route
+  USER — values (no list of their own: the sources fill the provider's slots)
+    which of them a slot may use is declared per slot, and an unknown's route
     follows from it — a slot that does not permit user_answer is not asked        value-source-test.js, 7
   USER — conditions (the same three labels)                            gate-test.js case 7
 

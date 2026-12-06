@@ -276,7 +276,7 @@ WHAT THE SPECIFICATION REQUIRES  ·  HOW THIS LIBRARY DOES IT  ·  WHAT IS YOURS
       yours: where they live and who edits them (7.2 — the rule's owner, in plain language)
 
   every settled value names a source that can be re-checked
-      here: the five-source cascade, with located_at on an instruction value
+      here: the source cascade, with located_at on an instruction value
       yours: the lookups themselves. Reuse what you have — but a model call is not a measurement
 
   a value the model proposes is a claim about a LOCATION, checked against that location
