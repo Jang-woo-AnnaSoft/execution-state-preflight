@@ -406,27 +406,28 @@ const cond = (r, i = 0) => (r.provider_checklist ?? [])[i] ?? {};
     check("  the same words as a [Prefer] or a [Notice] of the seller's: no range, the buyer's time is not used",
       notRanges, [["unknown", false], ["unknown", false]]);
 
-    // [DERIVED] Values the tool's own model made inside an execution under way (spec 5.2 derived_data): the
+    // [DERIVED_DATA] Values the tool's own model made inside an execution under way (spec 5.2 derived_data): the
     //   last source, located at that execution, and judged like any other value when they enter the schema.
     const underWay = async last => { const st = memStorage(); if (last) await st.persist("u:parent", last); return st; };
     const MADE = { time: SAT_3PM, location: "Gangnam station exit 3" };
     const dOk = await run({ storage: await underWay({ actor: "gate", execution_decision: "execute" }), text: silent, extract: exSilent,
-      measured: ALL_MEASURED, conditions: [CONTACT], verify }, { derived: { from: "u:parent", values: MADE } });
+      measured: ALL_MEASURED, conditions: [CONTACT], verify }, { derived_data: { from: "u:parent", values: MADE } });
     const dEnded = await run({ storage: await underWay({ actor: "executor", execution_decision: "executed" }), text: silent, extract: exSilent,
-      measured: ALL_MEASURED, conditions: [CONTACT], verify }, { derived: { from: "u:parent", values: MADE } });
+      measured: ALL_MEASURED, conditions: [CONTACT], verify }, { derived_data: { from: "u:parent", values: MADE } });
     const dNone = await run({ storage: await underWay(null), text: silent, extract: exSilent,
-      measured: ALL_MEASURED, conditions: [CONTACT], verify }, { derived: { from: "u:parent", values: MADE } });
-    check("[DERIVED] made inside an execution under way: the last source, and it runs; once that execution ended, or with none, not taken",
-      [field(dOk.r, "time").source, field(dOk.r, "location").source, field(dOk.r, "time").derived?.execution, dOk.r.execution_decision,
+      measured: ALL_MEASURED, conditions: [CONTACT], verify }, { derived_data: { from: "u:parent", values: MADE } });
+    check("[DERIVED_DATA] made inside an execution under way: the last source, located at it, not a derived value; it runs; once that execution ended, or with none, not taken",
+      [field(dOk.r, "time").source, field(dOk.r, "location").source, field(dOk.r, "time").located_at?.execution, dOk.r.execution_decision,
+       "derived" in field(dOk.r, "time"), vc(dOk.r, "derived_data")?.kind,
        field(dEnded.r, "time").status, /has ended/.test(vc(dEnded.r, "derived_data")?.note ?? ""), field(dNone.r, "time").status],
-      ["derived_data", "derived_data", "u:parent", "execute", "unknown", true, "unknown"]);
+      ["derived_data", "derived_data", "u:parent", "execute", false, "derived_data", "unknown", true, "unknown"]);
     const dPlace = await run({ storage: await underWay({ actor: "gate", execution_decision: "execute" }), text: silent, extract: exSilent,
-      measured: ALL_MEASURED, conditions: [CONTACT, PLACE], verify }, { derived: { from: "u:parent", values: MADE } });
+      measured: ALL_MEASURED, conditions: [CONTACT, PLACE], verify }, { derived_data: { from: "u:parent", values: MADE } });
     check("  a [Verify] line on who gives the place: the place made by the tool's model is not taken, the seller is asked; the time is",
       [field(dPlace.r, "location").status, field(dPlace.r, "time").source, dPlace.r.execution_decision], ["unknown", "derived_data", "ask_user"]);
     const dLate = await run({ storage: await underWay({ actor: "gate", execution_decision: "execute" }), text: silent, extract: exSilent,
       measured: ALL_MEASURED, conditions: [CONTACT], verify, over: { verifyUserChecklistItem: inRange } },
-      { userChecklist: [RANGE], derived: { from: "u:parent", values: { ...MADE, time: "2026-10-31T19:00:00+09:00" } } });
+      { userChecklist: [RANGE], derived_data: { from: "u:parent", values: { ...MADE, time: "2026-10-31T19:00:00+09:00" } } });
     check("  the seller's range, against a time the tool's model made outside it: unmet, held",
       [field(dLate.r, "time").source, dLate.r.execution_decision], ["derived_data", "hold"]);
 
