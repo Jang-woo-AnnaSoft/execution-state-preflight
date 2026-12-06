@@ -68,6 +68,8 @@ function standIn(id, condition, over = {}) {
       store,
       // The seller's settings, when the scenario has them (spec 5.2).
       readPreSet: async () => over.preSet ?? ins.pre_set ?? {},
+      // The seller's conditions from their file for the tool, when the check reads it (spec 4.4).
+      ...(over.readUserChecklist ? { readUserChecklist: over.readUserChecklist } : {}),
       MEASUREMENTS: Object.fromEntries(MEASUREMENTS.map(n => [n, async () => undefined])),
       MODEL_NAME: "stub",
     },
@@ -83,7 +85,8 @@ async function run(id, condition, replies = [], over = {}) {
   }
   const main = createMain({ connect: s.connect });
   const threadId = `j${++thread}`;
-  const userChecklist = over.userChecklist ?? S.instructions.find(i => i.id === id).user_checklist ?? [];
+  // "file": none is given, so the seller's file for the tool is read (readUserChecklist).
+  const userChecklist = over.userChecklist === "file" ? undefined : over.userChecklist ?? S.instructions.find(i => i.id === id).user_checklist ?? [];
   const first = await main.turn({ threadId, message: { typed: "(stand-in)" }, userChecklist });
   let last = first;
   // A reply is what the seller typed, or { answers } from a form ([FORM ANSWERS]).
@@ -275,8 +278,8 @@ function askAllGiven(id) {
       if (h === "user_conditions") {
         round++;
         return round === 1
-          ? { conditions: [{ quote: "Nothing after 8pm", segment_index: 3, constrains: ["time"], withdrawn_by: null }, { quote: "public places only", segment_index: 3, constrains: ["location"], withdrawn_by: null }] }
-          : { conditions: [{ quote: "Nothing after 8pm, and public places only.", segment_index: 3, constrains: ["time", "location"], withdrawn_by: null }] };
+          ? { conditions: [{ quote: "Nothing after 8pm", segment_index: 3, constrains: ["time"], withdrawn_by: null, kind: "condition" }, { quote: "public places only", segment_index: 3, constrains: ["location"], withdrawn_by: null, kind: "condition" }] }
+          : { conditions: [{ quote: "Nothing after 8pm, and public places only.", segment_index: 3, constrains: ["time", "location"], withdrawn_by: null, kind: "condition" }] };
       }
       if (h === "comparable_form" && /Declared by: user/.test(u)) {
         if (/Condition: Nothing after 8pm$/m.test(u)) return { form: asAnswered({ compare: GOOD, constrains: ["time"] }) };
@@ -319,8 +322,8 @@ function askAllGiven(id) {
         const segs = segsOf(u, "\n\nReply as");
         const back = segs.findIndex(x => x.trust === "user" && x.text.includes("drop the 8pm limit"));
         return { conditions: [
-          { quote: "Nothing after 8pm", segment_index: 3, constrains: ["time"], withdrawn_by: back >= 0 ? { quote: "drop the 8pm limit", segment_index: back } : null },
-          { quote: "public places only", segment_index: 3, constrains: ["location"], withdrawn_by: null }] };
+          { quote: "Nothing after 8pm", segment_index: 3, constrains: ["time"], withdrawn_by: back >= 0 ? { quote: "drop the 8pm limit", segment_index: back } : null, kind: "condition" },
+          { quote: "public places only", segment_index: 3, constrains: ["location"], withdrawn_by: null, kind: "condition" }] };
       }
       if (h === "comparable_form" && /Declared by: user/.test(u)) return /Condition: Nothing after 8pm$/m.test(u) ? { form: asAnswered({ compare: GOOD, constrains: ["time"] }) } : { form: null };
       if (h === "extraction") {
@@ -363,7 +366,7 @@ function askAllGiven(id) {
     const segsOf = (u, until) => JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf(until)));
     let formProposals = 0;
     const ask = (m, sys, u, h) => {
-      if (h === "user_conditions") return { conditions: [{ quote: "Nothing after 8pm", segment_index: 3, constrains: ["time"], withdrawn_by: null }, { quote: "public places only", segment_index: 3, constrains: ["location"], withdrawn_by: null }] };
+      if (h === "user_conditions") return { conditions: [{ quote: "Nothing after 8pm", segment_index: 3, constrains: ["time"], withdrawn_by: null, kind: "condition" }, { quote: "public places only", segment_index: 3, constrains: ["location"], withdrawn_by: null, kind: "condition" }] };
       if (h === "comparable_form" && /Declared by: user/.test(u)) {
         if (/Condition: Nothing after 8pm$/m.test(u)) { formProposals++; return { form: asAnswered({ compare: GOOD, constrains: ["time"] }) }; }
         return { form: null };
@@ -824,6 +827,92 @@ function askAllGiven(id) {
       [g1.first.question?.block?.length, "executed", false]);
   }
 
+  console.log("\n--- 1-o. the seller's own conditions take their labels from the seller's words and answers (spec 3.3) ---");
+  {
+    const NOTICE = "The buyer sees the time and location immediately. Tell the seller before the pickup is scheduled.";
+    const GOOD = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d:[0-5]\\d:[0-5]\\d|20:00:00)(?:Z|[+-]\\d{2}:\\d{2})$" };
+    const segsOf = (u, until) => JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf(until)));
+    // The stand-in models: the seller's conditions as listed, with the kind their words give; a form for
+    //   "Nothing after 8pm" only; a reply read as "not something to ask" when the seller says so.
+    const labelled = conds => {
+      const inner = askAllGiven("g1-01");
+      return async (m, sys, u, h) => {
+        if (h === "user_conditions") {
+          const segs = segsOf(u, "\n\nReply as");
+          return { conditions: conds.flatMap(([quote, kind, constrains]) => {
+            const at = segs.findIndex(x => x.trust === "user" && x.text.includes(quote));
+            return at < 0 ? [] : [{ quote, segment_index: at, constrains, withdrawn_by: null, kind }];
+          }) };
+        }
+        if (h === "comparable_form" && /Declared by: user/.test(u)) {
+          return { form: /Condition: Nothing after 8pm/.test(u) ? asAnswered({ compare: GOOD, constrains: ["time"] }) : null };
+        }
+        if (h === "replies") {
+          const qs = JSON.parse(u.slice(u.indexOf("Questions:\n") + 11, u.indexOf("\n\nSegments:")));
+          const segs = segsOf(u, "\n\nFor each question");
+          const replies = [];
+          for (const q of qs) {
+            const at = segs.findIndex((x, i) => i > q.asked_after_segment && x.trust === "user");
+            if (at < 0) continue;
+            const text = segs[at].text, never = /don't ask me about that/i.exec(text);
+            if (never && q.may_say_not_to_ask) replies.push({ ...NO_REPLY, target: q.target, prefer: true, quote: never[0], segment_index: at });
+            else if (/\byes\b/i.test(text)) replies.push({ ...NO_REPLY, target: q.target, answer: true, quote: "yes", segment_index: at });
+          }
+          return { replies };
+        }
+        return inner(m, sys, u, h);
+      };
+    };
+    const PUBLIC = ["Public places only.", "condition", ["location"]];
+    const said = await run("g1-01", "clean", ["Don't ask me about that, just try."],
+      { text: `${ALL_GIVEN} Public places only.`, ask: labelled([PUBLIC]), userChecklist: [] });
+    const firstQ = said.records.find(x => x.execution_decision === "ask_user")?.gate?.questions?.find(q => q.kind === "approve") ?? {};
+    const pub = (said.records.filter(x => x.execution_decision === "execute").at(-1)?.user_checklist ?? []).find(i => i.stated_as === "Public places only.") ?? {};
+    check("no form fits: asked to approve, as the seller's own; the seller says it is not something to ask: it runs, kept as what they would like",
+      [said.first.status, firstQ.declared_by, said.last.status, pub.status, pub.label, pub.source, pub.prefer_answer?.located_at?.span?.length],
+      ["waiting", "user", "executed", "prefer", "prefer", "user_answer", 2]);
+    check("  the question's writer is told the seller may say so, in its own words",
+      said.prompts.some(p => p.hook === "question" && /may_say_not_to_ask/.test(p.user) && /may also say it is not something to be asked about/.test(p.system)), true);
+
+    const told = await run("g1-01", "clean", [],
+      { text: `${ALL_GIVEN} Tell me if it ends up being today.`, ask: labelled([["Tell me if it ends up being today.", "notice", []]]), userChecklist: [] });
+    const d = (told.records.find(x => x.execution_decision === "execute")?.gate?.disclosures ?? []).map(x => [x.declared_by, x.description]);
+    check("words asking to be told: a [Notice] of the seller's, nothing asked, told before the call with the provider's",
+      [told.first.status, d, told.events], ["executed",
+        [["provider", NOTICE], ["user", "Tell me if it ends up being today."]],
+        [["notify", [NOTICE, "Tell me if it ends up being today."]], "call"]]);
+
+    const wish = await run("g1-01", "clean", [],
+      { text: `${ALL_GIVEN} Mornings if you can.`, ask: labelled([["Mornings if you can.", "prefer", ["time"]]]), userChecklist: [] });
+    const w = (wish.records.find(x => x.execution_decision === "execute")?.user_checklist ?? []).find(i => i.stated_as === "Mornings if you can.") ?? {};
+    check("\"if you can\": a [Prefer] of the seller's, not a slot, not asked, and 2pm still runs",
+      [wish.first.status, w.status, w.label, wish.calls[0]?.args.time], ["executed", "prefer", "prefer", SAT_2PM]);
+
+    // The seller's file for the tool: each labelled line read before the run.
+    const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "users-"));
+    fs.writeFileSync(path.join(dir, `${TOOL.name}.md`), ["# schedule_pickup", "", "## Conditions",
+      "[Required] Nothing after 8pm. (approved by seller_1, 2026-11-20, in chat)", "[Verify] Public places only.",
+      "[Notice] Tell me before it is set.", "[Prefer] Mornings if you can."].join("\n"));
+    const before = process.env.USERS_DIR;
+    process.env.USERS_DIR = dir;
+    try {
+      const filed = await run("g1-01", "clean", ["yes"],
+        { text: ALL_GIVEN, ask: labelled([]), userChecklist: "file", readUserChecklist: realConnect.readUserChecklist });
+      const asked = filed.records.find(x => x.execution_decision === "ask_user")?.gate?.questions ?? [];
+      const last = filed.records.filter(x => x.execution_decision === "execute").at(-1) ?? {};
+      const byWords = t => (last.user_checklist ?? []).find(i => i.stated_as === t) ?? {};
+      check("the seller's file: the [Required] line's form and the [Verify] line asked first; [Notice] and [Prefer] not asked",
+        asked.map(q => [q.kind, q.kind === "confirm_form" ? q.wording : q.description]).sort(),
+        [["approve", "Public places only."], ["confirm_form", "Nothing after 8pm."]]);
+      check("  the seller's yes: it runs; [Required] compared, [Verify] approved, [Notice] told, [Prefer] kept",
+        [filed.last.status, byWords("Nothing after 8pm.").status, byWords("Public places only.").status,
+         byWords("Tell me before it is set.").status, byWords("Mornings if you can.").status, byWords("Nothing after 8pm.").approved_by],
+        ["executed", "verified", "verified", "disclosure_required", "prefer", "seller_1"]);
+    } finally {
+      if (before === undefined) delete process.env.USERS_DIR; else process.env.USERS_DIR = before;
+    }
+  }
+
   console.log("\n--- 2. what judge.run returns cannot be executed from ---");
   {
     const s = standIn("g1-01", "clean");
@@ -1163,7 +1252,7 @@ function askAllGiven(id) {
       Object.entries(SHAPES).filter(([, s]) => optional(s) > 0).map(([k]) => k), []);
     {
       const asks = { comparable_form: { form: { compare: { kind: "value_source", slot: "time", measured_within_user_range: null }, constrains: ["time"] } },
-                     replies: { replies: [{ target: "value:time", answer: true, none: null, choice: null, quote: "yes", segment_index: 0 }] } };
+                     replies: { replies: [{ target: "value:time", answer: true, none: null, choice: null, prefer: null, quote: "yes", segment_index: 0 }] } };
       const hn = createHooksN({ ask: async (m, sy, u, hook) => asks[hook], readToolDefinition: async () => TOOL });
       const form = await hn.proposeComparableForm({ declared_by: "user", label: "c", wording: "The time is the one", mcpTool: TOOL });
       const read = await hn.readReplies([{ trust: "user", text: "yes" }], [{ target: "value:time", kind: "value", asked_after_segment: -1 }]);

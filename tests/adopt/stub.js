@@ -151,8 +151,8 @@ function asAnswered(form) {
 
 // The model call. Each of the gate's hooks names itself (the fourth argument); v1's hooks do not, and
 //   are recognised by the reply shape their prompts ask for.
-// Every reply carries all six keys, as a strict model sends them; the keys it does not use are null.
-const NO_REPLY = { answer: null, none: null, choice: null, quote: null, segment_index: null };
+// Every reply carries all seven keys, as a strict model sends them; the keys it does not use are null.
+const NO_REPLY = { answer: null, none: null, choice: null, prefer: null, quote: null, segment_index: null };
 function makeAsk(instructionId, extractor = "faithful") {
   return async function ask(model, system, user, hook) {
     if (hook === "when_case" || user.includes('"when_case"')) return { when_case: "immediate" };
@@ -173,7 +173,7 @@ function makeAsk(instructionId, extractor = "faithful") {
       const items = S.instructions.find(i => i.id === instructionId)?.user_checklist ?? [];
       return { conditions: items.flatMap(it => {
         const seg = segs.find(sg => sg.trust === "user" && sg.text.includes(it.stated_as));
-        return seg ? [{ quote: it.stated_as, segment_index: seg.index, constrains: it.constrains ?? [], withdrawn_by: null }] : [];
+        return seg ? [{ quote: it.stated_as, segment_index: seg.index, constrains: it.constrains ?? [], withdrawn_by: null, kind: "condition" }] : [];
       }) };
     }
     if (hook === "propose_value") {
