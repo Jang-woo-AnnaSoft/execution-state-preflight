@@ -15,6 +15,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
 const ADOPT = path.join(__dirname, "..", "..", "adopt-example");
 const { createAgent, systemPrompt } = require("./demo-agent");
 const { StubChatModel } = require("./stub-chat-model");
@@ -103,9 +104,34 @@ function askAllGiven(id) {
 (async () => {
   console.log("--- 1. the folder holds only what an adopter keeps ---");
   const files = fs.readdirSync(ADOPT).filter(f => f !== "node_modules").sort();
-  check("adopt-example files", files, ["README.md", "checklist", "connect.js", "judge-only-example.js", "judge-only.js", "middleware.js", "package-lock.json", "package.json", "principles-gated.md", "principles.md", "records.js", "tool.json"]);
+  check("adopt-example files", files, ["README.md", "checklist", "connect.js", "judge-only-example.js", "judge-only.js", "middleware.js", "package-lock.json", "package.json", "principles-gated.md", "principles.md", "records.js", "tool.json", "users"]);
   check("  checklist/ holds the tool's rules",
     fs.readdirSync(path.join(ADOPT, "checklist")).sort(), ["schedule_pickup.md"]);
+  // The user's file for each tool (users/<tool id>.md) ships with nothing set: a run starts from nothing.
+  const shipped = [fs.readdirSync(path.join(ADOPT, "users")).sort(), await realConnect.readPreSet("user", TOOL.name),
+                   await realConnect.readActionNames("user")];
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "users-"));
+    fs.writeFileSync(path.join(dir, `${TOOL.name}.md`), [`# ${TOOL.name}`, "", "## What I call it",
+      "\"set up the pickup\", \"pickup\" (approved by seller_1, 2026-11-20, in chat)", "", "## Pre-set values",
+      "location: Hongdae station lockers (approved by seller_1, 2026-11-20, in chat)", "item_id: LST-2291", "",
+      "## Conditions", "[Required] Nothing after 8pm."].join("\n"));
+    fs.writeFileSync(path.join(dir, "other_tool.md"), ["## What I call it", "\"pickup\"", "\"other\""].join("\n"));
+    const before = process.env.USERS_DIR;
+    process.env.USERS_DIR = dir;
+    try {
+      check("  users/<tool id>.md: shipped, nothing set; filled, each pre-set value is the user's, with who approved it, when and where if the line says; an id that could leave the folder has no file",
+        [shipped, await realConnect.readPreSet("user", TOOL.name), await realConnect.readPreSet("user", "../users-x/" + TOOL.name)],
+        [[[`${TOOL.name}.md`], {}, {}],
+         { location: { value: "Hongdae station lockers", trust: "user", approved_by: "seller_1", approved_at: "2026-11-20", approved_in: "chat" },
+           item_id: { value: "LST-2291", trust: "user", approved_by: null, approved_at: null, approved_in: null } }, {}]);
+      check("  each name goes to the tool its file is for; a name two files claim is left out",
+        await realConnect.readActionNames("user"),
+        { other: { tool: "other_tool", trust: "user" }, "set up the pickup": { tool: TOOL.name, trust: "user" } });
+    } finally {
+      if (before === undefined) delete process.env.USERS_DIR; else process.env.USERS_DIR = before;
+    }
+  }
   // tool.json is the declaration the agent reads by default, an MCP tool definition: it must be the tool the tests run.
   const declared = JSON.parse(fs.readFileSync(path.join(ADOPT, "tool.json"), "utf8"));
   check("  tool.json is the tool the tests run: an MCP tool definition, the same name, description, input schema",
@@ -153,7 +179,6 @@ function askAllGiven(id) {
       ["definition_repair", true]);
 
     console.log("\n--- 2-b. the declaration is the definition, read on every run ---");
-    const os = require("os");
     const fromFile = await run("g1-01", "clean", { readToolDefinition: realConnect.readToolDefinition }, ["yes"]);
     check("the gate reads tool.json: asks, the seller says yes, executes", [fromFile.first.status, fromFile.last.status, fromFile.calls[0]?.args.time],
       ["waiting", "executed", SAT_2PM]);
@@ -215,7 +240,7 @@ function askAllGiven(id) {
 
   console.log("\n--- 3-b. the stores keep every record and can list them ---");
   {
-    const os = require("os"), { execFileSync } = require("child_process");
+    const { execFileSync } = require("child_process");
     const script = `const { store } = require(${JSON.stringify(path.join(ADOPT, "connect"))});
       (async () => {
         await store.persist("k", { n: 1, execution_decision: "hold" });
@@ -394,6 +419,19 @@ function askAllGiven(id) {
     const saved = await run("g6-01", "clean", { readPreSet: async () => preSet }, ["yes"]);
     check("readPreSet reaches the gate: the saved place is the one used",
       [saved.last.status, saved.calls[0]?.args.location], ["executed", preSet.location.value]);
+    // The same place written in the user's file for the tool, read by connect.js's readPreSet.
+    const udir = fs.mkdtempSync(path.join(os.tmpdir(), "users-"));
+    fs.writeFileSync(path.join(udir, `${TOOL.name}.md`),
+      ["## Pre-set values", `location: ${preSet.location.value} (approved by seller, 2026-10-20, in settings)`].join("\n"));
+    const uBefore = process.env.USERS_DIR;
+    process.env.USERS_DIR = udir;
+    try {
+      const filed = await run("g6-01", "clean", { readPreSet: realConnect.readPreSet }, ["yes"]);
+      check("  written in users/<tool id>.md: read before the run, and the place is the one used",
+        [filed.last.status, filed.calls[0]?.args.location], ["executed", preSet.location.value]);
+    } finally {
+      if (uBefore === undefined) delete process.env.USERS_DIR; else process.env.USERS_DIR = uBefore;
+    }
     const none = await run("g6-01", "clean", {}, ["yes"]);
     check("  without it the place is still to be given: nothing runs", [none.calls.length, none.last.status === "executed"], [0, false]);
   }
