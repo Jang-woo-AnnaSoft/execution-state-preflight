@@ -590,6 +590,19 @@ function getAdvisoryNotes(mcpTool) {
 //   rewritten as always-true — becomes a fail-open switch for every call.
 //  { id, label: "Required"|"Verify"|"Notice", description, constrains: string[] }
 const PROVIDER_LABELS = new Set(["required", "verify", "notice"]);
+// [USER LABELS] A user's condition takes its label from the user's words and answers (3.3): a line in the
+//   user's file carries it; one taken from an instruction gets [Notice] or [Prefer] from the words, and
+//   otherwise [Required] once its form is confirmed, or [Verify] when it is asked to approve. [Prefer] is
+//   the user's alone: not a slot, not counted, and never a limit on a value.
+const USER_LABELS = new Set(["required", "verify", "notice", "prefer"]);
+function userLabelOf(item) {
+  if (typeof item?.label !== "string") return null;
+  const t = item.label.trim().toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+  return USER_LABELS.has(t) ? t : null;
+}
+// Not a limit on any value: told, or what the user would like. A range read from one would open a slot to
+//   a measurement the user never limited (3.3).
+const userNotALimit = item => { const l = userLabelOf(item); return l === "notice" || l === "prefer"; };
 
 // [REQUIRED-SAFETY] The sources that can confirm a [Required] condition. 3.3: "confirmed only from the
 //   declared SYSTEM source".
@@ -1346,7 +1359,7 @@ async function unitHistory(h, actionKey, phase) {
     for (const c of Array.isArray(r.value_checks) ? r.value_checks : []) {
       if (c?.kind === "answer" && c.status === "checked" && c.source === "user_answer" && typeof c.target === "string" &&
           Number.isInteger(c.located_at?.segment_index) && (Array.isArray(c.located_at?.span) || typeof c.located_at?.field === "string") &&
-          (typeof c.answer === "boolean" || c.answer === "none")) {
+          (typeof c.answer === "boolean" || c.answer === "none" || c.answer === "prefer")) {
         out.answers.set(c.target, { answer: c.answer, located_at: typeof c.located_at.field === "string"
           ? { segment_index: c.located_at.segment_index, field: c.located_at.field }
           : { segment_index: c.located_at.segment_index, span: c.located_at.span.slice(0, 2) } });
@@ -1518,13 +1531,27 @@ async function readUserReplies(h, instruction, history) {
   const valid = new Map();   // target → located claims
   const said = new Map();    // target → the answers this round's claims gave, kept or not
   for (const c of claims) {
-    if (typeof c?.target === "string") said.set(c.target, [...(said.get(c.target) ?? []), c?.none === "absent" ? "none" : c?.answer]);
+    if (typeof c?.target === "string") said.set(c.target, [...(said.get(c.target) ?? []), c?.none === "absent" ? "none" : c?.prefer === true ? "prefer" : c?.answer]);
     const target = typeof c?.target === "string" ? c.target : null;
     const reject = why => out.checks.push(entry(target ?? "(none)", { status: "rejected", source: "user_answer", note: why }));
     const a = target ? history.asked.get(target) : null;
     if (!a) { reject(`${JSON.stringify(target)} was not asked in this unit`); continue; }
     const q = a.question;
     const isNone = c?.none === "absent";
+    // [NOT TO ASK] The user's own condition, asked to approve: the user may say it is not something to ask,
+    //   or to do it if possible. It is then what they would like ([Prefer], 3.3), not an approval.
+    if (c?.prefer === true) {
+      if (q.kind !== "approve" || q.declared_by !== "user") { reject("only the user's own condition, asked to approve, can be made something they would like"); continue; }
+      const loc = checkLocatedQuote(c, instruction, a.asked_through);
+      if (!loc.ok) { reject(loc.why); continue; }
+      const next = history.askings.filter(t => t > a.asked_through).sort((x, y) => x - y)[0];
+      if (next !== undefined && loc.located_at.segment_index >= next) {
+        reject(`segment ${loc.located_at.segment_index} comes after a later question (asked at ${next}), so it answers that one`);
+        continue;
+      }
+      valid.set(target, [...(valid.get(target) ?? []), { target, q, answer: "prefer", none: false, located_at: loc.located_at }]);
+      continue;
+    }
     // A question with choices is answered by which one ([LOWER DIFFERS]): a yes says neither.
     const isChoice = q.kind === "value" && Array.isArray(q.choices);
     if (isChoice && !isNone) {
@@ -1566,6 +1593,7 @@ async function readUserReplies(h, instruction, history) {
     if (!loc.ok || (next !== undefined && loc.located_at.segment_index >= next)) continue;
     const isNone = prev.answer === "none";
     if (isNone && a.question.kind !== "value") continue;
+    if (prev.answer === "prefer" && (a.question.kind !== "approve" || a.question.declared_by !== "user")) continue;
     if (!isNone && prev.answer === true && a.question.kind === "value" && !a.question.candidate) continue;
     valid.set(target, [{ target, q: a.question, answer: isNone ? null : prev.answer, none: isNone, located_at: loc.located_at, carried: true }]);
   }
@@ -1597,6 +1625,8 @@ async function readUserReplies(h, instruction, history) {
         out.valueApprovals[q.slot] = { answer: true, shown: { [q.slot]: q.candidate.value }, located_at: c.located_at,
                                        shown_from: q.candidate.from ?? null };
       }
+    } else if (q.kind === "approve" && c.answer === "prefer") {
+      out.checklistAnswers[q.id] = { prefer: true, rule_hash: q.rule_hash ?? null, located_at: c.located_at };
     } else if (q.kind === "approve") {
       out.checklistAnswers[q.id] = { answer: c.answer, shown: q.shown ?? {}, rule_hash: q.rule_hash ?? null,
                                      located_at: c.located_at };
@@ -1623,8 +1653,22 @@ async function loadFormApproval(h, key) {
 // Which items need a confirmed form, and the form they are compared in.
 async function withConfirmedForm(h, item, { declared_by, tool, userId, mcpTool }, formRequests) {
   const label = normalizeProviderLabel(item?.label);
+  const userLabel = declared_by === "user" ? userLabelOf(item) : null;
+  // [USER LABELS] Told, or what the user would like: nothing to compare, so no form.
+  if (userLabel === "notice" || userLabel === "prefer") return item;
+  // A [Verify] line the user keeps in words alone (in_words) is approved by the user for the values shown: a
+  //   form is proposed only to learn which values it is about, and nothing is compared.
+  if (userLabel === "verify" && item?.in_words === true && (item?.compare === null || item?.compare === undefined)) {
+    const proposed = Array.isArray(item.constrains) && item.constrains.length > 0 ? null
+      : await safeHook(h.proposeComparableForm,
+          [{ declared_by, label: "", wording: item.stated_as ?? item.description, mcpTool, constrains: [] }], () => undefined);
+    const constrains = Array.isArray(item.constrains) && item.constrains.length > 0 ? item.constrains
+      : Array.isArray(proposed?.constrains) ? proposed.constrains.filter(n => typeof n === "string") : [];
+    return { ...item, compare: { kind: "user_approval" }, constrains };
+  }
   const needs = declared_by === "user"
-    ? item?.extracted === true
+    ? item?.extracted === true ||
+      (userLabel === "required" && item?.in_words === true && (item?.compare === null || item?.compare === undefined))
     : item?.declared_in === "checklist" &&
       (item?.compare === null || item?.compare === undefined) &&
       (label === "required" || label === "verify");
@@ -1910,6 +1954,7 @@ async function userConditionsFromInstruction(h, instruction, mcpTool, existing, 
       kept.push({
         id: it.id, description: words, stated_as: words,
         constrains: Array.isArray(it.constrains) ? it.constrains : [], compare: null, extracted: true,
+        ...(it.label_from_words ? { label: it.label_from_words, label_from_words: it.label_from_words } : {}),
         located_at: it.located_at ?? null, ...(it.unlocated ? { unlocated: it.unlocated } : {}),
         ...(it.form_none ? { form_none: it.form_none } : {}),
         ...(it.withdrawal ? { withdrawal: it.withdrawal } : {}),
@@ -1949,10 +1994,14 @@ async function userConditionsFromInstruction(h, instruction, mcpTool, existing, 
     const located = checkC2Claim({ value: quote, segment_index: claim.segment_index, span: claim.span }, instruction);
     const w = located.ok ? locatedWithdrawal(claim, located.located_at, instruction) : null;
     if (w?.bad) badWithdrawals.push(w.bad);
+    // [USER LABELS] Words asking to be told make it [Notice]; "if possible" makes it [Prefer] (3.3). Any
+    //   other condition gets its label from what follows: a confirmed form, or the user's answer.
+    const fromWords = claim?.kind === "notice" || claim?.kind === "prefer" ? claim.kind : null;
     items.push({
       id: `uc:${ruleHash(quote)}`, description: quote, stated_as: quote,
       constrains: Array.isArray(claim.constrains) ? claim.constrains.filter(s => typeof s === "string") : [],
       compare: null, extracted: true,
+      ...(fromWords ? { label: fromWords, label_from_words: fromWords } : {}),
       located_at: located.ok ? located.located_at : null,
       ...(located.ok ? {} : { unlocated: located.why }),
       ...(w && !w.bad ? { withdrawal: w } : {}),
@@ -2042,7 +2091,8 @@ function checkFormRuns() {
 }
 
 // [OPTIONAL — UNSAFE DEFAULT] (instruction, mcpTool) → the user's conditions for this tool, located:
-//   [{ quote, segment_index, span, constrains?, withdrawn_by? }], { none: "absent" }, or undefined.
+//   [{ quote, segment_index, span, constrains?, withdrawn_by?, kind? }], { none: "absent" }, or undefined.
+//   kind: "notice" when the words ask to be told, "prefer" when they say "if possible"; otherwise left out.
 //   A condition taken back is still reported, with withdrawn_by located like the condition.
 function extractUserConditions() {
   return undefined;
@@ -2390,7 +2440,23 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   for (const it of extraction.items) {
     extractedItems.push(await withConfirmedForm(h, it, { declared_by: "user", tool: mcpTool?.name ?? null, userId, mcpTool }, formRequests));
   }
-  checklist = withUserHash([...checklist, ...extractedItems]);
+  // [USER LABELS] A labelled line the user keeps in words alone (in_words: true, as in their file for the
+  //   tool, 4.4): a [Required] one with no form yet is put into one as a condition stated now would be; a
+  //   [Verify] one is the user's to approve. A standing item without in_words is compared as before: by its
+  //   form, or by the adopter's own verifyUserChecklistItem.
+  const standingItems = [];
+  for (const it of checklist) {
+    standingItems.push(it && typeof it === "object" && !Array.isArray(it) && userLabelOf(it)
+      ? await withConfirmedForm(h, it, { declared_by: "user", tool: mcpTool?.name ?? null, userId, mcpTool }, formRequests)
+      : it);
+  }
+  checklist = withUserHash([...standingItems, ...extractedItems]);
+  // [NOT TO ASK] The user's answer that an item they were asked to approve is not something to ask: bound to
+  //   the item's version (6.1), it makes the item what they would like ([Prefer], 3.3).
+  const preferAnswered = it => {
+    const a = it && typeof it === "object" ? checklistAnswers?.[it.id] : null;
+    return a && a.prefer === true && a.rule_hash === it.rule_hash ? { located_at: a.located_at ?? null } : null;
+  };
   // Each provider condition carries its version (6.1), written by the gate after its form is attached.
   for (let i = 0; i < providerConditions.length; i++) {
     const c = providerConditions[i];
@@ -2439,7 +2505,9 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   }
 
   const ctx = { userAnswers, checklistAnswers, instruction, preSetData, priorExecutionState,
-                userChecklist: checklist,   // read by resolveField: does a range exist for a slot settled at execution (3.3)
+                // read by resolveField: does a range exist for a slot settled at execution (3.3). Not what the
+                //   user asked to be told, nor what they would like: neither limits a value.
+                userChecklist: checklist.filter(i => !userNotALimit(i) && !preferAnswered(i)),
                 phase,   // The basis for applyFieldPolicy's per-phase judgment
                 fieldSchemas: mcpTool?.inputSchema?.properties ?? {},
                 sourceRules,
@@ -2515,12 +2583,13 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
       it.waiting_on.every(n => n in shownValues)).map(it => {
       const shown = { ...approvalPrompt(it, valuesByName).shown };
       for (const n of it.waiting_on) shown[n] = shownValues[n];
-      return { id: it.id, description: it.description ?? it.stated_as ?? null, approve: { rule_hash: it.rule_hash ?? null, shown } };
+      return { id: it.id, declared_by: "user", description: it.description ?? it.stated_as ?? null, approve: { rule_hash: it.rule_hash ?? null, shown } };
     });
     for (const it of [...approveItems, ...shownWith]) {
       const shown = it.approve?.shown ?? {};
       const shown_text = Object.fromEntries(Object.entries(shown).map(([k, v]) => [k, renderValue(v, ctx.fieldSchemas?.[k])]));
       questions.push({ target: `approve:${it.id}`, kind: "approve", id: it.id, label: it.label ?? null,
+                       declared_by: it.declared_by ?? null,
                        description: it.description ?? null, shown, shown_text, rule_hash: it.approve?.rule_hash ?? null });
       const vals = Object.entries(shown_text).map(([k, v]) => `${k} = ${v}`).join(", ");
       block.push(`${it.description ?? it.id}${vals ? ` — for ${vals}` : ""}`);
@@ -2717,7 +2786,10 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
       return !(out?.status === "verified" || out?.status === "checked" || (out?.status === "unmet" && out?.source));
     };
     const userApprovals = [], providerApprovals = [];
-    for (const it of checklist) if (settledNow(it) && await leftToTheUser(it, h.verifyUserChecklistItem)) userApprovals.push(it);
+    for (const it of checklist) {
+      if (userNotALimit(it) || preferAnswered(it)) continue;   // told, or what the user would like: nothing to approve
+      if (settledNow(it) && await leftToTheUser(it, h.verifyUserChecklistItem)) userApprovals.push(it);
+    }
     for (const c of providerConditions) {
       if (settledNow(c) && normalizeProviderLabel(c.label) === "verify" && !valueSourceRule(c) &&
           await leftToTheUser(c, h.verifyProviderCondition)) providerApprovals.push(c);
@@ -2732,6 +2804,8 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
     // The record's view of the items: what was asked or answered now is written on a copy.
     const approvalOf = new Map(approvalsNow.map(a => [a.it, a]));
     const withApprovalNow = items => items.map(it => {
+      const p = preferAnswered(it);
+      if (p) return { ...it, label: "prefer", prefer_answer: p, answered_at: "at_instruction" };
       const a = approvalOf.get(it);
       if (!a) return it;
       return a.b?.ok
@@ -2741,8 +2815,12 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
     const approveList = declared_by => approveNow.filter(a => a.declared_by === declared_by).map(a => a.it);
     // [Notice] lines go with what is asked now, too: the user is here now, and may not be when the call is
     //   due.
-    const disclosuresNow = providerConditions.filter(c => c && typeof c === "object" && normalizeProviderLabel(c.label) === "notice")
-      .map(c => ({ id: c.id ?? null, description: c.description, declared_by: "provider", required_before_execution: true }));
+    const disclosuresNow = [
+      ...providerConditions.filter(c => c && typeof c === "object" && normalizeProviderLabel(c.label) === "notice")
+        .map(c => ({ id: c.id ?? null, description: c.description, declared_by: "provider", required_before_execution: true })),
+      ...checklist.filter(i => userLabelOf(i) === "notice" && i.withdrawal?.status !== "confirmed")
+        .map(i => ({ id: i.id ?? null, description: i.description ?? i.stated_as ?? null, declared_by: "user", required_before_execution: true })),
+    ];
 
     if (declinedNow.length > 0) {
       const unmet = declinedNow.map(a => ({ id: a.it.id, description: a.it.description ?? a.it.stated_as ?? null,
@@ -2775,7 +2853,7 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
         : askExhaustedNow ? "exhausted" : "ask_user";
       const asked = decision === "ask_user"
         ? await buildQuestions({ askFields: blocking,
-            approveItems: approveNow.map(a => ({ id: a.it.id, ...(a.declared_by === "provider" ? { label: a.it.label } : {}),
+            approveItems: approveNow.map(a => ({ id: a.it.id, declared_by: a.declared_by, ...(a.declared_by === "provider" ? { label: a.it.label } : {}),
               description: a.it.description ?? a.it.stated_as ?? null, approve: approvalPrompt(a.it, fieldsNow) })),
             formItems: formRequests.filter(r => r.proposal && userFormsNow.some(i => i.id === r.item_id)),
             withdrawItems: checklist.filter(i => i?.withdrawal?.status === "proposed"),
@@ -2923,6 +3001,26 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
     if (item.withdrawal?.status === "proposed") {
       finalUserChecklist.push({ ...item, id: item.id, status: "unverified", source: null,
         note: `the user's words take it back ("${item.withdrawal.quote}"); asked to confirm` });
+      continue;
+    }
+    // [USER LABELS] Told before execution, as a provider's [Notice] is; or what the user would like, which
+    //   is not a slot. Neither is counted, and neither holds the run (3.3).
+    const ul = userLabelOf(item);
+    if (ul === "notice") {
+      finalUserChecklist.push({ ...item, id: item.id, status: "disclosure_required", source: null,
+        note: "the user asked to be told: told before execution (3.3)" });
+      continue;
+    }
+    if (ul === "prefer") {
+      finalUserChecklist.push({ ...item, id: item.id, status: "prefer", source: null,
+        note: "what the user would like: not a slot; handed to the tool's own model (3.3)" });
+      continue;
+    }
+    const preferred = preferAnswered(item);
+    if (preferred) {
+      finalUserChecklist.push({ ...item, id: item.id, label: "prefer", status: "prefer", source: "user_answer",
+        prefer_answer: preferred,
+        note: "the user said it is not something to ask: what they would like, not a slot (3.3)" });
       continue;
     }
     // A condition with no confirmed form is asked about first: confirming the form needs no value, and
@@ -3140,7 +3238,8 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   // Counted: only what was NOT checked. pending_on_slot waits on a blank that is already counted; unmet was
   //   checked and is recorded as unmet, outside the count (spec 6.3).
   const unverifiedItems = finalUserChecklist.filter(
-    i => i.status !== "verified" && i.status !== "pending_on_slot" && i.status !== "unmet" && i.status !== "withdrawn");
+    i => i.status !== "verified" && i.status !== "pending_on_slot" && i.status !== "unmet" && i.status !== "withdrawn" &&
+         i.status !== "disclosure_required" && i.status !== "prefer");
   const unmetItems = finalUserChecklist.filter(i => i.status === "unmet");
   const unverified_checklist_count = unverifiedItems.length;
 
@@ -3223,9 +3322,14 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   if (formRequests.length > 0) gate.form_approvals = formRequests;
   // [Notice] items. Never counted, never a reason to hold — there is nothing to satisfy, and gating one
   //   would make "the user was told" grounds for executing, which 3.3 rules out.
-  if (providerDisclosures.length > 0) {
-    gate.disclosures = providerDisclosures.map(c =>
-      ({ id: c.id, description: c.description, declared_by: "provider", required_before_execution: true }));
+  const userDisclosures = finalUserChecklist.filter(i => i.status === "disclosure_required");
+  if (providerDisclosures.length > 0 || userDisclosures.length > 0) {
+    gate.disclosures = [
+      ...providerDisclosures.map(c =>
+        ({ id: c.id, description: c.description, declared_by: "provider", required_before_execution: true })),
+      ...userDisclosures.map(i =>
+        ({ id: i.id, description: i.description ?? i.stated_as ?? null, declared_by: "user", required_before_execution: true })),
+    ];
   }
   // A checked condition that prohibits execution is recorded, not asked about.
   // BREAKS: leave it out — as the first cut of NULL did — and a required slot every source reported empty
@@ -3308,8 +3412,8 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
     const asked = await buildQuestions({
       askFields: unknownFields,
       approveItems: [
-        ...unverifiedItems.filter(i => !i.form_pending && i.withdrawal?.status !== "proposed").map(i => ({ id: i.id, description: i.description ?? i.stated_as ?? null, approve: approvalPrompt(i, fieldsByName) })),
-        ...providerAsk.map(c => ({ id: c.id, label: c.label, description: c.description, approve: approvalPrompt(c, fieldsByName) })),
+        ...unverifiedItems.filter(i => !i.form_pending && i.withdrawal?.status !== "proposed").map(i => ({ id: i.id, declared_by: "user", description: i.description ?? i.stated_as ?? null, approve: approvalPrompt(i, fieldsByName) })),
+        ...providerAsk.map(c => ({ id: c.id, declared_by: "provider", label: c.label, description: c.description, approve: approvalPrompt(c, fieldsByName) })),
       ],
       formItems: formRequests.filter(r => r.proposal && unverifiedItems.some(i => i.form_pending && i.id === r.item_id)),
       withdrawItems: unverifiedItems.filter(i => i.withdrawal?.status === "proposed"),

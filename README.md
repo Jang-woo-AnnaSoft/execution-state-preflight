@@ -200,7 +200,7 @@ location: video call
 [Prefer] Mornings, before 12:00.
 ```
 
-The three labels mean what they mean in the provider's checklist. `[Prefer]` is the user's alone: what they would like, handed to the tool's own model when the tool picks a time itself. It is not checked; what must stop a run is written as `[Required]` or `[Verify]`. An item is kept only once the user agreed to keep it, as they stated it, with who approved it, when and where. The model does not write here.
+The three labels mean what they mean in the provider's checklist. `[Prefer]` is the user's alone: what they would like, handed to the tool's own model when the tool picks a time itself. It is not checked; what must stop a run is written as `[Required]` or `[Verify]`. A condition said in a request is labelled the same way, from the user's words and answers ([spec 3.3](./spec.en.md)): asked to approve one, the user may also say it is not something to ask, and it becomes `[Prefer]`. An item is kept only once the user agreed to keep it, as they stated it, with who approved it, when and where. The model does not write here.
 
 ---
 
