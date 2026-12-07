@@ -103,7 +103,8 @@ After an incident the question changes. Not "why did it put in this value?" but 
 
 ## How it works
 
-- **Every verdict is recorded.** Each value's source, the conditions confirmed, and what was blocked or did not run.
+- **One instruction opens one delegation.** When the user gives it, the intent, the values and the user's conditions are settled, by asking if needed. The delegation then executes zero or more times: right away, at a set time, or whenever something happens. Each execution is judged by code at that moment, against what was settled, with the system's state measured then. A value settled at the start does not change. Running now is the same structure, with its first execution right away.
+- **Every verdict is recorded.** Each value's source, the conditions confirmed, and what was blocked or did not run; the delegation, each of its executions, and how it ended.
 - **If someone's part was missing, write it then and there, as a sentence.** One labelled line in a checklist document is enough; no agent code to change or redeploy. From then on, code checks that line on every execution.
 
 ```text
@@ -116,10 +117,10 @@ After an incident the question changes. Not "why did it put in this value?" but 
 
 It looks like a prompt, but it is written more strictly. A prompt leans toward running: a vague line still runs, and the AI fills in the rest. A checklist leans toward holding: a line that cannot be judged stops the run and goes back to whoever wrote it.
 
-- **Say what is read, where it is read from, and what passes.** For a measured value, its unit and form too, and write a comparison as one, in the unit the value is read in: not "the charge must be under 100 dollars," but "charge_usd < 100." What the line leaves out, the translation fills in, differently each time.
-- **A state read for something the request names is read for a value the tool takes.** "The order status" is read for the item the seller named, so `item_id` is a required field of the input schema. If the request's item is not an argument, there is nothing confirmed to read the state for, and the line stays unverified.
+- **Say what is read, where it is read from, and what passes.** For a measured value, its unit and form too, and write a comparison as one, in the unit the value is read in: not "don't call people too late," but "the callee's local time, HH:MM in the callee's time zone, is between 08:00 and 21:00." What the line leaves out, the translation fills in, differently each time.
+- **A state read for something the request names is read for a value the tool takes.** "The summary's review status" is read for the matter the user named, so `matter_id` is a required field of the input schema. If the request's matter is not an argument, there is nothing confirmed to read the state for, and the line stays unverified.
 - **It needs a label.** A line without one is a sentence the model reads; the gate does not check it.
-- **For a `[Required]` line, the system must be able to measure what it names.** Until that measurement is connected, the line stays unverified and **nothing runs.**
+- **For a `[Required]` line, the system must be able to measure what it names.** Until that measurement is connected, the line stays unverified and **nothing runs.** What a text says is not something the system measures: not "the summary predicts no outcome," but "the summary's review status is `approved`," set by the attorney who read it. The attorney judges the wording; the gate checks that the attorney did.
 - **A changed line is translated again, and approvals given before the change are not used in the next verdict.**
 - **Test it like the rest of the tool.** Before you ship a line, run your tool through the trial in [`tests/adopt`](./tests/adopt/) with a real model, and read each record: what was asked, which line was compared against which value, and whether it ran or held.
 
@@ -169,38 +170,57 @@ A provider's work does not end at "this tool does X." The provider sets the tool
 
 Once it is set whose part each is, the model does not sway the verdict. The agent's work is to judge exactly and keep the record.
 
-Each condition goes on a labelled line of its own in a checklist document: an md file beside the tool's definition, one line per rule. Write it like a CLAUDE.md or AGENTS.md, but more strictly (see [Before you write one](#before-you-write-one)). The gate reads it, not the model: the tool's description only says what the tool does, and the forms of the values go in the input schema. The same rule under each label:
+Each condition goes on a labelled line of its own in a checklist document: an md file beside the tool's definition, one line per rule. Write it like a CLAUDE.md or AGENTS.md, but more strictly (see [Before you write one](#before-you-write-one)). The gate reads it, not the model: the tool's description only says what the tool does, and the forms of the values go in the input schema.
+
+Calling someone (`place_call`): what must not happen on a call.
 
 ```text
-[Required] Stop if the color the sensor reads is red. Red means R > 200, G < 50, B < 50.
-[Verify] If the color the sensor reads is red, the user approves it first. Red means R > 200, G < 50, B < 50.
-[Notice] If the color the sensor reads is red, tell the user. Red means R > 200, G < 50, B < 50.
+[Required] Do not call outside 08:00-21:00 in the callee's time zone, as read from the number's region.
+[Required] Do not call a number on the do-not-call list, as shown by the registry lookup. Only "not listed" passes.
+[Verify] The number called is the one the user names.
+[Notice] Calls are recorded, and the other person hears so when the call starts.
 ```
 
-`[Required]`: only a value the system reads counts, and red stops the run, whatever the user says. `[Verify]`: the user is asked, for the color shown, and a yes lets it run. `[Notice]`: the user is told, and the run goes on. The documents are kept with the tool by its developer, and every one of them is that tool's, whatever its name; the record names the document each line came from. How to write them is in [adopt example, section 1](./adopt-example/README.md#1-declare-the-tool-tooljson-and-checklist).
+A law firm sending a client the result of a consultation (`send_consultation_summary`): the firm's criteria for what may go out.
+
+```text
+[Required] Send only a summary the attorney in charge approved, as shown by its review status. Only "approved" passes.
+[Required] Send it only to the client's email on the matter file.
+[Verify] A filing deadline in the summary is the date the user confirms.
+[Notice] The client receives the summary as written, and it cannot be recalled.
+```
+
+The same rule under each label:
+
+```text
+[Required] Stop if the recipient is not the client's email on the matter file.
+[Verify] If the recipient is not the client's email on the matter file, the user approves it first.
+[Notice] If the recipient is not the client's email on the matter file, tell the user.
+```
+
+`[Required]`: only the address the system reads from the matter file counts, and any other stops the run, whatever the user says. `[Verify]`: the user is asked, for the address shown, and a yes lets it run. `[Notice]`: the user is told, and the run goes on. The documents are kept with the tool by its developer, and every one of them is that tool's, whatever its name; the record names the document each line came from. How to write them is in [adopt example, section 1](./adopt-example/README.md#1-declare-the-tool-tooljson-and-checklist).
 
 ## The user's checklist
 
-The user's part sits beside the provider's, one file per tool: `users/<tool id>.md`. It holds what the user calls the tool, the values they keep for it, and their conditions. The gate reads it before every run; a file with nothing in it means nothing is set. The system keeps it, not the user: a line goes in, changes or goes only through the gate, on the user's yes to the line as it will be written. Notes a user writes for their agent, like a CLAUDE.md, are another thing: the model reads those, the gate does not. The tool id is the tool's `name`; with tools from more than one server, an id your system gives each so that no two are the same.
+The user's part sits beside the provider's, one file per tool: `users/<tool id>.md`. It holds what the user calls the tool, the values they keep for it, and their conditions. The gate reads it before every run; a file with nothing in it means nothing is set. The system keeps it, not the user: a line goes in, changes or goes only through the gate, from the user's own words. Notes a user writes for their agent, like a CLAUDE.md, are another thing: the model reads those, the gate does not. The tool id is the tool's `name`; with tools from more than one server, an id your system gives each so that no two are the same.
 
 ```text
-# schedule_meeting
+# place_call
 
 ## What I call it
-"set up a meeting", "book a call"
+"call", "ring", "give them a ring"
 
 ## Pre-set values
-duration: 30 minutes
-location: video call
+caller_id: office line
 
 ## Conditions
-[Required] The meeting time is not on a Saturday or Sunday.
-[Verify] Anyone outside my company is invited only with my yes.
-[Notice] Tell me before a meeting is set for today.
-[Prefer] Mornings, before 12:00.
+[Required] No calls on a Saturday or Sunday, in my time zone.
+[Verify] A number not in my contacts is called only with my yes.
+[Notice] Tell me before calling anyone outside my company.
+[Prefer] Late mornings, after 10:00.
 ```
 
-The three labels mean what they mean in the provider's checklist. `[Prefer]` is the user's alone: what they would like, read by the tool's own model when the tool picks a time itself. It is not checked; what must stop a run is written as `[Required]` or `[Verify]`. A condition said in a request is labelled the same way, from the user's words and answers ([spec 3.3](./spec.en.md)): asked to approve one, the user may also say it is not something to ask, and it becomes `[Prefer]`. Lines get here from the user's own words: asked to keep something ("from now on"), the user is asked after the run, the line shown as it will be written, and only a yes writes it, with who approved it, when and where. The model does not write here.
+The three labels mean what they mean in the provider's checklist. `[Prefer]` is the user's alone: what they would like, read by a model that makes values within a delegation, such as one that picks a time to call. It is not checked; what must stop a run is written as `[Required]` or `[Verify]`. A condition said in a request is labelled the same way, from the user's words and answers ([spec 3.3](./spec.en.md)): asked to approve one, the user may also say it is not something to ask, and it becomes `[Prefer]`. Lines get here from the user's own words: when the user says to keep something ("from now on"), those words are the consent, and nothing more is asked. The line is stored as it was confirmed when the instruction was given, with who said it, when and where. The system writes here, not the model.
 
 ---
 
@@ -219,7 +239,7 @@ Two gates. Neither produces a value or a justification, and neither executes —
 | 2 | `pre_set_data` | settings the user approved and stored in advance; a value the model proposed and the user approved belongs here too |
 | 3 | `measured_data` | measured from the environment |
 | 4 | `prior_state` | a value in a prior `executed` record. Never settles a slot; it is shown to the user as a candidate and counts, as `user_answer`, only once confirmed |
-| 5 | `derived_data` | a value a tool's own model made inside an execution under way. Located at that execution, and judged by the provider's and the user's checklists when it enters an input schema |
+| 5 | `derived_data` | a value a model made within a delegation, after it opened. The adopting system records the delegation and the execution it was made in, and it is judged against what the delegation settled when it enters an input schema |
 
 A search order, not a ranking by trustworthiness. Text the user did not write cannot settle a value on its own; how the user's words are labelled is in [adopt example, section 3](./adopt-example/README.md#3-connect-your-system-connectjs).
 
@@ -271,7 +291,7 @@ if (asked) {
 }
 ```
 
-`langChainTools` gives the model your tools from `tool.json`, and `systemPrompt` the principles it needs with a gate. An agent with a loop of its own uses the gate directly instead ([`judge-only-example.js`](./adopt-example/judge-only-example.js)).
+`langChainTools` gives the model your tools from `tool.json`, and `systemPrompt` the principles it needs with a gate. A delegation for later (a timing other than now) opens and waits; when it is due, your scheduler starts a run with `context: { trigger: true }`, and the model's call in that run is its execution. An agent with a loop of its own uses the gate directly instead ([`judge-only-example.js`](./adopt-example/judge-only-example.js)).
 
 To watch a whole run first, with stand-in models and no API key:
 
