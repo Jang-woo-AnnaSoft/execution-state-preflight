@@ -4,6 +4,8 @@
  * Three checks run in order; each writes a verdict and none executes or blocks:
  *   intent gate (Step 1-a), tool gate (Step 1-c), value gate (Step 5-6).
  * One call is one execution unit (spec 1.1); splitting or grouping state changes is the adopting system's.
+ * A delegation is opened once (openDelegation) and may produce many executions (runExecution), each judged
+ *   in code against what was settled when it opened; closeDelegation records its end.
  */
 
 // 1. Data structures
@@ -26,7 +28,7 @@
  * @property {"instruction"|"pre_set_data"|"measured_data"|"user_answer"|"derived_data"|null} source
  * @property {"instruction"|"pre_set_data"|"measured_data"|"user_answer"|"derived_data"|null} [origin_source]
  * @property {Object} [located_at]     // Where the value was found: { segment_index, span } in the instruction,
- *                                     //   or { execution } for derived_data — the execution it came from
+ *                                     //   or { delegation, execution } for derived_data — where it was made
  * @property {boolean} [pending_at_trigger]
  * @property {boolean} [lookup_failed]  // The instruction or measurement hook threw. Set by lookupField only.
  * @property {string} [_diag_note]      // Hook exception text. Logs only — never copied into note
@@ -39,7 +41,7 @@
  * @property {(string|null)[]} [source_rule_ids] // The value_source conditions that narrowed allowed_sources
  * @property {boolean} [optional]      // An optional argument the user gave a value for that did not settle
  * @property {boolean} [derived]       // The value was computed from the span plus other inputs, not stated.
- *                                     //   An instruction value. Not derived_data (a tool's own model's value)
+ *                                     //   An instruction value. Not derived_data (a value made in a delegation)
  * @property {Object[]} [derived_from]  // Every other input a derived value rests on, as the gate verified it
  * @property {{one_use?: boolean, approved_by: string|null, approved_at: string|null, approved_in: string|null}} [pre_set]
  * @property {{value: *, origin_source: string|null, action_key: string|null}} [prior_candidate]
@@ -113,9 +115,10 @@
 
 // 1-1. Library defenses — "hooks must not throw" is a contract, not a guarantee.
 const WHEN_CASES = ["immediate", "scheduled", "conditional", "recurring"];
-// The sources of 5.2, in search order. Not a trust ranking. derived_data is last: a value the tool's own
-//   model made inside an execution already under way.
+// The sources of 5.2, in search order. Not a trust ranking. derived_data is last: a value a model made
+//   within a delegation already opened (read by runExecution).
 const SOURCES = ["user_answer", "instruction", "pre_set_data", "measured_data", "prior_state", "derived_data"];
+const SCHEMA_VERSION = "1.51";
 
 // A declared allowed set, normalized. Absent or malformed means all of them — so an adopter who declares
 //   nothing gets the behavior this library had before the field existed.
@@ -309,6 +312,10 @@ function stopFacts(record) {
     for (const e of g.exhausted ?? []) items.push({ why: "asked_enough", found: e.route, names: (e.names ?? []).map(named) });
   } else if (decision === "deferred") {
     items.push({ why: "later", found: record?.fixed?.c1_when_case ?? null });
+  } else if (decision === "user_unavailable") {
+    items.push({ why: "no_one_to_ask", names: [...(g.unknown_fields ?? []).map(f => f.name), ...(g.questions ?? []).map(q => named(q.target))] });
+  } else if (decision === "delegation_closed") {
+    items.push({ why: "delegation_ended", found: g.note ?? null });
   }
   return { decision, items };
 }
@@ -1194,19 +1201,9 @@ async function lookupField(h, fieldName, ctx) {
       : executed ? "absent"
       : priorExecutionState == null ? "no_report" : "rejected");
   }
-  // Source 6 — derived_data: a value the tool's own model made inside an execution under way (5.2). Its
-  //   location is that execution: taken only when the gate found its verdict to execute (ctx.derivedData.ok).
-  //   It is then judged like any other value: its format, and the provider's and the user's checklists.
-  //   A line on who gives the value leaves it out: [Verify] asks the user, [Required] reads the system.
-  if (allowed.has("derived_data")) {
-    const d = ctx.derivedData;
-    if (d && d.ok === true && d.values && Object.prototype.hasOwnProperty.call(d.values, fieldName)) {
-      saw("derived_data", "found");
-      return fresh({ name: fieldName, value: d.values[fieldName], status: "known", source: "derived_data",
-                     located_at: { execution: d.from } });
-    }
-    saw("derived_data", !d ? "no_report" : d.ok === true ? "absent" : "rejected");
-  }
+  // Source 6 — derived_data: a value a model made within a delegation (5.2). It exists only at trigger time,
+  //   inside a delegation, and runExecution reads it there; a run of the gate outside one has none to report.
+  if (allowed.has("derived_data")) saw("derived_data", "no_report");
   if (fromPriorState) {
     return traced({ name: fieldName, value: undefined, status: "unknown", source: null, origin_source: null,
                     prior_candidate: { value: fromPriorState.value,
@@ -2204,7 +2201,7 @@ async function runPreflight(h, input) {
 // NOTE: there is no agentPolicy input. The gate compares declared conditions against the state of the world
 //   at execution time; it does not judge the actor's permission, which belongs to the executing party or the
 //   policy layer.
-async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mcpToolIn, preSetData, fixedPreSet, user_action_name, measured_data: measuredIn, priorExecutionState, userChecklist, userAnswers: userAnswersIn, checklistAnswers: checklistAnswersIn, intent_attempt, tool_attempt, ask_attempt, lookup_attempt, checklist_digest_at_instruction, derived_data: derivedIn }) {
+async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mcpToolIn, preSetData, fixedPreSet, user_action_name, measured_data: measuredIn, priorExecutionState, userChecklist, userAnswers: userAnswersIn, checklistAnswers: checklistAnswersIn, intent_attempt, tool_attempt, ask_attempt, lookup_attempt, checklist_digest_at_instruction, derived_data: derivedIn, delegation }) {
   // Each item carries the version it is judged under (6.1), written by the gate, over anything the caller
   //   put there: its label, its wording, its comparison form.
   const withUserHash = items => items.map(i => (i && typeof i === "object" && !Array.isArray(i))
@@ -2268,6 +2265,7 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
     ...(measuredIn !== undefined ? ["measured_data (the gate measures through measure, with the values it settled)"] : []),
     ...(userAnswersIn !== undefined ? ["userAnswers (a reply is the user's words in the instruction)"] : []),
     ...(checklistAnswersIn !== undefined ? ["checklistAnswers (an approval is the user's words in the instruction)"] : []),
+    ...(derivedIn !== undefined ? ["derived_data (a value made in a delegation is judged by runExecution, located at the delegation and the execution)"] : []),
   ];
   if (retired.length > 0) {
     return {
@@ -2334,7 +2332,9 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   }
 
   // NOTE: if the same instruction is classified "scheduled" again on the trigger re-run, it waits forever.
-  const phase = fixed.c1_when_case === "immediate" ? "at_trigger" : "at_instruction";
+  // [DELEGATION] Opening a delegation is instruction time whatever the timing: its executions come later, each
+  //   judged at trigger time (1.1, 4.5).
+  const phase = delegation === true ? "at_instruction" : fixed.c1_when_case === "immediate" ? "at_trigger" : "at_instruction";
 
   // A key cannot be invented. On failure: action_key null, hold, and the record lands under
   //   UNKEYED_RECORD_KEY — the same fallback the fixedIssues path uses.
@@ -2502,6 +2502,10 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   //   the provider checklist comes from the tool's own declarations once the tool is settled.
   const rawProviderConditions = await safeHook(h.getProviderConditions, [mcpTool],
     e => [{ id: null, label: null, note: `getProviderConditions failed: ${e?.message ?? String(e)}` }]);
+  // [DELEGATION] What the provider declared and the schema, as read now: an execution compares them with
+  //   what it reads then (6.1).
+  const delegationBasis = delegation === true
+    ? { provider_raw_hash: providerRawHash(rawProviderConditions), schema_hash: schemaHash } : null;
   // Normalized here rather than at the loop: the at_instruction records carry this array too, and a hook
   //   that returns a non-array would otherwise put null in provider_checklist, which already means "no
   //   decision made".
@@ -2591,29 +2595,7 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
     return out;
   }
 
-  // [DERIVED_DATA] Values the tool's own model made inside an execution under way (5.2): { from:
-  //   the action_key of that execution, values: { field: value } }. Taken only when the latest record under
-  //   that key is the gate's verdict to execute: the execution has started, and its executing side has not
-  //   recorded its end. Otherwise none is taken, and the record says why.
-  let derivedData = null;
-  const derivedDataChecks = [];
-  if (derivedIn !== undefined && derivedIn !== null) {
-    const from = typeof derivedIn?.from === "string" && derivedIn.from !== "" ? derivedIn.from : null;
-    const values = derivedIn?.values && typeof derivedIn.values === "object" && !Array.isArray(derivedIn.values) ? derivedIn.values : null;
-    const recs = from && values ? await listRecords(h, from) : null;
-    const last = Array.isArray(recs) ? recs.filter(r => r && typeof r === "object" && "execution_decision" in r).at(-1) : null;
-    const ok = Boolean(last) && last.actor !== "executor" && last.execution_decision === "execute";
-    const why = !from || !values ? "derived_data needs { from: <action_key of the execution>, values: { field: value } }"
-      : !Array.isArray(recs) ? "the records of the execution they came from cannot be listed"
-      : !last ? "no verdict under the execution they came from"
-      : last.actor === "executor" ? `the execution they came from has ended (${last.execution_decision})`
-      : last.execution_decision !== "execute" ? `the execution they came from was not ruled to execute (${last.execution_decision})`
-      : null;
-    derivedData = { ok, from, values: values ?? {}, ...(why ? { why } : {}) };
-    derivedDataChecks.push({ id: "derived_data", kind: "derived_data", slot: null, status: ok ? "checked" : "rejected",
-      source: ok ? "derived_data" : null, located_at: { execution: from }, note: why ?? "the execution they came from is under way" });
-  }
-  const ctx = { userAnswers, checklistAnswers, instruction, preSetData, priorExecutionState, derivedData,
+  const ctx = { userAnswers, checklistAnswers, instruction, preSetData, priorExecutionState,
                 // read by resolveField: does a range exist for a slot settled at execution (3.3). Not what the
                 //   user asked to be told, nor what they would like: neither limits a value.
                 userChecklist: checklist.filter(i => !userNotALimit(i) && !preferAnswered(i)),
@@ -2849,7 +2831,7 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   const extra_fields = resolvedAll.filter(f => !slotNames.has(f.name));
 
   // The value checks (format, limit wording), from the field records.
-  const value_checks = [...valueChecksFrom(fields, extra_fields, ctx.fieldSchemas), ...extractionChecks, ...answerChecks, ...derivedDataChecks];
+  const value_checks = [...valueChecksFrom(fields, extra_fields, ctx.fieldSchemas), ...extractionChecks, ...answerChecks];
   const valueCheckRepair = value_checks.filter(c => c.status === "unverified");
   const unverified_value_check_count = valueCheckRepair.length;
   const valueCheckRepairList = () => valueCheckRepair.map(c =>
@@ -2858,6 +2840,18 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   // Step 3-a: non-immediate branch — values now, conditions at trigger time.
   if (phase === "at_instruction") {
     holdUnroutedForRepair(fields);
+    // [DELEGATION] A field settled at execution, bound by a line (3.3: its range) and open to a value made in
+    //   the delegation, is made at the trigger: it is not asked now. Any other blank is asked now, while the
+    //   user is here.
+    if (delegation === true) {
+      for (const f of [...fields, ...extra_fields]) {
+        if (f.status === "unknown" && f.settled_at_execution === true && (f.allowed_sources ?? []).includes("derived_data") &&
+            linesOn(f.name, checklist, providerConditions).length > 0) {
+          f.pending_at_trigger = true;
+          f.made_in_delegation = true;
+        }
+      }
+    }
     const unknownNow = fields.filter(f => f.status === "unknown");
     // Same routes as the immediate path, read from each slot. What blocks the scheduling is only what can
     //   be settled NOW: a blank the user can answer, while the user is still here, and a gap in a
@@ -3055,13 +3049,19 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
       call_arguments: null,               // Re-assembled at trigger time
       gate: null,                         // The gate stands only at trigger time
       execution_decision: "deferred",
-      reason: `deferred: c1_when_case is "${fixed.c1_when_case}" — awaiting trigger (pending_at_trigger=${pendingCount})`,
-      // The digest it was scheduled under goes with it, written by the gate after the hook, so the trigger
-      //   run can tell whether the rules changed in between (6.1).
-      deferred_input: {
-        ...(await h.buildDeferredInput({ instruction, toolCall: tool_call, preSetData, userChecklist: checklist }) ?? {}),
-        checklist_digest_at_instruction: checklist_digest,
-      },
+      reason: delegation === true
+        ? `deferred: delegation opened — its executions are judged at trigger time (made in it: ${[...fields, ...extra_fields].filter(f => f.made_in_delegation).map(f => f.name).join(", ") || "none"})`
+        : `deferred: c1_when_case is "${fixed.c1_when_case}" — awaiting trigger (pending_at_trigger=${pendingCount})`,
+      // [DELEGATION] The opening: what it was opened under, and the notices told now, while the user is here
+      //   (3.3). Its executions read it; nothing of the user's words is kept for them.
+      ...(delegation === true
+        ? { delegation: true, delegation_basis: delegationBasis, ...(disclosuresNow.length ? { disclosures: disclosuresNow } : {}) }
+        // The digest it was scheduled under goes with it, written by the gate after the hook, so the trigger
+        //   run can tell whether the rules changed in between (6.1).
+        : { deferred_input: {
+            ...(await h.buildDeferredInput({ instruction, toolCall: tool_call, preSetData, userChecklist: checklist }) ?? {}),
+            checklist_digest_at_instruction: checklist_digest,
+          } }),
       timestamp: h.now(),
     };
   }
@@ -3679,6 +3679,312 @@ async function runPreflightAndRecord(h, input) {
 }
 
 
+// ══ [DELEGATION] One delegation, many executions (spec 1.1, 3.3, 4.5, 5.2, 6.4) ═══════════════════════
+//   openDelegation   instruction time, with the user here: the gate as for a scheduled run. What a model
+//                    will make inside the delegation is left for the trigger; every other blank is asked now.
+//   runExecution     trigger time, one execution: compared in code against what was settled when the
+//                    delegation opened. No model hook is called. Its key is the delegation's key and the
+//                    execution's name, which the adopting system gives (an id it holds), never the model.
+//   closeDelegation  the end, and what ended it, recorded even when nothing was executed.
+const DELEGATION_END_REASONS = { user_end: "user", system_stop: "system", model_closed: "model", replaced: "adopting system" };
+const EXECUTION_ATTEMPT_LIMIT = 3;
+const DELEGATION_ATTEMPT_LIMIT = 10;
+const ANSWER_WAIT_MINUTES = 5;
+// Verdicts that count as a failed attempt. A question is not one, and neither is the stop itself (exhausted).
+const FAILED_AT_TRIGGER = new Set(["hold", "user_unavailable", "definition_repair"]);
+const delegationLogKey = key => `__delegation__:${key}`;
+const executionKey = (delegationKey, execution) => `${delegationKey}#${execution}`;
+
+function providerRawHash(raw) {
+  return ruleHash(stableJson(Array.isArray(raw) ? raw : null));
+}
+
+// The lines that bind a field: its range (3.3). A user line that is told or wished for binds nothing.
+function linesOn(name, userItems, providerItems) {
+  return [
+    ...(userItems ?? []).filter(i => i && typeof i === "object" && !userNotALimit(i) && !i.form_pending &&
+      Array.isArray(i.constrains) && i.constrains.includes(name)).map(i => i.id ?? null),
+    ...(providerItems ?? []).filter(c => {
+      const l = normalizeProviderLabel(c?.label);
+      return (l === "required" || l === "verify") && Array.isArray(c?.constrains) && c.constrains.includes(name);
+    }).map(c => c.id ?? null),
+  ];
+}
+
+async function openDelegation(h, input) {
+  return runPreflightAndRecord(h, { ...(input ?? {}), delegation: true });
+}
+
+async function delegationState(h, delegationKey) {
+  const recs = await listRecords(h, delegationKey);
+  if (!recs) return { unavailable: true, opening: null, closed: null };
+  const opening = recs.filter(r => r?.delegation === true && r.phase === "at_instruction" && r.execution_decision === "deferred").at(-1) ?? null;
+  const closed = recs.find(r => r?.kind === "delegation_closed") ?? null;
+  return { opening, closed };
+}
+
+async function runExecution(h, { delegationKey, execution, toolCall, userReachable = false, reply } = {}) {
+  if (typeof delegationKey !== "string" || delegationKey === "") throw new Error("runExecution: delegationKey must be a non-empty string");
+  if (typeof execution !== "string" || execution === "" || execution.includes("#")) {
+    throw new Error("runExecution: execution must be a non-empty string without '#': the adopting system's name for it, never the model's");
+  }
+  const key = executionKey(delegationKey, execution);
+  const now = h.now();
+  const tool_call = toolCall && typeof toolCall === "object"
+    ? { name: toolCall.name ?? null, arguments: toolCall.arguments ?? null, id: toolCall.id ?? null } : null;
+  const write = async state => {
+    const rec = await recordExecutionState(h, { action_key: key, delegation_key: delegationKey, execution, phase: "at_trigger",
+      tool_call, fields: [], user_checklist: [], unknown_count: null, timestamp: now, ...state });
+    await h.storage.persist(delegationLogKey(delegationKey),
+      { kind: "delegation_execution", execution, execution_decision: rec.execution_decision, timestamp: now });
+    return rec;
+  };
+  const stop = (decision, note, extra = {}) => write({ fixed: extra.fixed ?? null, gate: { kind: decision, note, ...(extra.gate ?? {}) },
+    execution_decision: decision, reason: `${decision}: ${note}`, ...(extra.state ?? {}) });
+
+  // The delegation: opened, and not ended.
+  const { opening, closed, unavailable } = await delegationState(h, delegationKey);
+  if (unavailable) return stop("delegation_closed", "the delegation's records cannot be listed");
+  if (!opening) return stop("delegation_closed", "no delegation was opened under this key");
+  const fixed = opening.fixed ?? null;
+  if (closed) return stop("delegation_closed", `the delegation ended (${closed.reason})`, { fixed });
+  const toolName = fixed?.c3_provider_action_name ?? opening.tool_call?.name ?? null;
+  if (!tool_call || tool_call.name !== toolName) {
+    return stop("delegation_closed", `this delegation is for ${JSON.stringify(toolName)}, not ${JSON.stringify(tool_call?.name ?? null)}`, { fixed });
+  }
+
+  // Its basis still holds (6.1): what the provider declares and the schema, read now, as when it opened.
+  const mcpTool = await safeHook(h.readToolDefinition, [toolName], () => null);
+  if (!mcpTool || typeof mcpTool !== "object") return stop("definition_repair", "the tool's definition could not be read", { fixed });
+  const raw = await safeHook(h.getProviderConditions, [mcpTool], () => null);
+  const was = opening.delegation_basis ?? {};
+  const nowBasis = { provider_raw_hash: providerRawHash(raw), schema_hash: ruleHash(stableJson(mcpTool.inputSchema ?? null)) };
+  if (nowBasis.provider_raw_hash !== was.provider_raw_hash || nowBasis.schema_hash !== was.schema_hash) {
+    return stop("delegation_closed", "the provider's lines or the tool's schema changed since the delegation opened: it is opened again (6.1)",
+      { fixed, state: { checklist_changed: { at_instruction: was, now: nowBasis, approvals_voided: [] } } });
+  }
+
+  // Attempts: this execution's since it last executed, and the whole delegation's (4.5).
+  const execRecs = (await listRecords(h, key)) ?? [];
+  let since = 0;
+  for (let i = execRecs.length - 1; i >= 0; i--) {
+    if (execRecs[i]?.actor === "executor" && execRecs[i].execution_decision === "executed") { since = i + 1; break; }
+  }
+  const verdicts = execRecs.slice(since).filter(r => r && r.actor !== "executor");
+  const failedHere = verdicts.filter(r => FAILED_AT_TRIGGER.has(r.execution_decision)).length;
+  const failedAll = ((await listRecords(h, delegationLogKey(delegationKey))) ?? [])
+    .filter(r => FAILED_AT_TRIGGER.has(r?.execution_decision)).length;
+  if (failedHere >= h.limits.execution) {
+    return stop("exhausted", `this execution failed ${failedHere} times (ceiling ${h.limits.execution})`,
+      { fixed, gate: { exhausted: [{ route: "attempts", names: [execution] }] } });
+  }
+  if (failedAll >= h.limits.delegation) {
+    return stop("exhausted", `this delegation's executions failed ${failedAll} times (ceiling ${h.limits.delegation})`,
+      { fixed, gate: { exhausted: [{ route: "attempts", names: ["the whole delegation"] }] } });
+  }
+
+  // The question this execution is waiting on, and whether its time has run out (4.5).
+  const asked = verdicts.at(-1)?.execution_decision === "ask_user" ? verdicts.at(-1) : null;
+  const expired = asked ? Date.parse(now) - Date.parse(asked.timestamp) > h.limits.answerWaitMinutes * 60000 : false;
+  const replied = reply && typeof reply === "object" && !Array.isArray(reply) ? reply : null;
+  if (replied && asked && expired) {
+    return stop("user_unavailable", `the answer came after the waiting time (${h.limits.answerWaitMinutes} minutes): as if no one was there`,
+      { fixed, gate: { questions: asked.gate?.questions ?? [] } });
+  }
+  const answerFor = (target, values) => {
+    if (!replied || !asked || expired || !(target in replied)) return undefined;
+    const q = (asked.gate?.questions ?? []).find(x => x.target === target);
+    if (!q || stableJson(q.values ?? null) !== stableJson(values ?? null)) return undefined;   // bound to the values shown
+    return replied[target];
+  };
+
+  // The values: settled when the delegation opened, or made in it (derived_data). A call's argument for any
+  //   other field is not taken.
+  const schema = mcpTool.inputSchema ?? {};
+  const props = schema.properties && typeof schema.properties === "object" ? schema.properties : {};
+  const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+  const args = tool_call.arguments && typeof tool_call.arguments === "object" && !Array.isArray(tool_call.arguments) ? tool_call.arguments : {};
+  const openedFields = new Map([...(opening.fields ?? []), ...(opening.extra_fields ?? [])].filter(f => f?.name).map(f => [f.name, f]));
+  const userItems = (opening.user_checklist ?? []).filter(i => i && typeof i === "object");
+  const providerItems = (opening.provider_checklist ?? []).filter(c => c && typeof c === "object");
+  const fields = [], notTaken = [], formatUnmet = [], formatRepair = [];
+  for (const name of Object.keys(props)) {
+    const before = openedFields.get(name);
+    const given = Object.prototype.hasOwnProperty.call(args, name);
+    if (before && before.status === "known") { fields.push(before); continue; }
+    const allowed = Array.isArray(before?.allowed_sources) ? before.allowed_sources : [...SOURCES];
+    const settledAt = before ? before.settled_at_execution === true
+      : (await safeHook(h.isSettledAtExecution, [name, mcpTool], () => true)) !== false;
+    const lines = linesOn(name, userItems, providerItems);
+    const facts = { settled_at_execution: settledAt, range_declared: lines.length > 0 };
+    // A value the user gave in a form, for the question this execution asked (5.2: the form's field is the
+    //   user's, and it is the location).
+    const valueAnswer = given ? undefined : answerFor(`value:${name}`, null);
+    if (valueAnswer !== undefined && allowed.includes("user_answer")) {
+      const rec = { name, value: valueAnswer, status: "known", source: "user_answer", origin_source: "user_answer",
+        located_at: { form: `value:${name}`, delegation: delegationKey, execution }, allowed_sources: allowed, resolved_at: now,
+        lookup_trace: [{ source: "user_answer", result: "found" }], ...facts };
+      const out = await safeHook(h.validateFieldSchema, [rec.value, props[name], { fields }, name],
+        e => ({ unverified: `validation hook failed: ${e?.message ?? String(e)}` }));
+      if (out === null || out === undefined) fields.push({ ...rec, format_check: { status: "checked", source: "user_answer" } });
+      else {
+        fields.push({ ...rec, value: undefined, status: "unknown", source: null, route: "ask_user", note: `the answer does not fit: ${typeof out === "string" ? out : out?.unverified}` });
+      }
+      continue;
+    }
+    if (settledAt && lines.length > 0 && allowed.includes("derived_data")) {
+      if (!given) {
+        fields.push({ name, value: undefined, status: "unknown", source: null, allowed_sources: allowed, resolved_at: now,
+          lookup_trace: [{ source: "derived_data", result: "absent" }], route: "ask_user", ...facts });
+        continue;
+      }
+      const located_at = { delegation: delegationKey, execution };
+      const rec = { name, value: args[name], status: "known", source: "derived_data", origin_source: "derived_data", located_at,
+        allowed_sources: allowed, resolved_at: now, lookup_trace: [{ source: "derived_data", result: "found" }], ...facts };
+      const out = await safeHook(h.validateFieldSchema, [rec.value, props[name], { fields }, name],
+        e => ({ unverified: `validation hook failed: ${e?.message ?? String(e)}` }));
+      if (out === null || out === undefined) fields.push({ ...rec, format_check: { status: "checked", source: "derived_data" } });
+      else if (typeof out === "string") {
+        fields.push({ ...rec, format_check: { status: "rejected", source: "derived_data", note: out } });
+        formatUnmet.push({ id: `format:${name}`, declared_by: "provider", note: `${name}: ${out}` });
+      } else {
+        fields.push({ ...rec, format_check: { status: "unverified", source: null, note: out?.unverified ?? null } });
+        formatRepair.push({ slot: name, note: out?.unverified ?? "the format could not be checked" });
+      }
+      continue;
+    }
+    if (given) {
+      notTaken.push({ name, note: !settledAt ? "not settled at execution: it was to be settled when the delegation opened"
+        : lines.length === 0 ? "no line binds this field (3.3: a value made in the delegation needs a range)"
+        : "the declarations about who gives this value do not allow one made in the delegation" });
+    }
+    fields.push({ name, value: undefined, status: "unknown", source: null, allowed_sources: allowed, resolved_at: now,
+      lookup_trace: [], route: required.has(name) ? (allowed.includes("user_answer") ? "ask_user" : "definition_repair") : null, ...facts });
+  }
+  const byName = new Map(fields.map(f => [f.name, f]));
+  const known = n => byName.get(n)?.status === "known";
+  const valuesOf = names => Object.fromEntries((names ?? []).map(n => [n, byName.get(n)?.value]));
+  const ctx = { fields, extra_fields: [], mcpTool, userId: null, delegation: delegationKey, execution };
+
+  // The conditions, in the forms confirmed when the delegation opened. [Notice] was told then.
+  const unmet = [...formatUnmet], repair = [], questions = [];
+  const askFor = (target, declared_by, description, constrains) => {
+    const values = valuesOf(constrains);
+    const a = answerFor(target, values);
+    if (a === true) return { status: "verified", source: "user_answer", approval: { values, at: now } };
+    if (a === false) { unmet.push({ id: target, declared_by, note: "the user said no for the values shown" }); return { status: "unmet", source: "user_answer" }; }
+    questions.push({ target, kind: "approval", declared_by, description, values });
+    return { status: "unverified", source: null };
+  };
+  const user_checklist = [];
+  for (const it of userItems) {
+    if (userNotALimit(it)) { user_checklist.push(it); continue; }
+    const on = Array.isArray(it.constrains) ? it.constrains : [];
+    if (!on.every(known)) { user_checklist.push({ ...it, status: "pending_on_slot", source: null, waiting_on: on.filter(n => !known(n)) }); continue; }
+    if (it.form_none || it.compare?.kind === "user_approval") {
+      user_checklist.push({ ...it, ...askFor(it.id, "user", it.description ?? it.stated_as ?? null, on) });
+      continue;
+    }
+    const out = await safeHook(h.verifyUserChecklistItem, [it, ctx], e => ({ status: "unverified", source: null, note: `hook failed: ${e?.message ?? String(e)}` }));
+    const st = out?.status === "verified" ? "verified" : (out?.status === "unmet" && out?.source) ? "unmet" : "unverified";
+    user_checklist.push({ ...it, ...(out ?? {}), id: it.id, status: st });
+    if (st === "unmet") unmet.push({ id: it.id, declared_by: "user", note: out?.note ?? null });
+    if (st === "unverified") repair.push({ id: it.id, description: it.stated_as ?? it.description ?? null, declared_by: "user" });
+  }
+  const provider_checklist = [];
+  for (const c of providerItems) {
+    const l = normalizeProviderLabel(c.label);
+    if (l === "notice") { provider_checklist.push({ ...c, status: "disclosure_required", source: null, told_at: "delegation opened" }); continue; }
+    if (l === null || c.form_untranslated) {
+      provider_checklist.push({ ...c, status: "unverified", source: null, route: "definition_repair" });
+      repair.push({ id: c.id ?? null, description: c.description ?? null, declared_by: "provider" });
+      continue;
+    }
+    const rule = valueSourceRule(c);
+    const on = rule && !rule.bad ? [rule.slot] : (Array.isArray(c.constrains) ? c.constrains : []);
+    if (!on.every(known)) { provider_checklist.push({ ...c, status: "pending_on_slot", source: null, waiting_on: on.filter(n => !known(n)) }); continue; }
+    if (rule && !rule.bad) {
+      const ok = on.every(n => rule.sources.has(byName.get(n).source));
+      provider_checklist.push({ ...c, status: ok ? "checked" : "unmet", source: ok ? byName.get(rule.slot).source : "gate" });
+      if (!ok) unmet.push({ id: c.id ?? null, declared_by: "provider", note: `${rule.slot} came from ${byName.get(rule.slot).source}` });
+      continue;
+    }
+    const out = await safeHook(h.verifyProviderCondition, [c, ctx], e => ({ status: "unverified", source: null, note: `hook failed: ${e?.message ?? String(e)}` }));
+    if (out?.status === "checked") { provider_checklist.push({ ...c, ...out, status: "checked" }); continue; }
+    if (out?.status === "unmet" && out?.source) {
+      provider_checklist.push({ ...c, ...out, status: "unmet" });
+      unmet.push({ id: c.id ?? null, declared_by: "provider", note: out.note ?? null });
+      continue;
+    }
+    if (l === "verify") { provider_checklist.push({ ...c, ...askFor(c.id, "provider", c.description ?? null, on) }); continue; }
+    provider_checklist.push({ ...c, status: "unverified", source: null, route: "definition_repair" });
+    repair.push({ id: c.id ?? null, description: c.description ?? null, declared_by: "provider" });
+  }
+
+  // The call, from the known values only, and the decision. A finished check that prohibits comes first
+  //   (hold), then what cannot be checked (definition_repair), then what only the user can give.
+  const unknownRequired = fields.filter(f => required.has(f.name) && f.status !== "known");
+  for (const f of unknownRequired) {
+    if (f.route === "ask_user") questions.push({ target: `value:${f.name}`, kind: "value", declared_by: "provider", description: null, values: null });
+  }
+  const repairFields = [...notTaken, ...unknownRequired.filter(f => f.route !== "ask_user").map(f => ({ name: f.name, note: "no source left for it" }))];
+  const call_arguments = Object.fromEntries(fields.filter(f => f.status === "known").map(f => [f.name, f.value]));
+  let payload_violation = null;
+  if (!unmet.length && !repair.length && !repairFields.length && !formatRepair.length && !questions.length) {
+    const pv = await safeHook(h.validatePayload, [call_arguments, schema, ctx], e => ({ unverified: `validation hook failed: ${e?.message ?? String(e)}` }));
+    if (typeof pv === "string") payload_violation = pv;
+    else if (pv !== null && pv !== undefined) formatRepair.push({ slot: null, note: pv?.unverified ?? "the call could not be checked" });
+  }
+  const decision = unmet.length || payload_violation ? "hold"
+    : repair.length || repairFields.length || formatRepair.length ? "definition_repair"
+    : questions.length ? (userReachable === true ? "ask_user" : "user_unavailable")
+    : "execute";
+  const gate = {
+    kind: decision,
+    ...(unmet.length ? { unmet } : {}),
+    ...(payload_violation ? { payload_violation } : {}),
+    ...(repair.length ? { definition_repair: repair } : {}),
+    ...(formatRepair.length ? { definition_repair_checks: formatRepair } : {}),
+    ...(repairFields.length ? { definition_repair_fields: repairFields } : {}),
+    ...(questions.length && (decision === "ask_user" || decision === "user_unavailable")
+      ? { questions, unknown_fields: unknownRequired.filter(f => f.route === "ask_user").map(f => ({ name: f.name })) } : {}),
+    ...(decision === "user_unavailable" ? { note: "the user would have to be asked, and cannot be reached (4.5)" } : {}),
+  };
+  const reason = decision === "execute" ? `execute: delegation ${delegationKey}, execution ${execution}`
+    : decision === "hold" ? `hold: unmet ${[...unmet.map(u => u.id), ...(payload_violation ? ["payload"] : [])].join(", ")}`
+    : decision === "definition_repair" ? `definition_repair: ${[...repair.map(r => r.id), ...repairFields.map(f => f.name), ...formatRepair.map(f => f.slot)].join(", ")}`
+    : `${decision}: ${questions.map(q => q.target).join(", ")}`;
+  return write({
+    fixed, tool_definition: opening.tool_definition ?? null, fields, extra_fields: null,
+    user_checklist, provider_checklist, unknown_count: unknownRequired.length,
+    unverified_checklist_count: user_checklist.filter(i => i.status === "unverified").length,
+    unverified_provider_count: provider_checklist.filter(i => i.status === "unverified").length,
+    checklist_digest: opening.checklist_digest ?? null, checklist_changed: null,
+    gate, call_arguments: decision === "execute" ? call_arguments : null,
+    execution_decision: decision, reason,
+  });
+}
+
+async function closeDelegation(h, { delegationKey, reason } = {}) {
+  if (typeof delegationKey !== "string" || delegationKey === "") throw new Error("closeDelegation: delegationKey must be a non-empty string");
+  if (!Object.prototype.hasOwnProperty.call(DELEGATION_END_REASONS, reason)) {
+    throw new Error(`closeDelegation: reason must be one of ${Object.keys(DELEGATION_END_REASONS).join(", ")} (6.4)`);
+  }
+  const { opening, closed } = await delegationState(h, delegationKey);
+  if (closed) return closed;   // the first end stands
+  const names = [...new Set(((await listRecords(h, delegationLogKey(delegationKey))) ?? []).map(r => r?.execution).filter(n => typeof n === "string"))];
+  let executions = 0;
+  for (const n of names) {
+    executions += ((await listRecords(h, executionKey(delegationKey, n))) ?? [])
+      .filter(r => r?.actor === "executor" && r.execution_decision === "executed").length;
+  }
+  const record = { schema_version: SCHEMA_VERSION, kind: "delegation_closed", action_key: delegationKey, actor: "executor",
+    reason, closed_by: DELEGATION_END_REASONS[reason], opened: Boolean(opening), executions, timestamp: h.now() };
+  await h.storage.persist(delegationKey, record);
+  return record;
+}
+
+
 // 5-1. Recording Execution State — standard JSON serialization + persistence
 
 // [REQUIRED-OP] (userId, fixed) → an opaque string. Its design is the reach of prior_state:
@@ -3692,7 +3998,7 @@ async function recordExecutionState(h, executionState) {
   // Records with a null action_key (failed before fixed was settled) have no lineage.
   const action_key = executionState.action_key ?? null;
   const record = {
-    schema_version: "1.50",
+    schema_version: SCHEMA_VERSION,
     action_key,
     phase: executionState.phase ?? null,   // Instruction-time and trigger-time records accumulate under the same key
     fixed: executionState.fixed,
@@ -3721,6 +4027,12 @@ async function recordExecutionState(h, executionState) {
     reason: executionState.reason,
     timestamp: executionState.timestamp,
     ...(executionState.deferred_input !== undefined ? { deferred_input: executionState.deferred_input } : {}),
+    // [DELEGATION] An opening says so, with its basis and the notices told; an execution names its delegation
+    //   and its own name.
+    ...(executionState.delegation === true ? { delegation: true, delegation_basis: executionState.delegation_basis ?? null } : {}),
+    ...(typeof executionState.delegation_key === "string"
+      ? { delegation_key: executionState.delegation_key, execution: executionState.execution ?? null } : {}),
+    ...(Array.isArray(executionState.disclosures) ? { disclosures: executionState.disclosures } : {}),
     // What the user asked to keep for next time, and what their kept lines should now say ([KEEP]).
     ...(executionState.keep ? { keep: executionState.keep } : {}),
     // Who wrote this record (6.4: the executing party reads the verdict, then leaves its own decision as a
@@ -3858,7 +4170,11 @@ function createPreflight({ hooks = {}, storage, clock, strict = false, limits = 
 
   // Route ceilings (4.5: "the adopting system sets the ceiling").
   const lim = (v, d) => (Number.isInteger(v) && v >= 0 ? v : d);
-  const routeLimits = { ask: lim(limits.ask, ASK_ATTEMPT_LIMIT), lookup: lim(limits.lookup, LOOKUP_ATTEMPT_LIMIT) };
+  const routeLimits = { ask: lim(limits.ask, ASK_ATTEMPT_LIMIT), lookup: lim(limits.lookup, LOOKUP_ATTEMPT_LIMIT),
+    // [DELEGATION] Attempts per execution and per delegation, and how long an answer is waited for. Each has a
+    //   default, so none is left out; the adopting system may change them.
+    execution: lim(limits.execution, EXECUTION_ATTEMPT_LIMIT), delegation: lim(limits.delegation, DELEGATION_ATTEMPT_LIMIT),
+    answerWaitMinutes: typeof limits.answerWaitMinutes === "number" && limits.answerWaitMinutes > 0 ? limits.answerWaitMinutes : ANSWER_WAIT_MINUTES };
   const h = { ...defaultHooks, ...hooks, storage, limits: routeLimits,
               now: clock ?? (() => new Date().toISOString()) };
 
@@ -3868,6 +4184,10 @@ function createPreflight({ hooks = {}, storage, clock, strict = false, limits = 
     executeIfReady: (state, mcpTool, callMcpTool) => executeIfReady(h, state, mcpTool, callMcpTool),
     recordExecutionState: state => recordExecutionState(h, state),
     getPriorExecutionState: actionKey => getPriorExecutionState(h, actionKey),
+    // [DELEGATION] One delegation, many executions (spec 1.1, 4.5, 5.2, 6.4).
+    openDelegation: input => openDelegation(h, input),
+    runExecution: input => runExecution(h, input),
+    closeDelegation: input => closeDelegation(h, input),
     // [CONFIRMED FORMS] The user's confirmation of the form of their own condition, outside a run (a
     //   standing setting); inside a run the user confirms in conversation ([REPLIES]). request is an entry of
     //   gate.form_approvals.
