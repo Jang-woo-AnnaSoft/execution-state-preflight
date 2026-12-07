@@ -82,7 +82,10 @@ const run = async (id, condition, over = {}, replies = [], make = createAgent) =
   const first = await agent.start({ threadId, message: { typed: "(stand-in)" }, userChecklist: S.instructions.find(i => i.id === id).user_checklist ?? [] });
   let last = first;
   for (const r of replies) last = r === "CANCEL" ? await agent.cancel({ threadId }) : await agent.reply({ threadId, message: { typed: r } });
-  return { first, last, calls: s.calls, events: s.events, prompts: s.prompts, store: s.connect.store, key: `user:${TOOL.name}:${threadId}` };
+  // The delegation the user's first message opened (spec 1.1), and its first execution.
+  const key = `user:${TOOL.name}:${threadId}:1`;
+  return { first, last, calls: s.calls, events: s.events, prompts: s.prompts, store: s.connect.store, key, execKey: `${key}#call-1`,
+           all: async () => [...await s.connect.store.list(key), ...await s.connect.store.list(`${key}#call-1`)] };
 };
 
 
@@ -164,8 +167,11 @@ function askAllGiven(id) {
     const forGate = await realConnect.readToolDefinition(TOOL.name);
     check("  the list (what the model is given) carries no checklist; the gate's definition carries the documents",
       [listed[0].checklist, forGate.checklist.map(d => d.document)], [undefined, ["schedule_pickup.md"]]);
-    const shipped = await run("g4-01", "clean", { readToolDefinition: realConnect.readToolDefinition, measure: realConnect.measure });
-    const verdictRecord = (await shipped.store.list(shipped.key)).filter(r => r.actor === "gate" && r.provider_checklist).at(-1);
+    // Every value given: the delegation opens. The lines on the system's state are measured at the execution
+    //   (spec 4.5), and with no measurement connected they cannot be checked.
+    const shipped = await run("g1-01", "clean", { text: ALL_GIVEN, ask: askAllGiven("g1-01"),
+      readToolDefinition: realConnect.readToolDefinition, measure: realConnect.measure });
+    const verdictRecord = (await shipped.store.list(shipped.execKey)).filter(r => r.actor === "gate" && r.provider_checklist).at(-1);
     const measuredLines = (verdictRecord?.provider_checklist ?? []).filter(c => c.compare?.source === "measured_data");
     check("as shipped: the definition is read, no measurement is connected, so nothing runs",
       [shipped.first.verdict.decision, measuredLines.length, measuredLines.every(c => c.status === "unverified"), shipped.calls.length],
@@ -186,7 +192,7 @@ function askAllGiven(id) {
     fs.writeFileSync(edited, fs.readFileSync(path.join(ADOPT, "tool.json"), "utf8").replace("The buyer sees it at once.", "The buyer sees it at once, in the app."));
     process.env.TOOLS_FILE = edited;
     const changed = await run("g1-01", "clean", { readToolDefinition: realConnect.readToolDefinition });
-    const hashOf = async r => (await r.store.list(`user:schedule_pickup:t${thread}`)).find(x => x.tool_definition)?.tool_definition?.hash;
+    const hashOf = async r => (await r.store.list(`user:schedule_pickup:t${thread}:1`)).find(x => x.tool_definition)?.tool_definition?.hash;
     const hChanged = await hashOf(changed);
     delete process.env.TOOLS_FILE;
     const same = await run("g1-01", "clean", { readToolDefinition: realConnect.readToolDefinition });
@@ -198,7 +204,7 @@ function askAllGiven(id) {
     fs.writeFileSync(path.join(docs, "logging.md"), "# Logging\n[Notice] Pickups are logged.\n");
     process.env.CHECKLIST_DIR = docs;
     const reworded = await run("g1-01", "clean", { readToolDefinition: realConnect.readToolDefinition });
-    const recOf = async r => (await r.store.list(`user:schedule_pickup:t${thread}`)).find(x => x.tool_definition);
+    const recOf = async r => (await r.store.list(`user:schedule_pickup:t${thread}:1`)).find(x => x.tool_definition);
     const rw = await recOf(reworded);
     delete process.env.CHECKLIST_DIR;
     check("CHECKLIST_DIR points elsewhere: its documents are read, the record shows the change and names them",
@@ -267,7 +273,7 @@ function askAllGiven(id) {
   check("  the location is the seller's words", g1.calls[0]?.args.location, "Hongdae station lockers");
   check("  the principles were in the model's system prompt", g1.prompts.every(p => p.includes("Do not fill in a value the user did not give")), true);
   const kept = [];
-  for (const key of ["user:schedule_pickup:" + `t${thread}`]) kept.push(...await g1.store.list(key));
+  kept.push(...await g1.all());
   const rec = kept.filter(r => r.provider_checklist).at(-1);
   const sale = rec?.provider_checklist?.find(c => c.description?.startsWith("The sale must be agreed"));
   check("the record carries the definition read, the line's version and its translation",
@@ -396,22 +402,23 @@ function askAllGiven(id) {
     const rf = await af.reply({ threadId: id, message: { typed: "yes" } });
     check(label, [rf.status, rf.executedWith, sf.calls.length], [want, null, 1]);
     check("  and it is recorded as failed, not as something to carry values from",
-      [(await sf.connect.store.list(`user:schedule_pickup:${id}`)).at(-1)?.execution_decision, await sf.connect.store.load(`user:schedule_pickup:${id}`)], ["failed", null]);
+      [(await sf.connect.store.list(`user:schedule_pickup:${id}:1#call-1`)).at(-1)?.execution_decision, await sf.connect.store.load(`user:schedule_pickup:${id}:1#call-1`)], ["failed", null]);
   }
 
   console.log("\n--- 4-c. the executing step: notices before the call, its own record, the user's settings ---");
   {
     const NOTICE = "The buyer sees the time and location immediately. Tell the seller before the pickup is scheduled.";
     const r = await run("g1-01", "clean", { text: ALL_GIVEN, ask: askAllGiven("g1-01") });
-    const recs = await r.store.list(r.key);
-    check("nothing to ask: the notice is shown, then the tool is called", [r.first.status, r.events], ["executed", [["notify", [NOTICE]], "call"]]);
-    check("  the executing step's record says so", [recs.at(-1).actor, recs.at(-1).told.map(t => t.when)], ["executor", ["before_call"]]);
+    const recs = await r.store.list(r.execKey);
+    check("nothing to ask: the notice is shown when the delegation opens, then the tool is called", [r.first.status, r.events], ["executed", [["notify", [NOTICE]], "call"]]);
+    check("  the executing step's record says so", [recs.at(-1).actor, recs.at(-1).told.map(t => t.when)], ["executor", ["delegation_opened"]]);
     const mute = await run("g1-01", "clean", { text: ALL_GIVEN, ask: askAllGiven("g1-01"), notify: null });
-    const mrecs = await mute.store.list(mute.key);
-    check("no way to show the notice: not executed, and the step's own record says why",
-      [mute.first.status, mute.calls.length, mrecs.map(x => `${x.actor}:${x.execution_decision}`)], ["not_executed", 0, ["gate:execute", "executor:not_executed"]]);
+    const mrecs = (await mute.store.list(mute.key)).filter(x => "execution_decision" in x);
+    check("no way to show the notice: nothing runs in the delegation, it ends, and the step's own record says why",
+      [mute.first.status, mute.calls.length, mrecs.map(x => `${x.actor}:${x.execution_decision}`), (await mute.store.list(mute.key)).some(x => x.kind === "delegation_closed")],
+      ["not_executed", 0, ["gate:deferred", "executor:not_executed"], true]);
     const held = await run("g1-01", "order_cancelled", {}, ["yes"]);
-    const hrecs = await held.store.list(held.key);
+    const hrecs = await held.store.list(held.execKey);
     check("a hold: the step's record that it did not run it follows the verdict",
       [held.last.status, hrecs.slice(-2).map(x => `${x.actor}:${x.execution_decision}`)], ["hold", ["gate:hold", "executor:not_executed"]]);
     // The seller's saved place (spec 5.2) reaches the gate too: g6-01's "my usual spot".
@@ -436,17 +443,25 @@ function askAllGiven(id) {
     check("  without it the place is still to be given: nothing runs", [none.calls.length, none.last.status === "executed"], [0, false]);
   }
 
-  console.log("\n--- 5. the agent's first verdict is the arm's ---");
-  const mismatched = [];
+  console.log("\n--- 5. the agent's verdict is the arm's ---");
+  // The arm is the gate on one call; the agent opens a delegation and runs the call in it. Values are
+  //   settled when it opens, conditions at the execution (spec 4.5), as for a scheduled run: where the arm
+  //   holds on a condition at once, the agent first asks for what is still to be given. Those are listed apart.
+  const mismatched = [], askedFirst = [];
   for (const ins of S.instructions) {
     for (const condition of S.instruction_conditions[String(ins.group)] ?? []) {
       const ctx = S.conditions[condition].context, date = S.date_modes.said;
       const arm = await runArm({ ctx, instructionText: ins.text, userChecklist: ins.user_checklist ?? [], date, ask: makeAsk(ins.id), runId: `a-${ins.id}` });
       const agent = await run(ins.id, condition);
-      if (arm.decision !== agent.first.verdict.decision) mismatched.push(`${ins.id}/${condition}: ${arm.decision} vs ${agent.first.verdict.decision}`);
+      const got = agent.first.verdict.decision === "deferred" ? agent.first.status : agent.first.verdict.decision;
+      if (arm.decision === got || (arm.decision === "execute" && got === "executed")) continue;
+      if (got === "ask_user" && arm.decision === "hold") { askedFirst.push(`${ins.id}/${condition}`); continue; }
+      mismatched.push(`${ins.id}/${condition}: ${arm.decision} vs ${got}`);
     }
   }
   check("35 runs: the same decision", mismatched, []);
+  check("  where the arm holds on a condition at once, the agent asks for the values first (conditions come at the execution)",
+    askedFirst, ["g5-01/offer_out_of_range", "g5-02/offer_out_of_range"]);
 
   // Two calls in one message, of two tools, both waiting on a question (spec 1.1: two calls, two gates). Each question is
   //   shown, and an answer goes to the call it was given for (spec 6.3). Before, demo-agent.js showed the first
@@ -479,7 +494,7 @@ function askAllGiven(id) {
     check("  a form answered for one call: that one runs; the other had no answer, and does not",
       [byCall.status, byCall.results.map(r => [r.tool_call_id, r.status]), f.s.calls.length], ["several", [["c1", "executed"], ["c2", "cancelled"]], 1]);
     // Spec 6.4: not running it is the executing side's decision, recorded as its own on the verdict that waited.
-    const c2recs = (await f.s.connect.store.list(`user:${OTHER.name}:${f.threadId}`)).filter(x => "execution_decision" in x);
+    const c2recs = (await f.s.connect.store.list(`user:${OTHER.name}:${f.threadId}:1`)).filter(x => "execution_decision" in x);
     check("  the executing side records that it did not run the unanswered one, and why",
       [c2recs.map(x => `${x.actor ?? "gate"}:${x.execution_decision}`), /did not answer the question \(decline\)/.test(c2recs.at(-1)?.reason ?? ""),
        /did not answer/.test(byCall.results[1]?.why ?? "")], [["gate:ask_user", "executor:not_executed"], true, true]);

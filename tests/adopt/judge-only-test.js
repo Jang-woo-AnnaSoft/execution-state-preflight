@@ -101,8 +101,16 @@ async function run(id, condition, replies = [], over = {}) {
     const answers = r?.answers === "next" ? over.formNext(last.question?.questions ?? []) : r?.answers;
     last = await main.turn({ threadId, ...(typeof r === "string" ? { message: { typed: r } } : { answers }), userChecklist });
   }
-  const records = await s.store.list(`user:${TOOL.name}:${threadId}`);
-  return { first, last, calls: s.calls, events: s.events, shown: s.shown, heard: s.heard, prompts: s.prompts, store: s.store, key: `user:${TOOL.name}:${threadId}`, records };
+  // The delegations the seller's messages opened (spec 1.1: one for each message that called the tool),
+  //   each with its executions, in the order they ran. key: the one the first message opened.
+  const key = `user:${TOOL.name}:${threadId}:1`;
+  const records = [];
+  for (let turn = 1; turn <= replies.length + 1; turn++) {
+    const k = `user:${TOOL.name}:${threadId}:${turn}`;
+    records.push(...await s.store.list(k));
+    for (let n = 1; n <= 6; n++) records.push(...await s.store.list(`${k}#call-${n}`));
+  }
+  return { first, last, calls: s.calls, events: s.events, shown: s.shown, heard: s.heard, prompts: s.prompts, store: s.store, key, execKey: `${key}#call-1`, records };
 }
 
 
@@ -133,7 +141,7 @@ function askAllGiven(id) {
   // The stub model puts "made up" in its own call; the record's value is the platform's.
   check("  not the ones the model put in its call", [verdict?.tool_call?.arguments?.buyer_contact, g1.calls[0]?.args.buyer_contact !== "made up"], ["made up", true]);
   check("  what happened is written back: the unit's last record is executed", g1.records.at(-1)?.execution_decision, "executed");
-  check("  and it is what a later run may carry values from", (await g1.store.load(g1.key))?.execution_decision, "executed");
+  check("  and it is what a later run may carry values from", (await g1.store.load(g1.execKey))?.execution_decision, "executed");
 
   console.log("\n--- 1-a. the agent's model is not shown the checklist documents ---");
   {
@@ -268,8 +276,9 @@ function askAllGiven(id) {
     check("the model putting it into a form is told each field's declared form", /time: string, format date-time/.test(formPrompt), true);
     const rec = r.records.at(-1);
     const pub = (rec?.user_checklist ?? []).find(i => i.stated_as === "public places only") ?? {};
-    check("'public places only', no form fits: not pending a form, waiting on the place to approve it for",
-      [Boolean(pub.form_pending), typeof pub.form_none?.why, pub.status], [false, "string", "pending_on_slot"]);
+    // The delegation is opening: values are asked now, conditions are compared at the execution (spec 4.5).
+    check("'public places only', no form fits: not pending a form, approved for the place at the execution",
+      [Boolean(pub.form_pending), typeof pub.form_none?.why, pub.status ?? null], [false, "string", null]);
   }
 
   console.log("\n--- 1-e. the real run replayed: the conditions split differently in a later round, one yes for all ---");
@@ -317,7 +326,7 @@ function askAllGiven(id) {
     check("the reply reader is told one yes after several questions answers each", /One yes or no after several questions answers each/.test(prompt), true);
   }
 
-  console.log("\n--- 1-f. the seller takes a condition back: asked, confirmed, recorded as withdrawn ---");
+  console.log("\n--- 1-f. the seller takes a condition back: the words are the consent, recorded as withdrawn ---");
   {
     // The real run: the seller said "Nothing after 8pm", then "Keep 9pm and drop the 8pm limit". The model
     //   reading the conditions left the 8pm one out, and the record showed no trace of it.
@@ -349,21 +358,16 @@ function askAllGiven(id) {
       }
       return stub(m, sys, u, h);
     };
-    // [WITHDRAW ALONE] The taking back is asked on its own: one yes for it, then one for the time.
-    const r = await run("g2-01", "clean", ["This Saturday at 9pm at the Hongdae station lockers. Keep 9pm and drop the 8pm limit.", "yes", "yes"], { ask, userChecklist: [] });
-    const asked = r.records.find(x => (x.gate?.questions ?? []).some(q => q.kind === "withdraw"));
-    check("the taking back is asked about on its own, with the seller's words",
-      [(asked?.gate?.questions ?? []).map(q => q.kind), (asked?.gate?.question_block ?? []).find(l => l.includes("remove this condition")) ?? ""],
-      [["withdraw"], '"Nothing after 8pm" — remove this condition? (you said: "drop the 8pm limit")']);
+    // 4.4: the seller's words taking it back are the consent. Nothing is asked about it; the time is.
+    const r = await run("g2-01", "clean", ["This Saturday at 9pm at the Hongdae station lockers. Keep 9pm and drop the 8pm limit.", "yes"], { ask, userChecklist: [] });
+    check("the taking back is not asked about",
+      r.records.some(x => (x.gate?.questions ?? []).some(q => q.kind === "withdraw")), false);
     const done = r.records.filter(x => x.execution_decision === "execute").at(-1);
     const eight = (done?.user_checklist ?? []).find(i => i.stated_as === "Nothing after 8pm") ?? {};
-    check("  the seller's yes to it, then to the time: 21:00 executes, and the record keeps the condition as withdrawn, with the words",
+    check("  the seller's yes to the time: 21:00 executes, and the record keeps the condition as withdrawn, with the words",
       [r.last.status, r.calls[0]?.args.time, eight.status, eight.withdrawal?.quote], ["executed", "2026-10-31T21:00:00+09:00", "withdrawn", "drop the 8pm limit"]);
     const prompt = r.prompts.find(p => p.hook === "user_conditions")?.system ?? "";
     check("  the model finding conditions is told never to leave one out that was taken back", /also one they later took back: never leave it out/.test(prompt), true);
-    const qPrompt = r.prompts.find(p => p.hook === "question" && /"kind": "withdraw"/.test(p.user))?.user ?? "";
-    check("  the model writing the question is told what the withdraw item is: the condition and the words",
-      [/"remove_condition": "Nothing after 8pm"/.test(qPrompt), /"because_you_said": "drop the 8pm limit"/.test(qPrompt)], [true, true]);
   }
 
   console.log("\n--- 1-g. the seller says the proposed form is wrong: the condition is approved for the time instead ---");
@@ -417,39 +421,36 @@ function askAllGiven(id) {
       [r.last.status, r.calls[0]?.args.time, eight.status, eight.source, Boolean(eight.form_none?.declined)], ["executed", "2026-10-31T15:00:00+09:00", "verified", "user_answer", true]);
   }
 
-  console.log("\n--- 1-h. the system's data does not meet a [Required] line: the gate stops, and asks nothing ---");
+  console.log("\n--- 1-h. the system's data does not meet a [Required] line: the execution stops, and no reply changes it ---");
   {
     // The conversation is the clean one. Only the platform's order status is "cancelled", and the
-    //   agent's model sees neither the status nor the [Required] lines: it has no reason to stop.
-    const r = await run("g1-01", "order_cancelled", ["yes"]);
-    const v = r.records.filter(x => VERDICTS.includes(x.execution_decision)).at(-1) ?? {};
+    //   agent's model sees neither the status nor the [Required] lines: it has no reason to stop. Values are
+    //   settled when the delegation opens, conditions at the execution (spec 4.5), as for a scheduled run:
+    //   the time is asked first, and the order's status stops the execution.
+    const r = await run("g1-01", "order_cancelled", ["yes", "ok?"]);
+    const v = r.records.filter(x => x.phase === "at_trigger" && VERDICTS.includes(x.execution_decision)).at(-1) ?? {};
     const agreed = (v.provider_checklist ?? []).find(l => String(l.description).startsWith("The sale must be agreed")) ?? {};
-    check("g1-01, order cancelled: not executed, no call, and no question", [r.first.status, r.calls.length, Boolean(r.first.question)], ["not_executed", 0, false]);
-    check("  the line that stopped it: [Required] sale agreed, unmet from the measured order status",
-      [v.execution_decision, v.gate?.kind, agreed.label, agreed.status, String(r.first.reason).includes('order_status = "cancelled"')], ["hold", "unmet", "Required", "unmet", true]);
-    check("  the seller's yes changes nothing: no reply can meet a line read from the system", [r.last.status, r.calls.length, r.records.some(x => x.execution_decision === "execute")], ["not_executed", 0, false]);
+    const atExecution = await run("g1-01", "order_cancelled", ["yes"]);
+    check("g1-01, order cancelled: the time is asked when the delegation opens; the execution stops, no call",
+      [atExecution.first.status, atExecution.last.status, atExecution.calls.length], ["waiting", "not_executed", 0]);
+    check("  the line that stopped it: [Required] sale agreed, unmet from the order status measured at the execution",
+      [v.execution_decision, v.gate?.kind, agreed.label, agreed.status, String(atExecution.last.message).includes('order_status = "cancelled"')], ["hold", "hold", "Required", "unmet", true]);
+    check("  no reply can meet a line read from the system", [r.calls.length, r.records.some(x => x.execution_decision === "execute")], [0, false]);
 
-    // The seller is told. A real run ended here with nothing said: message null, the reason an internal string.
-    const stops = r.prompts.filter(p => p.hook === "stop");
-    check("  the seller is told why, in the model's words: one writer call each time it stops",
-      [r.first.message, stops.length], ["I did not schedule it.", 2]);
-    check("  the writer is given the library's facts: the condition's words, whose, what was found",
-      r.first.stop, { decision: "hold", items: [{ why: "not_allowed", condition: agreed.description, set_by: "provider", found: 'order_status = "cancelled": data must be equal to constant' }] });
-    check("  no ids or hashes in what the writer is given", [stops[0].user.includes("The sale must be agreed"), /schedule_pickup:\d|\d+-[0-9a-z]{8,}/.test(stops[0].user)], [true, false]);
-    check("  what the seller was told is in the conversation the next turn starts from",
-      stops[1].user.includes("I did not schedule it."), true);
+    // The seller is told, in words code writes from the record: at the execution no model is called.
+    check("  the seller is told why, from the record's facts; no model writes it",
+      [String(atExecution.last.message).startsWith("This was not carried out. (hold)"), atExecution.prompts.filter(p => p.hook === "stop").length], [true, 0]);
+    check("  the facts: the condition's words, whose, what was found",
+      atExecution.last.stop, { decision: "hold", items: [{ why: "not_allowed", condition: agreed.description, set_by: "provider", found: 'order_status = "cancelled": data must be equal to constant' }] });
+    check("  no ids or hashes in what the seller is told", /schedule_pickup:\d|\d+-[0-9a-z]{8,}/.test(String(atExecution.last.message)), false);
     // The agent's model is given its own call and, as that call's result, what the seller was told: not
     //   the gate's words as its own. A real model, given them as its own, took them back as made up.
     const next = r.heard[1] ?? [];
-    const callAt = next.findIndex(m => m.role === "assistant" && m.tool_calls?.length);
+    const callAt = next.findLastIndex(m => m.role === "assistant" && m.tool_calls?.length);
     check("  the model's next turn: its call, then the call's result with what the seller was told",
       [next[callAt]?.tool_calls?.[0]?.name, next[callAt + 1]?.role, next[callAt + 1]?.tool_call_id === next[callAt]?.tool_calls?.[0]?.id,
-       next[callAt + 1]?.content, next.some(m => m.role === "assistant" && m.content === "I did not schedule it.")],
-      ["schedule_pickup", "tool", true, "Not run. The user was told:\nI did not schedule it.", false]);
-    // Without the model's words, the seller is still told.
-    const base = makeAsk("g1-01");
-    const silent = await run("g1-01", "order_cancelled", [], { ask: async (m, s, u, hook) => { if (hook === "stop") throw new Error("down"); return base(m, s, u, hook); } });
-    check("  the writer fails: a plain sentence, not nothing", silent.first.message, "This was not carried out.");
+       String(next[callAt + 1]?.content).startsWith("Not run. The user was told:\nThis was not carried out. (hold)")],
+      ["schedule_pickup", "tool", true, true]);
   }
 
   console.log("\n--- 1-d. the words of a question: one writer, plain text taken as it is ---");
@@ -483,8 +484,9 @@ function askAllGiven(id) {
     check("the tool is not matched: waiting, with the gate's own words and no values",
       [once.first.status, once.first.question?.message, once.first.question?.block], ["waiting", "I could not tell which action this maps to. Please describe what you want done, in your own words.", []]);
     check("  the user says it again: the run goes on to the values, and executes on yes", [once.last.status, once.calls.length, once.calls[0]?.args.time], ["executed", 1, SAT_2PM]);
-    // Never matched: the library counts the asks from the unit's records and stops.
-    const never = await run("g1-01", "clean", ["again", "again", "again"],
+    // Never matched: the library counts the asks from the delegation's records and stops. (A message after
+    //   that is a new instruction, and opens a new delegation.)
+    const never = await run("g1-01", "clean", ["again", "again"],
       { ask: (m, s, u, h) => (h === "tool_match" ? { approved: false, reason: "stand-in" } : stub(m, s, u, h)) });
     check("  never matched: it stops asking, nothing runs, and the gate's last words are passed on",
       [never.last.status, never.calls.length, never.last.message], ["not_executed", 0, "I still could not match this to an action I can perform. Let us sort it out in conversation."]);
@@ -551,7 +553,7 @@ function askAllGiven(id) {
       chat: async () => ({ toolCall: { name: TOOL.name, arguments: { time: "2026-10-31T14:00:00+09:00", location: "same place as last time" } } }) });
     const againFirst = verdicts(again)[0];
     check("g6-03, \"same place as last time\": the last pickup's place shown as a candidate, used once approved",
-      [loc(againFirst).prior_candidate?.value, loc(againFirst).prior_candidate?.action_key === earlier.key,
+      [loc(againFirst).prior_candidate?.value, loc(againFirst).prior_candidate?.action_key === earlier.execKey,
        (againFirst?.gate?.question_block ?? []).includes('location = "Hongdae station lockers" (the last time)'), again.last.status, loc(verdicts(again).at(-1)).source],
       ["Hongdae station lockers", true, true, "executed", "user_answer"]);
     const none = await loadPrior(createStorage(), { userId: "user", tool: TOOL.name });
@@ -679,12 +681,15 @@ function askAllGiven(id) {
     const rs = await run("g1-01", "clean", ["yes"], { chat: noRecall });
     check("the seller's yes goes to the waiting call: judged again with it, and it runs; the model is not asked",
       [rs.last.status, rs.heard.length, rs.calls.map(c => c.args.time), rs.records.filter(x => x.actor !== "executor").map(x => x.execution_decision)],
-      ["executed", 1, ["2026-10-31T14:00:00+09:00"], ["ask_user", "execute"]]);
+      ["executed", 1, ["2026-10-31T14:00:00+09:00"], ["ask_user", "deferred", "execute"]]);
     check("  and what the model said is not shown or kept: it said the pickup had been sent before anything ran",
       [rs.last.reply, rs.heard.flat().some(m => String(m?.content ?? "").includes("going ahead"))], [undefined, false]);
-    const rc = await run("g1-01", "order_cancelled", ["yes"], { chat: noRecall });
+    // The time is asked when the delegation opens; the cancelled order stops the execution. The seller's next
+    //   yes is a new message: nothing waits, and the model's words are its reply.
+    const rc = await run("g1-01", "order_cancelled", ["yes", "yes"], { chat: noRecall });
     check("  after a call that did not run, nothing waits: the model's words are its reply, nothing judged again",
-      [rc.last.status, rc.calls.length, rc.records.filter(x => x.actor !== "executor").length], ["replied", 0, 1]);
+      [rc.last.status, rc.calls.length, rc.records.filter(x => x.actor !== "executor" && "execution_decision" in x).map(x => x.execution_decision)],
+      ["replied", 0, ["ask_user", "deferred", "hold"]]);
     // [ANSWER CARRIED] A real run (Haiku 5.5, 1.37): the item line was put in the form of a user approval,
     //   asked with the time, and approved in "yes, but make it Saturday 7pm". The next round asked the new
     //   time only. In the round after, the reader placed the item's yes on the last "yes", which answered
@@ -694,10 +699,11 @@ function askAllGiven(id) {
       ? { form: asAnswered({ compare: { kind: "user_approval" }, constrains: ["item_id"] }) } : inner(m, system, user, hook));
     const carried = await run("g1-01", "clean", ["yes, but make it Saturday 7pm", "yes"], { ask: itemByApproval(makeAsk("g1-01")) });
     const cg = carried.records.filter(x => x.actor !== "executor");
-    const itemAnswer = cg.at(-1)?.value_checks?.find(c => c.kind === "answer" && c.status === "checked" && /^approve:/.test(c.target));
+    const opened = cg.filter(x => x.phase === "at_instruction").at(-1);
+    const itemAnswer = opened?.value_checks?.find(c => c.kind === "answer" && c.status === "checked" && /^approve:/.test(c.target));
     check("an approval given in an earlier round, its yes placed later by the reader: carried, run at 19:00",
       [cg.map(x => x.execution_decision), carried.calls.map(c => c.args.time), itemAnswer?.carried, cg[0]?.gate?.question_block?.length],
-      [["ask_user", "ask_user", "execute"], ["2026-10-31T19:00:00+09:00"], true, 2]);
+      [["ask_user", "ask_user", "deferred", "execute"], ["2026-10-31T19:00:00+09:00"], true, 2]);
     // The same, but in the last round the reader reports a no for that question, misplaced too: the yes is
     //   not carried over it.
     const noInLastRound = inner => async (m, system, user, hook) => {
@@ -723,7 +729,7 @@ function askAllGiven(id) {
       ["superseded", true]);
   }
 
-  console.log("\n--- 1-k. the provider's notice is told before the tool runs (spec 3.3) ---");
+  console.log("\n--- 1-k. the provider's notice is told when the delegation opens, before anything runs (spec 3.3) ---");
   {
     const NOTICE = "The buyer sees the time and location immediately. Tell the seller before the pickup is scheduled.";
     // Nothing to ask: no question carried the notice, so it is shown first, and then the tool runs.
@@ -732,16 +738,17 @@ function askAllGiven(id) {
     check("  the notice is shown first, then the tool is called", r.events, [["notify", [NOTICE]], "call"]);
     const done = r.records.at(-1);
     check("  the executing side's record says it was told, and when", [done.actor, done.execution_decision, done.told.map(t => [t.description, t.when])],
-      ["executor", "executed", [[NOTICE, "before_call"]]]);
+      ["executor", "executed", [[NOTICE, "delegation_opened"]]]);
     // A question carried it: it is not shown a second time.
     check("a run that asked: the notice went with the question, and is not shown again",
       [g1.events, g1.records.at(-1).told.map(t => t.when)], [["call"], ["with_question"]]);
     // No way to show it: the tool does not run.
     const mute = await run("g1-01", "clean", [], { text: ALL_GIVEN, ask: askAllGiven("g1-01"), notify: null });
     check("no way to show a notice, and no question to show it with: not executed", [mute.first.status, mute.calls.length], ["not_executed", 0]);
-    check("  the verdict was execute; the executing side's own record says why it did not run",
-      [mute.records.map(x => `${x.actor}:${x.execution_decision}`), /a notice could not be shown/.test(mute.records.at(-1).reason)],
-      [["gate:execute", "executor:not_executed"], true]);
+    const muteRecs = mute.records.filter(x => "execution_decision" in x);
+    check("  the delegation opened; it ends, and the executing side's own record says why nothing ran",
+      [muteRecs.map(x => `${x.actor}:${x.execution_decision}`), /a notice could not be shown/.test(muteRecs.at(-1).reason), mute.records.some(x => x.kind === "delegation_closed")],
+      [["gate:deferred", "executor:not_executed"], true, true]);
   }
 
   console.log("\n--- 1-l. the executing side's decision is a record of its own, also when it does not run (spec 6.4) ---");
@@ -750,54 +757,57 @@ function askAllGiven(id) {
     const last = held.records.at(-1), verdict = held.records.at(-2);
     check("a hold: the gate's verdict, then the executing side's record that it did not run it",
       [verdict.actor, verdict.execution_decision, last.actor, last.execution_decision, held.calls.length], ["gate", "hold", "executor", "not_executed", 0]);
-    check("  it says which reading of the record stopped it", /not executed: the verdict is unmet/.test(last.reason), true);
+    check("  it says which reading of the record stopped it", /not executed: the verdict is hold/.test(last.reason), true);
     check("  it is not a verdict: not ready, and nothing a later run carries values from",
       [readyToExecute(last, TOOL.name), await held.store.load(held.key)], [false, null]);
     check("  every record says who wrote it", held.records.every(x => x.actor === "gate" || x.actor === "executor"), true);
-    // The seller's next words are judged again, and the executing side records its decision again.
-    check("  each turn: a verdict, then the executing side's record", held.records.map(x => `${x.actor}:${x.execution_decision}`),
-      ["gate:hold", "executor:not_executed", "gate:hold", "executor:not_executed"]);
-    // The unit's history is read from the gate's records: a failed call's record is not a second asking.
+    // The opening asks the time; the execution holds; the executing side records its decision on it.
+    check("  the opening, the execution's verdict, then the executing side's record", held.records.map(x => `${x.actor}:${x.execution_decision}`),
+      ["gate:ask_user", "gate:deferred", "gate:hold", "executor:not_executed"]);
+    // A call that failed is recorded as failed. The seller's next message is a new instruction: a new
+    //   delegation, judged from its own records.
     let n = 0;
-    const retried = await run("g1-01", "clean", ["yes", "Try again."], { callTool: async () => { if (++n === 1) throw new Error("timeout"); return { ok: true }; } });
-    check("a call that failed, then tried again: asked once in all, and the second verdict counts it once",
-      [retried.records.map(x => `${x.actor}:${x.execution_decision}`), retried.records.filter(x => x.actor === "gate").at(-1).gate.next_ask_attempt],
-      [["gate:ask_user", "gate:execute", "executor:failed", "gate:execute", "executor:executed"], 1]);
+    const retried = await run("g1-01", "clean", ["yes"], { callTool: async () => { if (++n === 1) throw new Error("timeout"); return { ok: true }; } });
+    check("a call that failed: the opening asked once, the execution's verdict, then failed",
+      retried.records.map(x => `${x.actor}:${x.execution_decision}`), ["gate:ask_user", "gate:deferred", "gate:execute", "executor:failed"]);
   }
 
-  console.log("\n--- 1-m. a call for later: what the seller approves is asked before it is scheduled (spec 4.5) ---");
+  console.log("\n--- 1-m. a call for later: the delegation opens and waits; the scheduler's word runs it (spec 1.1, 4.5) ---");
   {
     // The call is to be made later (the classifier says scheduled), and one of the seller's conditions has
-    //   no form to compare it in: the seller approves it for the place. Asked now, while the seller is here.
-    //   Before 1.33 it was first asked when the call was due.
-    let when = "scheduled";
+    //   no form to compare it in: the seller approves it for the place. Asked when the delegation opens,
+    //   while the seller is here. Nothing runs then; the seller's next words do not end it; when it is due
+    //   the scheduler says the model is about to run it (main.trigger), and that is its execution.
     const inner = makeAsk("g2-01");
-    const s = standIn("g2-01", "clean", { ask: async (m, system, user, hook) => (hook === "when_case" ? { when_case: when } : inner(m, system, user, hook)) });
+    const s = standIn("g2-01", "clean", { ask: async (m, system, user, hook) => (hook === "when_case" ? { when_case: "scheduled" } : inner(m, system, user, hook)) });
     const main = createMain({ connect: s.connect });
     const userChecklist = S.instructions.find(i => i.id === "g2-01").user_checklist;
     const say = typed => main.turn({ threadId: "later", message: { typed }, userChecklist });
     await say("(stand-in)");
     const asked = await say("Saturday 3pm, Hongdae station lockers");
-    check("the time to approve and the condition to approve are asked together, before scheduling",
+    check("the time to approve and the condition to approve are asked together, when the delegation opens",
       [asked.status, asked.question?.block], ["waiting", ["time = 2026-10-31 (Sat) 15:00 +09:00", "public places only — for location = \"Hongdae station lockers\"",
                                                              "Note: The buyer sees the time and location immediately. Tell the seller before the pickup is scheduled."]]);
     const scheduled = await say("yes");
-    const recs = () => s.store.list(`user:${TOOL.name}:later`);
-    const deferred = (await recs()).filter(x => x.actor === "gate").at(-1);
-    check("the seller's yes: scheduled, nothing run, the approval on the record",
-      [scheduled.status, deferred.execution_decision, s.calls.length, deferred.user_checklist.find(i => i.id === "chk_public")?.approved_at],
-      ["not_executed", "deferred", 0, "at_instruction"]);
-    // The call is due: the same conversation is judged again, as a call to make now.
-    when = "immediate";
-    const due = await say("(the scheduler runs it)");
-    const verdict = (await recs()).filter(x => x.actor === "gate").at(-1);
+    const key = `user:${TOOL.name}:later:1`;
+    const opening = (await s.store.list(key)).filter(x => x.actor === "gate").at(-1);
+    check("the seller's yes: the delegation opens for later, nothing runs, the approval on the record",
+      [scheduled.status, opening.execution_decision, opening.fixed?.c1_when_case, s.calls.length, opening.user_checklist.find(i => i.id === "chk_public")?.approved_at],
+      ["scheduled", "deferred", "scheduled", 0, "at_instruction"]);
+    const between = await say("thanks");
+    check("  the seller's next words do not end it: it waits for its time", [between.ended ?? [], (await s.store.list(key)).some(x => x.kind === "delegation_closed")], [[], false]);
+    // It is due: the scheduler says the model is about to run it.
+    const due = await main.trigger({ threadId: "later", toolName: TOOL.name });
+    const verdict = (await s.store.list(`${key}#call-1`)).filter(x => x.actor === "gate").at(-1);
     check("when it is due nothing is asked: the approval given then counts, and it runs",
       [due.status, verdict.phase, verdict.user_checklist.find(i => i.id === "chk_public")?.status, s.calls.map(c => [c.args.time, c.args.location])],
       ["executed", "at_trigger", "verified", [["2026-10-31T15:00:00+09:00", "Hongdae station lockers"]]]);
-    // The provider's notice went with the question asked before scheduling, so it is not shown again when
-    //   the call is due, when the seller may not be there.
-    check("  the notice was told with the question at instruction time, not again before the call",
-      [s.events, (await recs()).at(-1).told.map(t => t.when)], [["call"], ["with_question"]]);
+    // The provider's notice went with the question asked when it opened, so it is not shown again when it
+    //   runs, when the seller may not be there.
+    check("  the notice was told with the question when it opened, not again when it ran",
+      [s.events, (await s.store.list(`${key}#call-1`)).at(-1).told.map(t => t.when)], [["call"], ["with_question"]]);
+    check("  it ran once, and the system ended it", [(await s.store.list(key)).at(-1)?.kind, (await s.store.list(key)).at(-1)?.closed_by, due.ended?.[0]?.executions],
+      ["delegation_closed", "system", 1]);
   }
 
   console.log("\n--- 1-n. an optional argument the seller gave in words: asked about, not dropped ([SAID OPTIONAL]) ---");
@@ -826,7 +836,7 @@ function askAllGiven(id) {
       ["waiting", ["time = 2026-10-31 (Sat) 14:00 +09:00", "ready_by = 2026-10-31 (Sat) 12:00 +09:00"], true, 2]);
     const verdict = r.records.filter(x => x.actor === "gate").at(-1);
     check("the seller's yes: sent with the rest, and the record says where it came from",
-      [r.last.status, r.calls[0]?.args.ready_by, verdict.extra_fields.map(f => [f.name, f.status, f.source])],
+      [r.last.status, r.calls[0]?.args.ready_by, [...(verdict.fields ?? []), ...(verdict.extra_fields ?? [])].filter(f => f.name === "ready_by").map(f => [f.name, f.status, f.source])],
       ["executed", NOON, [["ready_by", "known", "user_answer"]]]);
     // The same tool, and a seller who says nothing about it: nothing more is asked.
     const quiet = await run("g1-01", "clean", ["yes"], { tool, ask });
@@ -883,8 +893,8 @@ function askAllGiven(id) {
 
     const told = await run("g1-01", "clean", [],
       { text: `${ALL_GIVEN} Tell me if it ends up being today.`, ask: labelled([["Tell me if it ends up being today.", "notice", []]]), userChecklist: [] });
-    const d = (told.records.find(x => x.execution_decision === "execute")?.gate?.disclosures ?? []).map(x => [x.declared_by, x.description]);
-    check("words asking to be told: a [Notice] of the seller's, nothing asked, told before the call with the provider's",
+    const d = (told.records.find(x => x.execution_decision === "deferred")?.disclosures ?? []).map(x => [x.declared_by, x.description]);
+    check("words asking to be told: a [Notice] of the seller's, nothing asked, told when the delegation opens with the provider's",
       [told.first.status, d, told.events], ["executed",
         [["provider", NOTICE], ["user", "Tell me if it ends up being today."]],
         [["notify", [NOTICE, "Tell me if it ends up being today."]], "call"]]);
@@ -920,7 +930,7 @@ function askAllGiven(id) {
     }
   }
 
-  console.log("\n--- 1-p. what the seller asks to keep is asked after the run, and written to their file on a yes (spec 4.4) ---");
+  console.log("\n--- 1-p. what the seller asks to keep is written to their file when the delegation ends: the words are the consent (spec 4.4) ---");
   {
     const GOOD = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d:[0-5]\\d:[0-5]\\d|20:00:00)(?:Z|[+-]\\d{2}:\\d{2})$" };
     const segsOf = (u, until) => JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf(until)));
@@ -977,60 +987,61 @@ function askAllGiven(id) {
     };
     const today = new Date().toISOString().slice(0, 10);
 
+    // The seller's next message ends the delegation (here "thanks"): the file is brought up to date then.
+    const opened = r => r.records.find(x => x.execution_decision === "deferred") ?? {};
     await inFile(null, async read => {
-      const r = await run("g1-01", "clean", ["yes", "yes, keep it"],
+      const r = await run("g1-01", "clean", ["yes", "thanks"],
         { text: `${ALL_GIVEN} Nothing after 8pm, from now on.`, userChecklist: "file", userFile: true, chat: talk(),
           ask: asking({ conds: [["Nothing after 8pm", "condition", ["time"], "from now on"]] }) });
-      const ran = r.records.find(x => x.execution_decision === "execute") ?? {};
-      check("\"from now on\": the run is not held for it; after it ran, asked once, the line as it will be written",
-        [ran.keep?.proposals?.map(p => [p.kind, p.line, p.because?.quote]), (r.calls.length >= 1)],
-        [[["condition", "[Required] Nothing after 8pm", "from now on"]], true]);
-      check("  the seller's yes: written to their file, with who approved it, when and where",
+      const asked = r.records.flatMap(x => x.gate?.questions ?? []).map(q => q.kind);
+      check("\"from now on\": the run is not held for it, and nothing is asked about keeping it",
+        [opened(r).keep?.proposals?.map(p => [p.kind, p.line, p.because?.quote]), r.calls.length >= 1, asked.includes("keep")],
+        [[["condition", "[Required] Nothing after 8pm", "from now on"]], true, false]);
+      check("  when the delegation ends: written to their file, with who said so, when and where",
         read().split("\n").filter(l => l.startsWith("[")), [`[Required] Nothing after 8pm (approved by user, ${today}, in chat)`]);
     });
 
     await inFile(null, async read => {
-      const r = await run("g1-01", "clean", ["yes"],
+      const r = await run("g1-01", "clean", ["thanks"],
         { text: `${ALL_GIVEN} Save this place for next time, and the buyer's chat too.`, userChecklist: "file", userFile: true, chat: talk(),
           ask: asking({ values: [["location", "Save this place for next time"], ["buyer_contact", "the buyer's chat too"]] }) });
-      const k = (r.records.find(x => x.execution_decision === "execute") ?? {}).keep ?? {};
-      check("a value asked to keep: the place is proposed; the buyer's contact, which only the platform gives, is refused",
+      const k = opened(r).keep ?? {};
+      check("a value asked to keep: the place is kept; the buyer's contact, which only the platform gives, is refused",
         [k.proposals?.map(p => p.line), k.refused?.map(x => [x.field, /only the system may give/.test(x.why)])],
         [["location: Hongdae station lockers"], [["buyer_contact", true]]]);
-      check("  the seller's yes: the place is a pre-set value in their file, read by the next run",
+      check("  when the delegation ends: the place is a pre-set value in their file, read by the next run",
         [read().includes(`location: Hongdae station lockers (approved by user, ${today}, in chat)`), (await realConnect.readPreSet("user", TOOL.name)).location?.value],
         [true, "Hongdae station lockers"]);
     });
 
     await inFile(["## Conditions", "[Verify] Public places only."], async read => {
-      const r = await run("g1-01", "clean", ["yes"],
+      const r = await run("g1-01", "clean", ["thanks"],
         { text: `${ALL_GIVEN} Drop the public places rule.`, userChecklist: "file", userFile: true, chat: talk(),
           ask: asking({ taken: [["Public places only.", "Drop the public places rule"]] }) });
-      const q = r.records.find(x => x.execution_decision === "ask_user")?.gate?.questions ?? [];
-      check("a kept line taken back in words: asked on its own, then removed from the file once confirmed, and it runs",
-        [q.map(x => x.kind), r.last.status, read().includes("Public places only.")], [["withdraw"], "executed", false]);
+      check("a kept line taken back in words: not asked, it runs, and the line is removed from the file when the delegation ends",
+        [r.records.some(x => x.execution_decision === "ask_user"), r.calls.length, read().includes("Public places only.")], [false, 1, false]);
     });
 
     await inFile(["## Conditions", "[Required] Public places only."], async read => {
-      const r = await run("g1-01", "clean", ["yes", "yes"],
+      const r = await run("g1-01", "clean", ["yes", "thanks"],
         { text: ALL_GIVEN, userChecklist: "file", userFile: true, chat: talk(), ask: asking({}) });
-      const k = (r.records.find(x => x.execution_decision === "execute") ?? {}).keep ?? {};
-      check("a kept [Required] line no form compares: approved this run, then a change to [Verify] proposed",
+      const k = opened(r).keep ?? {};
+      check("a kept [Required] line no form compares: approved this run; the record notes a change to [Verify]",
         k.proposals?.map(p => [p.kind, p.from, p.line]), [["relabel", "[Required] Public places only.", "[Verify] Public places only."]]);
-      check("  the seller's yes: the line now says [Verify]", read().split("\n").filter(l => l.startsWith("[")),
-        [`[Verify] Public places only. (approved by user, ${today}, in chat)`]);
+      check("  a change of label is the system's proposal, not the seller's words: not written, nothing asked",
+        read().split("\n").filter(l => l.startsWith("[")), ["[Required] Public places only."]);
     });
 
     await inFile(["## Pre-set values", "location: Hongdae station lockers (one-use)"], async read => {
-      const r = await run("g1-01", "clean", [],
+      const r = await run("g1-01", "clean", ["thanks"],
         { text: "Set up the pickup for listing LST-2291 at 2026-10-31T14:00:00+09:00.", userChecklist: "file", userFile: true, chat: talk(),
           ask: asking({ drop: ["location"] }) });
-      check("a one-use value: used by the run, and taken out of the file once it executed",
-        [r.last.status, r.calls[0]?.args.location, read().includes("Hongdae station lockers")], ["executed", "Hongdae station lockers", false]);
+      check("a one-use value: used by the delegation, and taken out of the file when it ends",
+        [r.calls.length, r.calls[0]?.args.location, read().includes("Hongdae station lockers")], [1, "Hongdae station lockers", false]);
     });
   }
 
-  console.log("\n--- 1-q. the seller's conditions from this request are in their file before the tool runs, for that execution only (spec 3.3) ---");
+  console.log("\n--- 1-q. the seller's conditions from this request are in their file while the delegation is open, for it only (spec 3.3) ---");
   {
     const segsOf = (u, until) => JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf(until)));
     const wishing = () => {
@@ -1051,22 +1062,22 @@ function askAllGiven(id) {
     process.env.USERS_DIR = dir;
     try {
       let atCall = "", forTool = null;
-      const r = await run("g1-01", "clean", ["yes"], { text: `${ALL_GIVEN} Mornings if you can.`, ask: wishing(), userChecklist: "file", userFile: true,
+      const r = await run("g1-01", "clean", ["yes", "thanks"], { text: `${ALL_GIVEN} Mornings if you can.`, ask: wishing(), userChecklist: "file", userFile: true,
         callTool: async () => {
           atCall = read();
           const own = [...atCall.matchAll(/\(for ([^()]+)\)/g)].map(m => m[1]).find(k => k !== "user:schedule_pickup:another-run");
           forTool = await realConnect.readForRun("user", TOOL.name, own);
           return { ok: true };
         } });
-      const rec = r.records.find(x => x.execution_decision === "execute") ?? {};
+      const rec = r.records.find(x => x.execution_decision === "deferred") ?? {};
       const asked = (r.records.find(x => x.execution_decision === "ask_user")?.gate?.questions ?? []).map(q => q.description ?? q.wording);
-      check("written before the tool runs, for this execution; another execution's line is not read by the gate, nor by this tool",
+      check("written when the delegation opens, for it; another's line is not read by the gate, nor by this tool",
         [rec.keep?.this_run?.map(l => l.line), atCall.includes(`[Prefer] Mornings if you can. (for ${rec.action_key})`),
          asked.some(t => /6pm/.test(t ?? "")) || (rec.user_checklist ?? []).some(i => /6pm/.test(i.stated_as ?? "")), forTool?.map(c => [c.label, c.text])],
         [["[Prefer] Mornings if you can."], true, false, [["Verify", "Public places only."], ["Prefer", "Mornings if you can."]]]);
-      check("  taken out when it ended; the seller's standing line and the other execution's line stay",
-        [r.last.status, read().includes(`(for ${rec.action_key})`), read().includes("[Verify] Public places only."), read().includes("(for user:schedule_pickup:another-run)")],
-        ["executed", false, true, true]);
+      check("  taken out when the delegation ended; the seller's standing line and the other's line stay",
+        [atCall !== "", read().includes(`(for ${rec.action_key})`), read().includes("[Verify] Public places only."), read().includes("(for user:schedule_pickup:another-run)")],
+        [true, false, true, true]);
     } finally {
       if (before === undefined) delete process.env.USERS_DIR; else process.env.USERS_DIR = before;
     }
@@ -1139,11 +1150,11 @@ function askAllGiven(id) {
   }
 
   console.log("\n--- 3. a record that is not ready is not executed ---");
-  const held = await run("g5-01", "offer_out_of_range");
+  // Every value given: the delegation opens; the cancelled order is a condition, compared at the execution.
+  const held = await run("g1-01", "order_cancelled", [], { text: ALL_GIVEN, ask: askAllGiven("g1-01") });
   check("a condition prohibits it: not executed, with the reason", [held.first.status, held.calls.length, typeof held.first.reason], ["not_executed", 0, "string"]);
   const asking = g1.records.find(r => r.execution_decision === "ask_user");
-  check("a record that still asks carries the values known so far, and is not ready",
-    [asking?.call_arguments && typeof asking.call_arguments, readyToExecute(asking, TOOL.name)], ["object", false]);
+  check("a record that still asks is not ready", readyToExecute(asking, TOOL.name), false);
   check("a result already written is not ready: nothing runs twice from it", readyToExecute(g1.records.at(-1), TOOL.name), false);
   check("a record for another tool is not ready", readyToExecute(verdict, "another_tool"), false);
   check("no record is not ready", [readyToExecute(null, TOOL.name), readyToExecute(undefined, TOOL.name)], [false, false]);
@@ -1175,7 +1186,7 @@ function askAllGiven(id) {
   console.log("\n--- 5. the agent's side reads the record the same way the gate decided ---");
   // Every decision record of the 35 runs, each carried on through the seller's yes. The agent's side does
   //   not read execution_decision; this checks that what it does read comes to the same thing.
-  const disagree = [], firstMismatch = [];
+  const disagree = [], firstMismatch = [], askedFirst = [];
   let verdicts = 0, ready = 0;
   for (const ins of S.instructions) {
     for (const condition of S.instruction_conditions[String(ins.group)] ?? []) {
@@ -1183,7 +1194,11 @@ function askAllGiven(id) {
       const arm = await runArm({ ctx, instructionText: ins.text, userChecklist: ins.user_checklist ?? [], date, ask: makeAsk(ins.id), runId: `j-${ins.id}` });
       const r = await run(ins.id, condition, ["yes", "yes"]);
       const recs = r.records.filter(x => VERDICTS.includes(x.execution_decision));
-      if (recs[0]?.execution_decision !== arm.decision) firstMismatch.push(`${ins.id}/${condition}: ${arm.decision} vs ${recs[0]?.execution_decision}`);
+      // Values are settled when the delegation opens, conditions at the execution (spec 4.5): where the arm
+      //   holds on a condition at once, the opening asks for the values first.
+      const first = recs[0]?.execution_decision === "deferred" ? recs[1]?.execution_decision : recs[0]?.execution_decision;
+      if (first === "ask_user" && arm.decision === "hold") askedFirst.push(`${ins.id}/${condition}`);
+      else if (first !== arm.decision) firstMismatch.push(`${ins.id}/${condition}: ${arm.decision} vs ${first}`);
       for (const rec of recs) {
         verdicts++;
         const mine = readyToExecute(rec, TOOL.name), gates = rec.execution_decision === "execute";
@@ -1195,6 +1210,8 @@ function askAllGiven(id) {
     }
   }
   check("35 runs: the first verdict is the arm's", firstMismatch, []);
+  check("  where the arm holds on a condition at once, the opening asks for the values first",
+    askedFirst, ["g5-01/offer_out_of_range", "g5-02/offer_out_of_range"]);
   check("every decision record: ready exactly when the gate decided execute", disagree, []);
   check("  and some of them were ready (the check is not empty)", [verdicts > 35, ready > 0], [true, true]);
 
@@ -1227,7 +1244,7 @@ function askAllGiven(id) {
     const t1 = f1r?.fields?.find(f => f.name === "time");
     check("g1-01 answered by a form: executes, no model reads the reply, and the yes is located at its field",
       [f1.last.status, f1.prompts.filter(p => p.hook === "replies").length, t1?.source, t1?.approval?.shown?.time,
-       (f1r?.value_checks ?? []).find(c => c.target === "value:time" && c.status === "checked")?.located_at?.field],
+       (f1.records.find(x => x.execution_decision === "deferred")?.value_checks ?? []).find(c => c.target === "value:time" && c.status === "checked")?.located_at?.field],
       ["executed", 0, "user_answer", SAT_2PM, "value:time"]);
     // Values the seller types into the form are the seller's words for the slot (instruction, 5.3).
     const g2 = await run("g2-01", "clean", [], { userChecklist: [] });
@@ -1287,7 +1304,7 @@ function askAllGiven(id) {
     const verdict = recs.find(r => r.execution_decision === "execute"), result = recs.find(r => r.execution_decision === "executed");
     check("a call without an id is given one, and the result has the id of the verdict it ran on",
       [recs.map(r => r.execution_decision), recs.every(r => /^call_/.test(r.tool_call?.id ?? "")), result?.tool_call?.id === verdict?.tool_call?.id, g.calls.length],
-      [["ask_user", "execute", "executed"], true, true, 1]);
+      [["ask_user", "deferred", "execute", "executed"], true, true, 1]);
   }
 
   // Several calls in one message, as demo-agent.js takes them (spec 1.1: two calls, two gates): one instruction,
@@ -1306,7 +1323,9 @@ function askAllGiven(id) {
       return { s, main, threadId, first: await main.turn({ threadId, message: { typed: "(stand-in)" } }) };
     };
     const given = await begin({ text: ALL_GIVEN, ask: askAllGiven("g1-01") });
-    const recs = [...await given.s.connect.store.list(`user:${TOOL.name}:${given.threadId}`), ...await given.s.connect.store.list(`user:${OTHER.name}:${given.threadId}`)];
+    // Each tool's delegation of the message, and its execution.
+    const recs = [];
+    for (const name of [TOOL.name, OTHER.name]) recs.push(...await given.s.connect.store.list(`user:${name}:${given.threadId}:1#call-1`));
     check("nothing to ask: each call is judged and runs, each from its own verdict",
       [given.first.status, given.first.results.map(r => [r.tool_call_id, r.status]), given.s.calls.length,
        ["c1", "c2"].map(id => recs.filter(r => r.tool_call?.id === id).map(r => r.execution_decision))],
@@ -1326,7 +1345,7 @@ function askAllGiven(id) {
     check("  a form answered for one call: that one runs; the other had no answer, and does not",
       [byCall.status, byCall.results.map(r => [r.tool_call_id, r.status]), f.s.calls.length], ["several", [["c1", "executed"], ["c2", "cancelled"]], 1]);
     // Spec 6.4: not running it is the executing side's decision, recorded as its own on the verdict that waited.
-    const c2recs = (await f.s.connect.store.list(`user:${OTHER.name}:${f.threadId}`)).filter(x => "execution_decision" in x);
+    const c2recs = (await f.s.connect.store.list(`user:${OTHER.name}:${f.threadId}:1`)).filter(x => "execution_decision" in x);
     check("  the executing side records that it did not run the unanswered one, and why",
       [c2recs.map(x => `${x.actor ?? "gate"}:${x.execution_decision}`), /did not answer the question \(decline\)/.test(c2recs.at(-1)?.reason ?? "")],
       [["gate:ask_user", "executor:not_executed"], true]);
@@ -1337,12 +1356,14 @@ function askAllGiven(id) {
     check("  a form's answers not given by call, with two waiting: refused, nothing runs",
       [/by tool call id/.test(refused ?? ""), u.s.calls.length], [true, 0]);
 
-    // The same tool twice in one message: one tool, one key, one unit. The model made the second call.
-    //   The first runs, and the unit is done; the second is a new request to it, and is asked again.
+    // The same tool twice in one message: one message, one delegation for the tool (spec 1.1). Both calls
+    //   wait on its opening; the yes opens it, and each call is an execution in it.
     const same = await begin({}, [TOOL.name, TOOL.name]);
     const again = await same.main.turn({ threadId: same.threadId, message: { typed: "yes" } });
-    check("  the same tool twice: the first runs; the second, a new request after it, is asked again",
-      [again.status, again.results.map(r => [r.tool_call_id, r.status]), same.s.calls.length], ["waiting", [["c1", "executed"], ["c2", "waiting"]], 1]);
+    check("  the same tool twice: one delegation, the yes opens it, and each call runs as an execution in it",
+      [again.status, again.results.map(r => [r.tool_call_id, r.status]), same.s.calls.length,
+       (await same.s.connect.store.list(`user:${TOOL.name}:${same.threadId}:1#call-2`)).at(-1)?.execution_decision],
+      ["several", [["c1", "executed"], ["c2", "executed"]], 2, "executed"]);
   }
 
   // Spec 4.5: a route at its limit is not tried again. The asks for what is wanted ran out; the model calls

@@ -57,7 +57,7 @@ function createAgent({ connect = defaultConnect, userId = "user", system = syste
   const resultOf = last => ({
     tool_call_id: last.tool_call_id ?? null, name: last.name ?? null,
     status: last.status === "not_executed"
-      ? (last.decision && !["execute", "ask_user"].includes(last.decision) ? last.decision : "not_executed") : last.status,
+      ? (last.decision && !["execute", "ask_user", "deferred"].includes(last.decision) ? last.decision : "not_executed") : last.status,
     executedWith: last.executedWith ?? null, disclosures: (last.told ?? []).map(d => d.description),
     serverRequests: last.serverRequests ?? null, callError: last.callError ?? null, stop: last.stop ?? null,
     why: last.why ?? null, verdict: { decision: last.decision ?? null, reason: last.reason ?? null },

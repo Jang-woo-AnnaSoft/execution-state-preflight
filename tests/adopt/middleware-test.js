@@ -78,15 +78,18 @@ function setup(id, condition, over = {}) {
   const agent = createAgent({ model, tools: [pickup], checkpointer: new MemorySaver(),
     middleware: [preflightMiddleware({ connect, labelMessage, userChecklist: ins.user_checklist ?? [] })] });
   const config = { configurable: { thread_id: `m${++thread}` } };
-  const key = `user:${TOOL.name}:${config.configurable.thread_id}`;
+  // The delegation the user's first message opens (spec 1.1), and its executions, named call-1, call-2, …
+  const key = `user:${TOOL.name}:${config.configurable.thread_id}:1`;
+  const execKey = n => `${key}#call-${n}`;
   const waiting = async () => (await agent.graph.getState(config)).tasks.flatMap(t => t.interrupts ?? []).map(x => x.value);
   return {
-    agent, config, prompts, calls, events, store, key, waiting,
+    agent, config, prompts, calls, events, store, key, execKey, waiting,
     start: () => agent.invoke({ messages: [new HumanMessage("(stand-in)")] }, config),
     resume: value => agent.invoke(new Command({ resume: value }), config),
     say: words => agent.invoke({ messages: [new HumanMessage(words)] }, config),
     toolResult: state => [...(state.messages ?? [])].reverse().find(m => m.getType?.() === "tool" || m._getType?.() === "tool"),
-    decisions: async () => (await store.list(key)).filter(x => x && "execution_decision" in x).map(x => x.execution_decision),
+    decisions: async (n = 1) => (await store.list(execKey(n))).filter(x => x && "execution_decision" in x).map(x => x.execution_decision),
+    opening: async () => (await store.list(key)).filter(x => x && "execution_decision" in x).map(x => x.execution_decision),
   };
 }
 const count = (list, hook) => list.filter(h => h === hook).length;
@@ -104,6 +107,8 @@ const count = (list, hook) => list.filter(h => h === hook).length;
     const state = await t.resume({ "value:time": true });
     check("answered in the form: it runs at the time shown, the record says so",
       [t.calls.length, t.calls[0]?.time, (await t.decisions()).slice(-2)], [1, SAT_2PM, ["execute", "executed"]]);
+    check("  the delegation opened under the user's message, the call ran as its first execution",
+      [await t.opening(), (await t.agent.graph.getState(t.config)).values.preflightDelegations?.[TOOL.name]?.key], [["ask_user", "deferred"], t.key]);
     // On resume LangGraph runs the call again from the top: the first judging is taken as kept.
     check("  the first judging is not made again: one question written, two rounds read",
       [count(t.prompts, "question"), count(t.prompts, "when_case"), t.prompts.length > asked], [1, 2, true]);
@@ -124,8 +129,10 @@ const count = (list, hook) => list.filter(h => h === hook).length;
     let state = await t.start();
     if ((await t.waiting()).length) state = await t.resume({ "value:time": true });
     const m = t.toolResult(state);
+    // The order's state is the system's, measured at the execution (spec 4.5): the delegation opens, and the
+    //   execution does not run.
     check("a cancelled order: the tool is not called, the result is an error with what the user was told",
-      [t.calls.length, m?.status, /^Not run\. The user was told:/.test(String(m?.content)), (await t.decisions()).at(-1)], [0, "error", true, "not_executed"]);
+      [t.calls.length, m?.status, /\bNot run\. The user was told:/.test(String(m?.content)), (await t.decisions()).at(-1)], [0, "error", true, "not_executed"]);
   }
 
   console.log("\n--- 4. declined or cancelled: no answer, and the question stays open ---");
@@ -216,8 +223,8 @@ const count = (list, hook) => list.filter(h => h === hook).length;
     try { state = await t.start(); } catch (e) { threw = e.message.split("\n")[0]; }
     const results = (state?.messages ?? []).filter(m => m.getType?.() === "tool").map(m => m.tool_call_id);
     check("the step is not refused, and both results reach the conversation", [threw, results], [null, ["call_1", "call_2"]]);
-    const recs = await t.store.list(t.key);
-    check("  one verdict and one result for each call, by its id",
+    const recs = [...await t.store.list(t.execKey(1)), ...await t.store.list(t.execKey(2))];
+    check("  one execution each, named apart, with one verdict and one result for each call, by its id",
       ["call_1", "call_2"].map(id => recs.filter(r => r.tool_call?.id === id).map(r => r.execution_decision)), [["execute", "executed"], ["execute", "executed"]]);
     check("  the middleware's state keeps both calls", Object.keys(state?.preflightCalls ?? {}).sort(), ["call_1", "call_2"]);
 
@@ -252,12 +259,13 @@ const count = (list, hook) => list.filter(h => h === hook).length;
       ["scheduled", "input_required: the tool asked for more input instead of completing", "tool_error: slot taken"]);
   }
 
-  console.log("\n--- [KEEP] what the user asks to keep: asked after the run, read from their next message (spec 4.4) ---");
+  console.log("\n--- [DELEGATION] one message, one delegation; the next message ends it (spec 1.1, 4.4) ---");
   {
     const fs = require("fs"), os = require("os");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "users-"));
     const before = process.env.USERS_DIR;
     process.env.USERS_DIR = dir;
+    const fileNow = () => (fs.existsSync(path.join(dir, `${TOOL.name}.md`)) ? fs.readFileSync(path.join(dir, `${TOOL.name}.md`), "utf8") : "");
     try {
       const inner = askAllGiven("g1-01");
       const segsOf = (u, until) => JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf(until)));
@@ -268,33 +276,28 @@ const count = (list, hook) => list.filter(h => h === hook).length;
           return { keep_values: [], conditions: i < 0 ? [] : [{ quote: "Tell me if it is today", segment_index: i, constrains: [], withdrawn_by: null,
                    kind: "notice", keep: { quote: "always", segment_index: i } }] };
         }
-        if (h === "replies") {
-          const qs = JSON.parse(u.slice(u.indexOf("Questions:\n") + 11, u.indexOf("\n\nSegments:")));
-          const segs = segsOf(u, "\n\nFor each question");
-          return { replies: qs.flatMap(q => {
-            const i = segs.findIndex((x, j) => j > q.asked_after_segment && x.trust === "user" && /\byes\b/i.test(x.text));
-            return i < 0 ? [] : [{ answer: true, none: null, choice: null, prefer: null, quote: "yes", segment_index: i, target: q.target }];
-          }) };
-        }
         return inner(m, sys, u, h);
       };
-      let atCall = "";
+      let atCall = [];
+      const twice = [{ name: TOOL.name, args: { item_id: "LST-2291" }, id: "call_1" }];
       const t = setup("g1-01", "clean", { text: `${ALL_GIVEN} Tell me if it is today, always.`, ask,
-        toolCalls: [[{ name: TOOL.name, args: { item_id: "LST-2291" }, id: "call_1" }], [], []],
+        toolCalls: [twice, [{ ...twice[0], id: "call_2" }], [], []],
         connect: { keepInUserFile: realConnect.keepInUserFile, removeFromUserFile: realConnect.removeFromUserFile },
-        onCall: () => { atCall = fs.existsSync(path.join(dir, `${TOOL.name}.md`)) ? fs.readFileSync(path.join(dir, `${TOOL.name}.md`), "utf8") : ""; } });
+        onCall: () => { atCall.push(fileNow()); } });
       let state = await t.start();
-      const afterCall = fs.existsSync(path.join(dir, `${TOOL.name}.md`)) ? fs.readFileSync(path.join(dir, `${TOOL.name}.md`), "utf8") : "";
-      check("the seller's [Notice] from this request is in their file while the tool runs, for this execution only, and gone after",
-        [/^\[Notice\] Tell me if it is today \(for [^()]+\)$/m.test(atCall), /\(for /.test(afterCall)], [true, false]);
-      check("it runs, nothing asked first; then the keep question, for the app to show, and the model told it was asked",
-        [t.calls.length, state.preflightLast?.keep?.block, /also being asked, by the system, whether to keep/.test(String(t.toolResult(state)?.content))],
-        [1, ["Keep for next time: [Notice] Tell me if it is today"], true]);
-      state = await t.say("yes");
-      const file = fs.readFileSync(path.join(dir, `${TOOL.name}.md`), "utf8");
-      check("  the user's yes in their next message: written to their file, read before the model saw it",
-        [file.includes("[Notice] Tell me if it is today (approved by user,"), state.preflightLast?.kept?.written?.length, state.preflightKeep ?? null],
-        [true, 1, null]);
+      check("one message, two calls of the tool: one delegation, two executions, each run",
+        [t.calls.length, await t.opening(), (await t.decisions(1)).at(-1), (await t.decisions(2)).at(-1)], [2, ["deferred"], "executed", "executed"]);
+      check("  the gate's model was asked to open it once, not for the second call",
+        count(t.prompts, "when_case"), 1);
+      check("  the seller's [Notice] from this message is in their file for the delegation while it is open",
+        [atCall.every(f => /^\[Notice\] Tell me if it is today \(for [^()]+\)$/m.test(f)), /\(for /.test(fileNow())], [true, true]);
+      check("  nothing is asked about keeping it", [state.preflightLast?.keep ?? null, /whether to keep/.test(String(t.toolResult(state)?.content))], [null, false]);
+      state = await t.say("thanks");
+      const file = fileNow();
+      check("the next message ends the delegation: the line for it is taken out, and \"always\" is written as said",
+        [/\(for /.test(file), file.includes("[Notice] Tell me if it is today (approved by user,"),
+         (await t.store.list(t.key)).at(-1)?.kind, state.preflightLast?.ended?.[0]?.executions],
+        [false, true, "delegation_closed", 2]);
     } finally {
       if (before === undefined) delete process.env.USERS_DIR; else process.env.USERS_DIR = before;
     }
