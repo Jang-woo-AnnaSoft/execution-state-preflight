@@ -630,8 +630,7 @@ const QUESTION_SYSTEM =
   "it or to say another; for one that offers choices, ask which one; ask for a value only where none is " +
   "shown. For an item marked may_say_not_to_ask, which is the user's own condition, let them know in your " +
   "own words, as fits the conversation, that they may also say it is not something to be asked about, and " +
-  "it will be kept to where possible. An item of kind keep or relabel is about the user's own settings, " +
-  "asked after the tool ran: ask whether to keep it for next time, or to change it as shown. Do not write any value yourself: the values to approve are shown " +
+  "it will be kept to where possible. Do not write any value yourself: the values to approve are shown " +
   "under your message, exactly as they will be used.";
 // What a question is about, as the model writing it and the model reading the reply are told: the same
 //   words for both. A model told only a question's kind guessed: "withdraw" became "Cancel the pickup".
@@ -652,8 +651,6 @@ function aboutQuestion(q) {
                                  ...(q.declared_by === "user" ? { may_say_not_to_ask: true } : {}) } : {}),
     ...(q.kind === "confirm_form" ? { said: q.wording, checked_like_this: q.text } : {}),
     ...(q.kind === "withdraw" ? { remove_condition: q.stated_as, because_you_said: q.withdrawn_by } : {}),
-    ...(q.kind === "keep" ? { keep_for_next_time: q.line, because_you_said: q.because?.quote ?? null } : {}),
-    ...(q.kind === "relabel" ? { change_kept_line: q.from, to: q.line, because: q.why } : {}),
   };
 }
 async function writeQuestion({ ask, say, model = "model" }, { questions, conversation }) {
@@ -691,6 +688,8 @@ const CALL_RESULT = {
   not_executed: "Not run. The user was told:",
   executed: "Run.",
   failed: "The call failed:",
+  // [DELEGATION] Opened for later (spec 1.1, 4.5): nothing runs now; it runs when it is due.
+  scheduled: "Not run now, and nothing has been sent: it is set up for later, and runs when it is due.",
 };
 function messagesFor(conversation) {
   return (conversation ?? []).flatMap(s => {
@@ -734,6 +733,13 @@ const STOP_SYSTEM =
   "do not say it will run later unless an item says so, and do not suggest a way around a condition. " +
   "set_by tells whose condition it is: the tool's provider, or the user's own. found is what was found.";
 const STOP_FALLBACK = "This was not carried out.";
+// Why an execution did not run, in words written by code from the record (stopFacts): at an execution no
+//   model is called (spec 3.3, 4.5).
+function stopText(record) {
+  const { decision, items } = stopFacts(record);
+  const said = items.map(i => [i.condition, i.field, i.found, (i.names ?? []).join(", ")].filter(Boolean).join(": ")).filter(Boolean);
+  return `${STOP_FALLBACK}${decision ? ` (${decision})` : ""}${said.length ? `\n${said.map(l => `- ${l}`).join("\n")}` : ""}`;
+}
 async function writeStop({ ask, say, model = "model" }, { record, conversation }) {
   const facts = stopFacts(record);
   const user =
@@ -769,7 +775,7 @@ async function writeStop({ ask, say, model = "model" }, { record, conversation }
 //   { "<their words>": { tool, trust: "user" } }. A name in it is matched by lookup, not by the model.
 async function judgeRound({ ask, model = "model", runId = "run", unitKey = null, measure, readToolDefinition, measurements = [],
                             storage, userId = "user", conversation, toolCall, userChecklist, intentAttempt = 0,
-                            preSetData = {}, priorExecutionState, whenCase, userActionName }) {
+                            preSetData = {}, priorExecutionState, whenCase, userActionName, delegation = false }) {
   const hooks = createHooks({ ask, model, runId, unitKey, measure, readToolDefinition, measurements });
   if (whenCase !== undefined && whenCase !== null) {
     if (!WHEN_CASES.includes(whenCase)) throw new Error(`judgeRound: whenCase must be one of ${WHEN_CASES.join(", ")}`);
@@ -781,6 +787,7 @@ async function judgeRound({ ask, model = "model", runId = "run", unitKey = null,
     userId, instruction: conversation, toolCall, preSetData: preSetData ?? {}, priorExecutionState: prior,
     userChecklist, intent_attempt: intentAttempt, tool_attempt: 0,
     ...(userActionName && typeof userActionName === "object" ? { user_action_name: userActionName } : {}),
+    ...(delegation ? { delegation: true } : {}),
   });
   await preflight.recordExecutionState(st);
   return st;
@@ -811,80 +818,10 @@ async function writeResult({ ask, model = "model", runId = "result", measure, re
   return written;
 }
 
-// [KEEP] What the user asked to keep, asked after the run (spec 4.4): the lines the record says to keep, or
-//   to change, each shown exactly as it will be written in the user's file for the tool. A yes is for
-//   that line. Nothing is written until the user answers; a line the user took back and confirmed is
-//   removed without asking again (removals).
-//   → { questions, block, removals, refused }
-function keepQuestions(record) {
-  const k = record?.keep;
-  const proposals = Array.isArray(k?.proposals) ? k.proposals : [];
-  const questions = proposals.map(p => ({ target: `keep:${p.id}`, kind: p.kind === "relabel" ? "relabel" : "keep", id: p.id,
-    section: p.section, line: p.line, ...(p.from ? { from: p.from } : {}), ...(p.why ? { why: p.why } : {}),
-    ...(p.because ? { because: p.because } : {}), ...(p.field ? { field: p.field } : {}) }));
-  const block = questions.map(q => (q.kind === "relabel" ? `Change in your settings: ${q.from} → ${q.line}` : `Keep for next time: ${q.line}`));
-  return { questions, block, removals: Array.isArray(k?.removals) ? k.removals : [], refused: Array.isArray(k?.refused) ? k.refused : [] };
-}
-// The user's answers to the keep questions, read by the model and checked here: each a yes or no for a
-//   question asked, quoted from what the user typed after it (asked_through: the first segment after the
-//   question). → [{ question, answer, quote, located_at }]
-async function readKeepAnswers({ ask, model = "model" }, { questions, conversation, asked_through }) {
-  if (!Array.isArray(questions) || questions.length === 0) return [];
-  const shown = questions.map(q => ({ target: q.target, asked_after_segment: asked_through - 1, ...aboutQuestion(q) }));
-  let out;
-  try {
-    out = await ask(model, REPLIES_SYSTEM,
-      `Questions:\n${JSON.stringify(shown, null, 2)}\n\nSegments:\n${JSON.stringify(segmentsOf(conversation), null, 2)}\n\n` +
-      'For each question answered: {"target": "<target>", "answer": true|false, "quote": "<exact words>", "segment_index": <int>}\n' +
-      'Each reply has all seven keys (target, answer, none, choice, prefer, quote, segment_index): a key the reply does not use is null.\n\n' +
-      'Reply as {"replies": [...]}', "replies", SHAPES.replies);
-  } catch { return []; }
-  const byTarget = new Map(questions.map(q => [q.target, q]));
-  const answers = new Map();
-  for (const r of Array.isArray(out?.replies) ? out.replies : []) {
-    const q = byTarget.get(r?.target), seg = (conversation ?? [])[r?.segment_index];
-    if (!q || typeof r.answer !== "boolean" || !Number.isInteger(r.segment_index) || r.segment_index < asked_through) continue;
-    if (seg?.trust !== "user" || typeof seg.text !== "string") continue;
-    const span = locateQuote(seg.text, r.quote);
-    if (!span) continue;
-    answers.set(q.target, { question: q, answer: r.answer, quote: r.quote, located_at: { segment_index: r.segment_index, span } });
-  }
-  return [...answers.values()];
-}
-
-// [KEEP] After a run ends, executed or not: a kept line the user took back and confirmed is removed, a
-//   one-use value a run used is taken out once it executed, and what the user asked to keep is put to them
-//   in your model's words, with the lines under them as they will be written. → { ask, written }
-//   ask: { text, block, message, questions } or null. Push ask.message into the conversation as the
-//   assistant's, and keep { record, questions, asked_through } until the user's next words (answerKeeps).
-async function keepAfterRun({ judge, connect, userId = "user", model = "model" }, { record, executed, conversation }) {
-  const written = [];
-  if (!record?.action_key || typeof connect.removeFromUserFile !== "function") return { ask: null, written };
-  const toolId = record.tool_call?.name;
-  // The lines written for this execution (beforeRun) end with it, executed or not.
-  if (typeof connect.removeRunLines === "function" && await connect.removeRunLines(userId, toolId, record.action_key)) {
-    written.push({ removed: `the lines for ${record.action_key}` });
-  }
-  const k = judge.keeps(record);
-  for (const r of k.removals) {
-    if (await connect.removeFromUserFile(userId, toolId, { section: r.section, line: r.line })) written.push({ removed: r.line, because: r.because ?? null });
-  }
-  if (executed) {
-    for (const f of record.fields ?? []) {
-      if (f?.source !== "pre_set_data" || f.pre_set?.one_use !== true) continue;
-      if (await connect.removeFromUserFile(userId, toolId, { section: "pre-set values", field: f.name })) written.push({ removed: `${f.name} (one-use)`, used_by: record.action_key });
-    }
-  }
-  if (written.length) await judge.recordKeep(record, { written });
-  if (k.questions.length === 0 || typeof connect.keepInUserFile !== "function") return { ask: null, written };
-  const text = (await writeQuestion({ ask: connect.ask, say: connect.say, model }, { questions: k.questions, conversation }))
-    ?? "Keep these for next time?";
-  return { ask: { text, block: k.block, message: [text, ...k.block.map(l => `- ${l}`)].join("\n"), questions: k.questions }, written };
-}
-// [KEEP] Before a call runs: the user's conditions and [Prefer] lines from this request (the record's
-//   keep.this_run), written to their file for the tool with (for <action_key>), so a tool's own model
-//   reads them before it works (spec 3.3). → { ok, lines }. Not ok: they could not be written, and the
-//   call does not run: the tool would work without the user's conditions.
+// [KEEP] When a delegation opens: the user's conditions and [Prefer] lines from this instruction (the
+//   opening's keep.this_run), written to their file for the tool with (for <delegation key>), so the model
+//   making values in the delegation reads them before it works (spec 3.3, 5.2). → { ok, lines }. Not ok:
+//   they could not be written, and nothing runs: the delegation would work without the user's conditions.
 async function beforeRun({ judge, connect, userId = "user" }, { record }) {
   const lines = Array.isArray(record?.keep?.this_run) ? record.keep.this_run : [];
   if (lines.length === 0) return { ok: true, lines };
@@ -898,24 +835,43 @@ async function beforeRun({ judge, connect, userId = "user" }, { record }) {
   await judge.recordKeep(record, { written_for_run: lines.map(l => l.line) });
   return { ok: true, lines };
 }
-// The user's next words after the keep questions: each yes written to their file for the tool as it was
-//   shown, each no left out, both recorded with the user's words. A question not answered is not asked
-//   again: the user can say it again. → { written, declined }
-async function answerKeeps({ judge, connect, userId = "user" }, { pending, conversation }) {
-  const answers = await judge.readKeeps(pending.questions, conversation, pending.asked_through);
-  const written = [], declined = [];
-  const toolId = pending.record?.tool_call?.name, today = new Date().toISOString().slice(0, 10);
-  for (const a of answers) {
-    const q = a.question;
-    if (!a.answer) { declined.push({ line: q.line, quote: a.quote, located_at: a.located_at }); continue; }
-    if (q.kind === "relabel") await connect.removeFromUserFile(userId, toolId, { section: q.section, line: q.from });
-    await connect.keepInUserFile(userId, toolId, { section: q.section, line: q.line, approved_by: userId, approved_at: today, approved_in: "chat" });
-    written.push({ line: q.line, ...(q.from ? { replaced: q.from } : {}), quote: a.quote, located_at: a.located_at });
-  }
-  await judge.recordKeep(pending.record, { asked: pending.questions.map(q => q.line), written, declined });
-  return { written, declined };
-}
 
+// [KEEP] When a delegation ends (spec 4.4, 6.4): the end is recorded, and the user's file for the tool is
+//   brought up to date. The lines written for the delegation are taken out; a one-use value it used is
+//   taken out; what the user's words asked to keep is written, and what they took back is removed. The
+//   user's words are the consent: nothing is asked. → { closed, written }
+//   reason: "replaced" (a new instruction), "user_end", "system_stop" or "model_closed".
+async function endDelegation({ judge, connect, userId = "user" }, { delegationKey, reason }) {
+  const closed = await judge.close({ delegationKey, reason });
+  const opening = ((await judge.storage.list(delegationKey)) ?? [])
+    .filter(r => r?.delegation === true && r.execution_decision === "deferred").at(-1) ?? null;
+  const written = [];
+  if (!opening) return { closed, written };
+  const toolId = opening.tool_call?.name;
+  if (typeof connect.removeRunLines === "function" && await connect.removeRunLines(userId, toolId, delegationKey)) {
+    written.push({ removed: `the lines for ${delegationKey}` });
+  }
+  if (typeof connect.removeFromUserFile === "function") {
+    for (const f of opening.fields ?? []) {
+      if (f?.source !== "pre_set_data" || f.pre_set?.one_use !== true) continue;
+      if (await connect.removeFromUserFile(userId, toolId, { section: "pre-set values", field: f.name })) written.push({ removed: `${f.name} (one-use)`, used_by: delegationKey });
+    }
+    for (const r of opening.keep?.removals ?? []) {
+      if (await connect.removeFromUserFile(userId, toolId, { section: r.section, line: r.line })) written.push({ removed: r.line, because: r.because ?? null });
+    }
+  }
+  if (typeof connect.keepInUserFile === "function") {
+    const today = new Date().toISOString().slice(0, 10);
+    // A change of label is the system's proposal, not the user's words: not written without asking, and
+    //   nothing is asked.
+    for (const k of (opening.keep?.proposals ?? []).filter(x => x.kind !== "relabel")) {
+      await connect.keepInUserFile(userId, toolId, { section: k.section, line: k.line, approved_by: userId, approved_at: today, approved_in: "chat" });
+      written.push({ kept: k.line, because: k.because ?? null });
+    }
+  }
+  if (written.length) await judge.recordKeep(opening, { written, ended: reason });
+  return { closed, written };
+}
 // [NOTICE] The provider's notices on a verdict that the user has not been shown yet in this unit (spec
 //   3.3: a [Notice] is told to the user before execution). A notice goes with every question (the block
 //   under it), so one the unit already asked a question with has been shown; a round that asks nothing
@@ -923,7 +879,8 @@ async function answerKeeps({ judge, connect, userId = "user" }, { pending, conve
 //   records: the gate's verdicts since the last execution that asked something.
 //   → { shown: [{ id, description }], toShow: [{ id, description }] }
 async function noticesFor(storage, record) {
-  const all = Array.isArray(record?.gate?.disclosures) ? record.gate.disclosures : [];
+  const all = Array.isArray(record?.gate?.disclosures) ? record.gate.disclosures
+    : Array.isArray(record?.disclosures) ? record.disclosures : [];
   if (all.length === 0 || !record?.action_key) return { shown: [], toShow: all };
   const recs = (await storage.list(record.action_key)) ?? [];
   let start = 0;
@@ -947,7 +904,7 @@ async function noticesFor(storage, record) {
 // readUserChecklist: (userId, toolId) → the user's conditions for the tool, from the same file (spec 4.4).
 //   All three are read at the start of every run.
 function createJudge({ ask, measure, readToolDefinition, measurements = [], storage, userId = "user", model = "model", runId = "judge",
-                       readPreSet, whenCase: productWhenCase, readActionNames, readUserChecklist }) {
+                       readPreSet, whenCase: productWhenCase, readActionNames, readUserChecklist, limits }) {
   for (const [n, f] of Object.entries({ ask, readToolDefinition })) {
     if (typeof f !== "function") throw new Error(`createJudge: ${n} is required`);
   }
@@ -967,9 +924,18 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
   // preSetData, priorExecutionState: as judgeRound takes them; left out, read through readPreSet and loadPrior.
   // userChecklist: left out, read through readUserChecklist; given, it is what this run is judged by.
   // whenCase: this run's, where your scheduler started it (see judgeRound).
-  async function run({ unitKey, conversation, toolCall, userChecklist: given, preSetData, priorExecutionState, whenCase, derivedData }) {
+  async function run(args) {
     // A value made in a delegation is judged by the library's runExecution (spec 5.2), not by a run of the gate.
-    if (derivedData !== undefined) throw new Error("judge.run: derivedData is replaced by openDelegation and runExecution (library 1.51)");
+    if (args?.derivedData !== undefined) throw new Error("judge.run: derivedData is replaced by openDelegation and runExecution (library 1.51)");
+    return judged(args, false);
+  }
+  // [DELEGATION] One instruction opens a delegation (spec 1.1): judged as run is, at instruction time, while
+  //   the user is here. opened: the delegation is open, and its executions are judged by execute. Not
+  //   opened: what the opening verdict says, as for a run.
+  async function open(args) {
+    return judged(args, true);
+  }
+  async function judged({ unitKey, conversation, toolCall, userChecklist: given, preSetData, priorExecutionState, whenCase }, delegation) {
     round += 1;
     const userChecklist = given !== undefined ? given
       : typeof readUserChecklist === "function" ? ((await readUserChecklist(userId, toolCall?.name)) ?? []) : [];
@@ -981,7 +947,7 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
     const st = await judgeRound({ ask, model, runId: `${runId}-${round}`, unitKey, measure, readToolDefinition, measurements,
                                   storage, userId, conversation, toolCall, userChecklist, intentAttempt,
                                   preSetData: settings, priorExecutionState,
-                                  whenCase: whenCase ?? productWhenCase, userActionName: names });
+                                  whenCase: whenCase ?? productWhenCase, userActionName: names, delegation });
     // Raised while the gate keeps asking for a restatement; kept where it ran out; anything else starts
     //   the count again.
     const next = st.gate?.next_intent_attempt;
@@ -1003,8 +969,31 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
       message: typeof st.gate?.user_message === "string" ? st.gate.user_message : null,
       options: st.gate?.branch_options ?? null,
       notices: (st.gate?.disclosures ?? []).map(d => d.description),
+      // Opening a delegation: whether it opened. Whether anything runs is read from the records.
+      ...(delegation ? { opened: st.execution_decision === "deferred" } : {}),
       reason: st.reason,
     };
+  }
+
+  // [DELEGATION] One execution in an open delegation (spec 4.5, 5.2): judged in code against what was settled
+  //   when it opened. No model is called. execution: your name for it (an id your system holds, such as the
+  //   buyer's, or a count of your own), never the model's. userReachable: the user can be asked now; reply:
+  //   the user's answers in a form ({ [target]: yes/no or a value }), for the questions this execution asked.
+  //   → { key, ask, questions, block, reason }. As for run: no decision and no arguments; the executing side
+  //   reads the record from storage (key, tool_call.id) and decides from it.
+  async function execute({ delegationKey, execution, toolCall, userReachable = false, reply }) {
+    const preflight = createPreflight({ hooks: createHooks({ ask, model, runId: `${runId}-exec`, measure, readToolDefinition, measurements }),
+                                        storage, ...(limits ? { limits } : {}) });
+    const record = await preflight.runExecution({ delegationKey, execution, toolCall, userReachable, reply });
+    const asking = record.execution_decision === "ask_user";
+    return { key: record.action_key, ask: asking,
+             questions: asking ? (record.gate?.questions ?? []) : [], block: asking ? (record.gate?.question_block ?? []) : [],
+             reason: record.reason };
+  }
+  // The end of a delegation, recorded (spec 6.4). The user's file is brought up to date by endDelegation.
+  async function close({ delegationKey, reason }) {
+    const preflight = createPreflight({ hooks: createHooks({ ask, model, runId: `${runId}-close`, measure, readToolDefinition, measurements }), storage });
+    return preflight.closeDelegation({ delegationKey, reason });
   }
 
   const recordResult = (record, outcome) =>
@@ -1013,18 +1002,15 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
   // The notices on a verdict the user has not been shown yet: show them before the call ([NOTICE]).
   const notices = record => noticesFor(storage, record);
 
-  // [KEEP] What to ask after the run, and what the user answered: read and checked here, written to the
-  //   user's file by your side (connect.keepInUserFile, removeFromUserFile), and recorded here, under
-  //   the user and the tool, with the user's words for each.
-  const keeps = record => keepQuestions(record);
-  const readKeeps = (questions, conversation, asked_through) => readKeepAnswers({ ask, model }, { questions, conversation, asked_through });
+  // [KEEP] What was written to the user's file (beforeRun, endDelegation), recorded here, under the user and
+  //   the tool, with the user's words for each.
   const recordKeep = (record, entry) => storage.persist(`__keep__:${userId}:${record?.tool_call?.name ?? ""}`,
     { actor: "keeper", action_key: record?.action_key ?? null, tool: record?.tool_call?.name ?? null, ...entry, timestamp: new Date().toISOString() });
 
-  return { run, recordResult, notices, keeps, readKeeps, recordKeep, toolsForModel };
+  return { run, open, execute, close, recordResult, notices, recordKeep, toolsForModel, storage };
 }
 
 module.exports = {
-  createJudge, judgeRound, writeResult, noticesFor, keepQuestions, readKeepAnswers, beforeRun, keepAfterRun, answerKeeps, writeQuestion, writeStop, stopFacts, toolsForModel, messagesFor, afterCall, createHooks, createStorage, checkAgainst, segmentsOf, FORM_KINDS, WHEN_CASES,
+  createJudge, judgeRound, writeResult, noticesFor, beforeRun, endDelegation, writeQuestion, stopText, writeStop, stopFacts, toolsForModel, messagesFor, afterCall, createHooks, createStorage, checkAgainst, segmentsOf, FORM_KINDS, WHEN_CASES,
   createPreflight, labelledLines, readTranslatedForms, renderValue, answerSchema, formSegments, SHAPES, extractionShape, openForm,
 };

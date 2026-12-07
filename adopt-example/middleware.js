@@ -7,15 +7,22 @@
  * is caught in wrapToolCall, judged by judge-only.js, and paused with interrupt() when the user has to
  * answer. The call waits there for the answer, so the model does not have to call again after it.
  *
- *   ask       interrupt({ type: "preflight_question", message, block, questions, notices, … },
- *                       { responseSchema: answerSchema(questions) }), then judged again with the answer
+ * One message of the user opens one delegation for each tool it calls (spec 1.1):
+ *   open      the first call of the tool after the message: judged at instruction time, asking the user
+ *             what it has to (interrupt). The notices are told then, and the user's lines for it written.
+ *   execute   that call, and every later call of the tool until the user's next message: judged in code
+ *             against what was settled when it opened. No model is called. A question then is asked in a
+ *             form: words typed are not read.
+ *   end       the user's next message: the delegation ends (replaced), and the user's file is brought up
+ *             to date (endDelegation).
+ *
  *   ready     the tool runs with the record's call_arguments, not the model's arguments (spec 3.5)
- *   not ready the user is told why (writeStop), as the call's result with status "error"
+ *   not ready the user is told why, as the call's result with status "error"
  *   either    the result starts with what the user was asked and answered in the call (withExchange)
  *
  * Resume with Command({ resume }): the form's answers ({ "value:time": true }), MCP elicitation's
- * { action, content }, or words typed ({ typed: "yes" }). Declined, cancelled or empty: no answer. The
- * call ends without running, and the question stays open: the next call is asked it again.
+ * { action, content }, or words typed ({ typed: "yes" }, when the delegation opens). Declined, cancelled
+ * or empty: no answer. The call ends without running.
  *
  * The agent needs a checkpointer: interrupt() does not run without one.
  */
@@ -24,7 +31,7 @@ const { createMiddleware, ToolMessage, HumanMessage, AIMessage, tool } = require
 const { interrupt, Command } = require("@langchain/langgraph");
 const { withLangGraph } = require("@langchain/langgraph/zod");
 const { z } = require("zod");
-const { createJudge, writeQuestion, writeStop, answerSchema, afterCall, messagesFor, toolsForModel, beforeRun, keepAfterRun, answerKeeps } = require("./judge-only");
+const { createJudge, writeQuestion, writeStop, answerSchema, afterCall, messagesFor, toolsForModel, beforeRun, endDelegation, stopFacts, stopText } = require("./judge-only");
 const { whyNotReady, systemPrompt } = require("./judge-only-example");   // the executing side's own reading of the record
 const defaultConnect = require("./connect");
 
@@ -68,11 +75,10 @@ function segmentsFor(messages, calls, labelMessage) {
 const NOT_ANSWERED = "Not run, and nothing has been sent: the user did not answer. The question stays open; " +
   "if the user still wants this, call the tool again and the system asks again. The user was shown:";
 const NOT_RUN = "Not run. The user was told:";
-// [KEEP] After the run, the user is asked whether to keep what they asked to keep. The app shows the
-//   question (preflightLast.keep.message) as it is; the model is told it was asked, so it does not ask again.
-const KEEP_ASKED = "The user is also being asked, by the system, whether to keep these for next time:";
 const RAN_WITH = "Note: the system ran this call with the values the user confirmed, not the arguments in your " +
   "message. Do not issue your original call again. Executed:";
+// At an execution no model is called (spec 3.3, 4.5): the question is the gate's list as code wrote it.
+const ASK_AT_EXECUTION = "Before this can run, please answer:";
 
 // What the user was asked and answered inside a call, put before the call's result. The agent's model does
 //   not see these otherwise: a real model (Opus 5.5), told only "Executed: …", told the seller "You didn't
@@ -94,27 +100,56 @@ function withExchange(message, mine) {
     additional_kwargs: { ...(message.additional_kwargs ?? {}), preflight_result: result } });
 }
 
+// The delegations open in a conversation, one for each tool: { [tool]: { key, turn, n, told } }. turn: the
+//   user's message that opened it (how many messages of the user there were). n: how many executions were
+//   named in it. A tool set to null is no longer open.
+function mergeDelegations(kept, update) {
+  const out = { ...(kept ?? {}) };
+  for (const [tool, d] of Object.entries(update ?? {})) {
+    if (d === null) delete out[tool];
+    else out[tool] = out[tool]?.key === d.key ? { ...d, n: Math.max(d.n ?? 0, out[tool].n ?? 0) } : d;
+  }
+  return out;
+}
+
 // gated(name): which tools are judged. All of them, unless you say otherwise.
 // userChecklist: left out, the user's conditions for each tool are read from their file
 //   (connect.readUserChecklist, users/<tool id>.md, spec 4.4). Given here, or per run in the run's context
 //   (invoke(input, { configurable, context: { userChecklist } })), it is what the run is judged by instead.
 // whenCase: a run your scheduler starts at its trigger says so in its context: context: { whenCase: "immediate" }.
+//
+// [DELEGATION] One message of the user opens one delegation for each tool it calls (spec 1.1): the first call
+//   of the tool after the message opens it, at instruction time, asking the user what it has to. Every call
+//   of that tool until the user's next message is an execution in it, judged in code against what was
+//   settled when it opened (no model is called). The user's next message ends it (replaced): the lines
+//   written for it are taken out, a one-use value it used is taken out, and what the user's words asked to
+//   keep or take back is written to their file (spec 4.4: the words are the consent).
+//   Each execution is named by a count of this middleware's own (call-1, call-2, …). In your system, name
+//   it by an id your system already holds (the buyer's, the turn of a call), never by the model.
 function preflightMiddleware({ connect = defaultConnect, userId = "user", gated = () => true, userChecklist,
-                               labelMessage = userSegments } = {}) {
+                               labelMessage = userSegments, limits } = {}) {
   const model = connect.MODEL_NAME ?? "model";
   const store = connect.store;
   const steps = connect.steps ?? connect.store;   // where the judging steps are kept (connect.js steps)
   const judge = createJudge({
     ask: connect.ask, measure: connect.measure, readToolDefinition: connect.readToolDefinition,
     measurements: Object.keys(connect.MEASUREMENTS ?? {}), storage: store, userId, model, readPreSet: connect.readPreSet,
-    whenCase: connect.WHEN_CASE, readActionNames: connect.readActionNames, readUserChecklist: connect.readUserChecklist,
+    whenCase: connect.WHEN_CASE, readActionNames: connect.readActionNames, readUserChecklist: connect.readUserChecklist, limits,
   });
+  // The executions named in each delegation, counted here (calls made side by side are named apart).
+  const named = new Map();
+  const nextName = d => {
+    const n = Math.max(named.get(d.key) ?? 0, d.n ?? 0) + 1;
+    named.set(d.key, n);
+    return `call-${n}`;
+  };
 
   async function askUser(conversation, r) {
     const words = (await writeQuestion({ ask: connect.ask, say: connect.say, model }, { questions: r.questions, conversation }))
       ?? "Before this can run, please answer:";
     return { text: words, block: r.block, message: [words, ...r.block.map(l => `- ${l}`)].join("\n") };
   }
+  const turnOf = messages => (messages ?? []).filter(m => HumanMessage.isInstance(m)).length;
 
   return createMiddleware({
     name: "PreflightMiddleware",
@@ -122,7 +157,8 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
     // preflightLast: how the latest judged call ended, for the app (tests/adopt/demo-agent.js reports it). n counts them.
     // preflightResults: how each judged call ended, by tool call id: the app reads those of the model's
     //   last message, one for each call it made.
-    // Calls the model makes in one message run side by side, and each writes both in the same step: they
+    // preflightDelegations: the delegations open in this conversation (mergeDelegations).
+    // Calls the model makes in one message run side by side, and each writes these in the same step: they
     //   are merged, by call id, and the last one to end is kept. Without that, LangGraph refuses the
     //   step after the tools have run, and their results never reach the conversation.
     stateSchema: z.object({
@@ -132,27 +168,29 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
                                    { reducer: { fn: (kept, update) => (update === undefined ? kept : update) } }),
       preflightResults: withLangGraph(z.record(z.string(), z.any()).default({}),
                                       { reducer: { fn: (kept, update) => ({ ...(kept ?? {}), ...(update ?? {}) }) } }),
-      // preflightKeep: what the user was asked to keep after a run, until their next message: { record,
-      //   questions, message, asked_after } (asked_after: how many messages there were before it). null once read.
-      preflightKeep: withLangGraph(z.any().optional(),
-                                   { reducer: { fn: (kept, update) => (update === undefined ? kept : update) } }),
+      preflightDelegations: withLangGraph(z.record(z.string(), z.any()).default({}), { reducer: { fn: mergeDelegations } }),
     }),
-    // [KEEP] The user's next message, read for the keep questions before the model sees it: each yes
-    //   written to their file for the tool as it was shown (spec 4.4).
+    // [DELEGATION] The user's new message ends the delegations its earlier messages opened (replaced).
     beforeAgent: async state => {
-      const pending = state?.preflightKeep;
-      if (!pending || !Array.isArray(pending.questions)) return undefined;
-      const later = (state.messages ?? []).map((m, i) => [m, i]).filter(([m, i]) => i >= pending.asked_after && HumanMessage.isInstance(m));
-      if (later.length === 0) return undefined;
-      const conversation = [{ trust: "assistant", text: pending.message }, ...later.flatMap(([m, i]) => labelMessage(m, i))];
-      const kept = await answerKeeps({ judge, connect, userId }, { pending: { ...pending, asked_through: 1 }, conversation });
-      return { preflightKeep: null, preflightLast: { ...(state.preflightLast ?? {}), kept } };
+      const turn = turnOf(state?.messages);
+      const open = Object.entries(state?.preflightDelegations ?? {}).filter(([, d]) => d && d.turn < turn);
+      if (open.length === 0) return undefined;
+      const ended = [];
+      for (const [tool, d] of open) {
+        const { closed, written } = await endDelegation({ judge, connect, userId }, { delegationKey: d.key, reason: "replaced" });
+        ended.push({ tool, key: d.key, executions: closed?.executions ?? null, written });
+      }
+      return { preflightDelegations: Object.fromEntries(open.map(([tool]) => [tool, null])),
+               preflightLast: { ...(state.preflightLast ?? {}), ended } };
     },
     wrapToolCall: async (request, handler) => {
       const { toolCall } = request;
       if (!gated(toolCall.name)) return handler(request);
       if (toolCall.id == null) throw new Error(`Tool call \`${toolCall.name}\` has no ID, so its result can't be matched to it.`);
-      const unitKey = request.runtime?.configurable?.thread_id ?? "thread";
+      const thread = request.runtime?.configurable?.thread_id ?? "thread";
+      const turn = turnOf(request.state?.messages);
+      // One message of the user, one delegation for each tool (spec 1.1): keyed by the conversation and the message.
+      const unitKey = `${thread}:${turn}`;
       const calls = request.state?.preflightCalls ?? {};
       const base = segmentsFor(request.state?.messages, calls, labelMessage);
       const call = { name: toolCall.name, arguments: toolCall.args ?? null, id: toolCall.id };
@@ -161,16 +199,6 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       const ended = outcome => ({ preflightCalls: { ...calls, [toolCall.id]: mine }, preflightLast: { ...last, ...outcome },
                                   preflightResults: { [toolCall.id]: { ...last, ...outcome } } });
       const done = (message, outcome, extra = {}) => new Command({ update: { messages: [withExchange(message, mine)], ...ended(outcome), ...extra } });
-      // [KEEP] After the run: removals done, and what the user asked to keep asked, the lines as they will
-      //   be written. Asked after the tool message and the model's reply: two messages after these.
-      const keepAsk = async (record, executed) => {
-        const { ask, written } = await keepAfterRun({ judge, connect, userId, model },
-          { record, executed, conversation: [...base, ...mine] });
-        if (!ask) return { note: "", outcome: written.length ? { written } : {}, state: {} };
-        return { note: `\n\n${KEEP_ASKED}\n${ask.block.map(l => `- ${l}`).join("\n")}`,
-          outcome: { keep: { text: ask.text, block: ask.block, message: ask.message }, ...(written.length ? { written } : {}) },
-          state: { preflightKeep: { record, questions: ask.questions, message: ask.message, asked_after: (request.state?.messages?.length ?? 0) + 1 } } };
-      };
       const reply = (content, status) => new ToolMessage({ content, name: toolCall.name, tool_call_id: toolCall.id, status });
 
       // LangGraph runs this node again from the top when it resumes. Each judging step is kept, in order,
@@ -178,103 +206,140 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       //   again, and no record is written twice. The answers come back in the same order.
       const stepsKey = `preflight-steps:${unitKey}:${toolCall.id}`;
       const kept = await steps.list(stepsKey);
-      let r;
-      for (let k = 0; ; k++) {
-        let step = kept[k];
-        if (!step) {
-          const conversation = [...base, ...mine];
-          const judged = await judge.run({ unitKey, conversation, toolCall: call,
-                                           userChecklist: request.runtime?.context?.userChecklist ?? userChecklist,
-                                           whenCase: request.runtime?.context?.whenCase });
-          const question = judged.questions.length > 0 ? await askUser(conversation, judged)
-            // The gate could not tell what is wanted, or which tool: its own words, to be answered in words.
-            : judged.ask && judged.message ? { text: judged.message, block: [], message: judged.message, options: judged.options ?? null }
-            : null;
-          step = { k, r: judged, question };
-          await steps.persist(stepsKey, step);
+      let k = 0;
+      const step = async make => {
+        let s = kept[k];
+        if (!s) { s = { k, ...(await make()) }; await steps.persist(stepsKey, s); }
+        k += 1;
+        return s;
+      };
+      // The latest verdict for this call under a key (tool_call.id): another call shares the key.
+      const verdictFor = async key => (key ? (await store.list(key))
+        .filter(x => x && "execution_decision" in x && x.tool_call?.id === toolCall.id).at(-1) ?? null : null);
+      // The call ends without running. That is the executing side's decision, recorded as its own (spec 6.4).
+      const notRun = async (record, why, { stop, extra = {}, state = {} } = {}) => {
+        if (record?.action_key) await judge.recordResult(record, { executed: false, why, ...extra });
+        return done(reply(`${NOT_RUN}\n${stop.message}`, "error"),
+          { status: "not_executed", decision: record?.execution_decision ?? null, reason: record?.reason ?? null, why,
+            stop: { message: stop.message, facts: stop.facts ?? null } }, state);
+      };
+      const notAnswered = async (record, answer, message, state = {}) => {
+        const why = `the user did not answer the question (${typeof answer?.action === "string" ? answer.action : "no answer"})`;
+        if (record?.action_key) await judge.recordResult(record, { executed: false, why });
+        return done(reply(`${NOT_ANSWERED}\n${message}`, "error"),
+          { status: "cancelled", decision: record?.execution_decision ?? null, reason: record?.reason ?? null, why }, state);
+      };
+
+      // 1. The delegation of this message for this tool: opened by its first call, at instruction time.
+      const held = request.state?.preflightDelegations?.[toolCall.name];
+      let delegation = held && held.turn === turn ? held : null;
+      if (!delegation) {
+        let r;
+        for (;;) {
+          const s = await step(async () => {
+            const conversation = [...base, ...mine];
+            const judged = await judge.open({ unitKey, conversation, toolCall: call,
+                                              userChecklist: request.runtime?.context?.userChecklist ?? userChecklist,
+                                              whenCase: request.runtime?.context?.whenCase });
+            const question = judged.questions.length > 0 ? await askUser(conversation, judged)
+              // The gate could not tell what is wanted, or which tool: its own words, to be answered in words.
+              : judged.ask && judged.message ? { text: judged.message, block: [], message: judged.message, options: judged.options ?? null }
+              : null;
+            return { phase: "open", r: judged, question };
+          });
+          r = s.r;
+          const q = s.question;
+          if (!q) break;
+          mine.push(afterCall(call, "waiting", q.message, r.settled));
+          const answer = interrupt({
+            type: "preflight_question", tool_call_id: toolCall.id, name: toolCall.name, record_key: r.key,
+            message: q.message, text: q.text, block: q.block, questions: r.questions, notices: r.notices,
+            ...(q.options ? { options: q.options } : {}),
+          }, r.questions.length > 0 ? { responseSchema: answerSchema(r.questions) } : undefined);
+          const segments = answer && typeof answer === "object" && typeof answer.typed === "string"
+            ? connect.labelInput({ typed: answer.typed }) : connect.labelInput({ form: answer });
+          if (segments.length === 0) return notAnswered(await verdictFor(r.key), answer, q.message);
+          mine.push(...segments);
         }
-        r = step.r;
-        const q = step.question;
-        if (!q) break;
-        mine.push(afterCall(call, "waiting", q.message, r.settled));
-        const answer = interrupt({
-          type: "preflight_question", tool_call_id: toolCall.id, name: toolCall.name, record_key: r.key,
-          message: q.message, text: q.text, block: q.block, questions: r.questions, notices: r.notices,
-          ...(q.options ? { options: q.options } : {}),
-        }, r.questions.length > 0 ? { responseSchema: answerSchema(r.questions) } : undefined);
-        const segments = answer && typeof answer === "object" && typeof answer.typed === "string"
-          ? connect.labelInput({ typed: answer.typed }) : connect.labelInput({ form: answer });
-        if (segments.length === 0) {
-          // Not answered: the call ends without running. That is the executing side's decision, recorded as
-          //   its own (spec 6.4), on the verdict that waited for the answer.
-          const waited = r.key ? (await store.list(r.key))
-            .filter(x => x && "execution_decision" in x && x.tool_call?.id === toolCall.id).at(-1) ?? null : null;
-          const why = `the user did not answer the question (${typeof answer?.action === "string" ? answer.action : "no answer"})`;
-          if (waited?.action_key) await judge.recordResult(waited, { executed: false, why });
-          return done(reply(`${NOT_ANSWERED}\n${q.message}`, "error"),
-            { status: "cancelled", decision: waited?.execution_decision ?? null, reason: waited?.reason ?? null, why });
+        const opening = await verdictFor(r.key);
+        if (!r.opened) {
+          const stop = r.message ? { message: r.message, facts: null }
+            : await writeStop({ ask: connect.ask, say: connect.say, model }, { record: opening, conversation: [...base, ...mine] });
+          return notRun(opening, whyNotReady(opening, toolCall.name) ?? "the delegation was not opened", { stop });
         }
-        mine.push(...segments);
+        // Opened. The provider's notices are told now, while the user is here (spec 3.3): those not shown
+        //   with a question. The user's lines for the delegation are written before anything runs in it.
+        const notice = await judge.notices(opening);
+        const told = notice.shown.map(d => ({ id: d.id, description: d.description, when: "with_question" }));
+        if (notice.toShow.length > 0) {
+          if (typeof connect.notify !== "function") {
+            await endDelegation({ judge, connect, userId }, { delegationKey: r.key, reason: "system_stop" });
+            return notRun(opening, "a notice could not be shown to the user: connect.notify is not connected",
+              { stop: { message: "A notice could not be shown to you, so nothing was done.", facts: null }, extra: { told } });
+          }
+          await connect.notify(notice.toShow.map(d => d.description));
+          told.push(...notice.toShow.map(d => ({ id: d.id, description: d.description, when: "delegation_opened" })));
+        }
+        const forRun = await beforeRun({ judge, connect, userId }, { record: opening });
+        if (!forRun.ok) {
+          await endDelegation({ judge, connect, userId }, { delegationKey: r.key, reason: "system_stop" });
+          return notRun(opening, forRun.why, { stop: { message: "Your conditions could not be kept for this, so nothing was done.", facts: null }, extra: { told } });
+        }
+        delegation = { key: r.key, turn, n: 0, told };
       }
 
-      // Nothing to ask. The executing side decides from the record this step wrote (spec 3.5): the latest
-      //   verdict for this call (tool_call.id). Another call of the same tool in this conversation shares
-      //   the key; its verdict is not this call's.
-      const record = r.key ? (await store.list(r.key))
-        .filter(x => x && "execution_decision" in x && x.tool_call?.id === toolCall.id).at(-1) ?? null : null;
-      const notRun = async (why, extra = {}) => {
-        const stop = r.message ? { message: r.message, facts: null }
-          : await writeStop({ ask: connect.ask, say: connect.say, model }, { record, conversation: [...base, ...mine] });
-        if (record?.action_key) await judge.recordResult(record, { executed: false, why, ...extra });
-        const k = await keepAsk(record, false);
-        return done(reply(`${NOT_RUN}\n${stop.message}${k.note}`, "error"),
-          { status: "not_executed", decision: record?.execution_decision ?? null, reason: record?.reason ?? r.reason ?? null, why,
-            stop: { message: stop.message, facts: stop.facts ?? null }, ...k.outcome }, k.state);
-      };
-      const why = whyNotReady(record, toolCall.name);
-      if (why !== null) return notRun(why);
-      // The provider's notices, told before the tool runs (spec 3.3): those not shown with a question.
-      const notice = await judge.notices(record);
-      const told = notice.shown.map(d => ({ id: d.id, description: d.description, when: "with_question" }));
-      if (notice.toShow.length > 0) {
-        if (typeof connect.notify !== "function") return notRun("a notice could not be shown to the user before the call: connect.notify is not connected", { told });
-        await connect.notify(notice.toShow.map(d => d.description));
-        told.push(...notice.toShow.map(d => ({ id: d.id, description: d.description, when: "before_call" })));
+      // 2. One execution in it: judged in code, against what was settled when it opened.
+      const { name } = await step(async () => ({ phase: "name", name: nextName(delegation) }));
+      const opened = { [toolCall.name]: { ...delegation, n: Math.max(delegation.n ?? 0, Number(name.slice(5)) || 0) } };
+      let answers, e;
+      for (;;) {
+        const s = await step(async () => ({ phase: "execute",
+          e: await judge.execute({ delegationKey: delegation.key, execution: name, toolCall: call, userReachable: true, reply: answers }) }));
+        e = s.e;
+        if (!e.ask) break;
+        // Asked in a form: at an execution no model reads the user's words, so words typed are not an answer.
+        const message = [ASK_AT_EXECUTION, ...e.block.map(l => `- ${l}`)].join("\n");
+        mine.push(afterCall(call, "waiting", message));
+        const answer = interrupt({ type: "preflight_question", tool_call_id: toolCall.id, name: toolCall.name, record_key: e.key,
+          message, text: ASK_AT_EXECUTION, block: e.block, questions: e.questions, notices: [] }, { responseSchema: answerSchema(e.questions) });
+        const form = answer && typeof answer === "object" && typeof answer.action === "string"
+          ? (answer.action === "accept" ? answer.content : null)
+          : answer && typeof answer === "object" && typeof answer.typed !== "string" ? answer : null;
+        if (!form || typeof form !== "object" || Object.keys(form).length === 0) {
+          return notAnswered(await verdictFor(e.key), answer, message, { preflightDelegations: opened });
+        }
+        mine.push(...connect.labelInput({ form }));
+        answers = form;
       }
-      // The user's conditions and [Prefer] lines from this request, written for this execution before it
-      //   runs, so a tool's own model can read them (spec 3.3). Not written, not run.
-      const forRun = await beforeRun({ judge, connect, userId }, { record });
-      if (!forRun.ok) return notRun(forRun.why, { told });
-      const endRun = async () => { if (typeof connect.removeRunLines === "function") await connect.removeRunLines(userId, record.tool_call.name, record.action_key); };
+      // The executing side decides from the record as it was kept, never from what judging returned (spec 3.5).
+      const record = await verdictFor(e.key);
+      const why = whyNotReady(record, toolCall.name);
+      if (why !== null) return notRun(record, why, { stop: { message: record ? stopText(record) : "This was not carried out.", facts: record ? stopFacts(record) : null },
+                                                      state: { preflightDelegations: opened } });
       const args = record.call_arguments;
       let result;
       try { result = await handler({ ...request, toolCall: { ...toolCall, args } }); }
       // A call that fails is reported, not retried. A tool may say what kind of failure it was (e.kind:
       //   "tool_error", "input_required"); anything else is the call itself failing.
-      catch (e) {
-        const error = String(e?.message ?? e);
-        await judge.recordResult(record, { ok: false, error, told });
-        await endRun();
+      catch (err) {
+        const error = String(err?.message ?? err);
+        await judge.recordResult(record, { ok: false, error, told: delegation.told ?? [] });
         return done(reply(`The call failed: ${error}`, "error"),
-          { status: typeof e?.kind === "string" ? e.kind : "call_failed", decision: record.execution_decision, reason: record.reason ?? null,
-            callError: error, ...(e?.serverRequests ? { serverRequests: e.serverRequests } : {}) });
+          { status: typeof err?.kind === "string" ? err.kind : "call_failed", decision: record.execution_decision, reason: record.reason ?? null,
+            callError: error, ...(err?.serverRequests ? { serverRequests: err.serverRequests } : {}) }, { preflightDelegations: opened });
       }
       const message = ToolMessage.isInstance(result) ? result
         : (result?.update?.messages ?? []).find(m => ToolMessage.isInstance(m) && m.tool_call_id === toolCall.id);
       const failedCall = message?.status === "error";
-      if (failedCall) await judge.recordResult(record, { ok: false, error: textOf(message) || "the tool reported an error", told });
-      else await judge.recordResult(record, { ok: true, told });
-      if (failedCall) await endRun();
-      const k = failedCall ? { note: "", outcome: {}, state: {} } : await keepAsk(record, true);
-      const outcome = { decision: record.execution_decision, reason: record.reason ?? null,
-        ...(failedCall ? { status: "tool_error", callError: textOf(message) || "the tool reported an error" } : { status: "executed", executedWith: args, told }),
-        ...k.outcome };
+      if (failedCall) await judge.recordResult(record, { ok: false, error: textOf(message) || "the tool reported an error", told: delegation.told ?? [] });
+      else await judge.recordResult(record, { ok: true, told: delegation.told ?? [] });
+      const outcome = { decision: record.execution_decision, reason: record.reason ?? null, delegation: delegation.key, execution: name,
+        ...(failedCall ? { status: "tool_error", callError: textOf(message) || "the tool reported an error" } : { status: "executed", executedWith: args, told: delegation.told ?? [] }) };
       const sameArgs = JSON.stringify(args) === JSON.stringify(toolCall.args ?? null);
-      const ranWith = !message || sameArgs ? message
+      const shown = !message || sameArgs ? message
         : new ToolMessage({ ...message, content: `${RAN_WITH} ${toolCall.name} with arguments ${JSON.stringify(args)}.\n\nTool response:\n${textOf(message)}` });
-      const shown = ranWith && k.note ? new ToolMessage({ ...ranWith, content: `${textOf(ranWith)}${k.note}` }) : ranWith;
-      if (ToolMessage.isInstance(result)) return done(shown, outcome, k.state);
-      return new Command({ ...result, update: { ...result.update, ...ended(outcome), ...k.state,
+      if (ToolMessage.isInstance(result)) return done(shown, outcome, { preflightDelegations: opened });
+      return new Command({ ...result, update: { ...result.update, ...ended(outcome), preflightDelegations: opened,
         messages: (result.update?.messages ?? []).map(m => (m === message ? withExchange(shown, mine) : m)) } });
     },
   });
