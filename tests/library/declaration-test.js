@@ -1,339 +1,399 @@
 "use strict";
 
 /**
- * What the provider has to declare — each declaration put in, then taken out.
+ * One delegation, many executions (spec 1.1, 4.4, 4.5, 5.2, 6.4).
  *
- *   node declaration-test.js
+ *   node delegation-test.js
  *
- * No API calls, no model, and no MCP server. Wiring a real server up to see what a declaration does
- * is the slow way to find out, and in a test environment it is mostly not available. Everything the
- * provider declares is just an object handed to the gate, so this file declares it directly, and
- * then declares it wrongly, or not at all, and prints what changed.
+ * No API calls. A seller tells the agent once: "answer the buyers of LST-2291, never below 90, never
+ * mention my address". That is one delegation. Each offer the agent then sends to a buyer is an execution
+ * unit, judged at trigger time against what was settled when the delegation was opened.
  *
- * WHY THIS FILE IS SHAPED AS A LIST. The other suites here are organized by machinery: one for the
- * value sources, one for the conditions. That is the wrong shape for the person who has to adopt
- * this, because it does not answer their actual question — what do I have to declare, and what
- * happens if I don't. Spec 2.8 names this as a failure of its own: rules spread across prompts,
- * wrapper branches and undocumented habit, where nobody can list what is in force or say why any of
- * it is the way it is. A test suite in that shape repeats the problem it describes.
+ *   openDelegation(input)                           instruction time: the gate as today, the user is here
+ *   runExecution({ delegationKey, execution, toolCall, userReachable?, reply? })
+ *                                                   trigger time: code only, no model hook is called. The
+ *                                                   user is asked only when the adopting system says the user
+ *                                                   can be reached; a reply comes as a form ({ item id: yes/no })
+ *   closeDelegation({ delegationKey, reason })      the end, recorded even with no execution. reason: user_end,
+ *                                                   system_stop, model_closed, replaced
  *
- * So every row below is a PAIR. The declaration is present, and then it is absent, and the two
- * outcomes sit next to each other with one line saying why the difference matters. Read the output
- * top to bottom and it is the inventory: the things a provider decides, and the cost of each.
+ * The execution's key is the delegation's key and the execution's name (given by the adopting system,
+ * never by the model). The tool call's arguments for the fields settled at execution are derived_data,
+ * located at the delegation and the execution.
  *
- * The control rows — the ones where nothing is declared and the call goes through — are the point,
- * not filler. A gate that blocks everything proves nothing. What has to be visible is that the
- * difference came from the declaration and not from the model.
+ *   1. opening: values the user gave are settled now, fields settled at execution wait for the trigger
+ *   2. sources: derived_data, located, and no model hook at trigger time
+ *   3. executions are kept apart: one ending, holding or asking does not touch another
+ *   4. why an execution does not run: unmet, no user to ask, system state, attempts, closed
+ *   5. a field no line binds (3.3: no range, nothing made in the delegation confirms it)
+ *   6. the end, the rules changing, and what was told when
+ *   7. asking at trigger time, and how long an answer is waited for
  *
- * Two halves, matching spec 4.2: the provider's VALUES are the input schema, and the provider's
- * CONDITIONS are a declaration of their own. The user's half is in value-source-test.js (one value
- * moved between the sources) and gate-test.js case 7. A closing summary prints the whole
- * inventory with where each line is covered.
+ * Ceilings and the waiting time have defaults (3 attempts per execution, 10 failed attempts per delegation,
+ * 5 minutes); the adopting system may change them.
  */
 
-const { createPreflight } = require("../../execution-state-preflight");
-const { withPorts } = require("./ports");
+const { createPreflight, stopFacts, defaultHooks } = require("../../execution-state-preflight");
 const { locatedActionName } = require("./c2-stub");
+const { withPorts } = require("./ports");
 
 let failures = 0;
-const SEEN = new Set();
-
-function row(label, got, want, why) {
-  const ok = String(got) === String(want);
+function check(label, got, want) {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
   if (!ok) failures += 1;
-  console.log(`  ${ok ? " " : "✗"} ${label.padEnd(38)} ${String(got).padEnd(20)}${why ? `← ${why}` : ""}`);
-  if (!ok) console.log(`      want=${want}`);
+  console.log(`${ok ? "ok  " : "FAIL"}  ${label.padEnd(72)} got=${JSON.stringify(got)}${ok ? "" : `  want=${JSON.stringify(want)}`}`);
 }
-function heading(t) { console.log(`\n${t}`); SEEN.add(t); }
+const heading = t => console.log(`\n--- ${t} ---`);
+// A test that cannot reach its check because the API is not there is a failure, not a crash.
+async function attempt(label, fn) {
+  try { await fn(); } catch (e) { failures += 1; console.log(`FAIL  ${label.padEnd(72)} threw: ${e?.message ?? e}`); }
+}
 
-// ── One scenario throughout: pay a supplier. Only the declarations change. ────────
-const AMOUNT = 4200;
-const ACCOUNT = "DE89-3704";
+const SCHEMA = {
+  type: "object",
+  properties: {
+    listing_id: { type: "string" },
+    price: { type: "number", "x-settled-at-execution": true },
+    message: { type: "string", "x-settled-at-execution": true },
+    note: { type: "string", "x-settled-at-execution": true },
+  },
+  required: ["listing_id", "price", "message"],
+};
+const TOOL = { name: "send_offer", description: "Send an offer to a buyer.", inputSchema: SCHEMA };
 
-// The type a property declares, checked on one value: what the adopting system's validator does here.
-const typeError = (v, s) =>
-  (s?.type === "number" && typeof v !== "number") ? `expected number, got ${typeof v}`
-  : (s?.type === "string" && typeof v !== "string") ? `expected string, got ${typeof v}` : null;
+const TEXT = "Answer the buyers of LST-2291. Never below 90. Never mention my address.";
+const SAID = [{ trust: "user", text: TEXT }];
+const at = (text, word) => ({ value: word, segment_index: 0, span: [text.indexOf(word), text.indexOf(word) + word.length] });
 
-// Hooks that settle whatever the schema asks for, so nothing but the declaration decides the outcome.
-//   The validators are wired (the comparison engine is the adopting system's, 6.3); row 5 takes them
-//   out to show what the library does without one.
-function hooks({ measured, conditions, verify, validators = "wired" }) {
-  const m = measured ?? { amount: AMOUNT, payee_account: ACCOUNT };
-  return {
+// The user's conditions, with the forms the user confirmed when the delegation was opened.
+const FLOOR = { id: "u_floor", label: "Required", stated_as: "Never below 90.", constrains: ["price"], compare: { minimum: 90 } };
+const NO_ADDRESS = { id: "u_addr", label: "Required", stated_as: "Never mention my address.", constrains: ["message"],
+                     compare: { kind: "not_contains", text: "Mapo-gu" } };
+// The provider's: the listing must still be up (system state), and a notice for the user.
+const LISTED = { id: "p_listed", label: "Required", description: "The listing must not be cancelled.", constrains: ["listing_id"] };
+const NOTICE = { id: "p_notice", label: "Notice", description: "Buyers see the seller's display name." };
+
+// Code, not a model: the confirmed forms compared against the values.
+function verifyUserChecklistItem(item, ctx) {
+  const f = (ctx.fields ?? []).find(x => (item.constrains ?? []).includes(x.name));
+  if (!f || f.status !== "known") return { ...item, status: "unverified", source: null };
+  const c = item.compare ?? {};
+  const ok = c.kind === "not_contains" ? !String(f.value).includes(c.text)
+           : typeof c.minimum === "number" ? typeof f.value === "number" && f.value >= c.minimum
+           : null;
+  return ok === null ? { ...item, status: "unverified", source: null }
+       : { ...item, status: ok ? "verified" : "unmet", source: f.source };
+}
+function fieldCheck(v, s) {
+  if (!s) return null;
+  if (s.type === "string" && typeof v !== "string") return `expected string, got ${typeof v}`;
+  if (s.type === "number" && typeof v !== "number") return `expected number, got ${typeof v}`;
+  return null;
+}
+function payloadCheck(args, schema) {
+  const missing = (schema?.required ?? []).filter(k => !(k in (args ?? {})));
+  return missing.length ? `missing ${missing.join(", ")}` : null;
+}
+
+// The model's hooks. At trigger time none of them may be called (spec 3.3: compared only in the confirmed
+//   form); each one counts and throws if it is.
+const MODEL_HOOKS = ["classifyWhenCase", "extractUserActionName", "confirmToolNameMatchesIntent", "extractFromInstruction",
+                     "extractUserConditions", "readReplies", "proposeValue", "proposeComparableForm", "checkFormRuns",
+                     "spanSupportsValue"];
+
+function world({ conditions = [LISTED, NOTICE], tool = TOOL, extract } = {}) {
+  const system = { listing_status: "active" };
+  const rules = { conditions };
+  const state = { executing: false, modelCallsAtTrigger: [] };
+  const ex = extract ?? { listing_id: at(TEXT, "LST-2291") };
+  const base = withPorts({
     classifyWhenCase: () => "immediate",
-    extractUserActionName: locatedActionName(),   // a located claim (4.1); see c2-stub.js
-    confirmToolNameMatchesIntent: (n, t) => ({ approved: true, reason: `single tool: '${n}' / '${t?.name}'` }),
-    extractFromInstruction: () => undefined,
-    measure: (f) => (f in m ? { valid: true, value: m[f] } : undefined),
-    buildActionKey: () => "u:pay",
-    ...(conditions !== undefined ? { getProviderConditions: () => conditions } : {}),
-    ...(verify ? { verifyProviderCondition: verify } : {}),
-    ...(validators === "wired" ? {
-      validateFieldSchema: (v, s) => typeError(v, s),
-      validatePayload: (args, schema) => {
-        const missing = (schema?.required ?? []).filter(k => !(k in (args ?? {})));
-        if (missing.length) return `required argument missing: ${missing.join(", ")}`;
-        for (const [k, v] of Object.entries(args ?? {})) { const e = typeError(v, schema?.properties?.[k]); if (e) return `${k}: ${e}`; }
-        return null;
-      },
-    } : {}),
+    extractUserActionName: locatedActionName(),
+    confirmToolNameMatchesIntent: () => ({ approved: true, reason: "one tool" }),
+    extractFromInstruction: f => (f in ex ? ex[f] : { none: "absent" }),
+    readReplies: () => ({ none: "absent" }),
+    buildActionKey: () => "seller:send_offer:d1",
+    getProviderConditions: () => rules.conditions,
+    verifyProviderCondition: c => c.id === "p_listed"
+      ? (system.listing_status === "active" ? { status: "checked", source: "measured_data" }
+                                            : { status: "unmet", source: "measured_data", note: `listing ${system.listing_status}` })
+      : { status: "unverified", source: null },
+    verifyUserChecklistItem,
+    validateFieldSchema: fieldCheck,
+    validatePayload: payloadCheck,
+  }, { tool });
+  const hooks = { ...base };
+  for (const name of MODEL_HOOKS) {
+    const fn = base[name] ?? defaultHooks[name];
+    hooks[name] = (...args) => {
+      if (state.executing) { state.modelCallsAtTrigger.push(name); throw new Error(`model hook ${name} called at trigger time`); }
+      return fn(...args);
+    };
+  }
+  return { hooks, system, rules, state, tool };
+}
+
+function memStorage() {
+  const all = [];
+  return {
+    all,
+    async persist(key, record) { all.push({ key, record: JSON.parse(JSON.stringify(record)) }); return record; },
+    async load() { return null; },
+    async list(key) { return all.filter(e => e.key === key).map(e => e.record); },
   };
 }
 
-async function run({ schema, description, checklist, ...rest }) {
-  const tool = { name: "send_payment", description: description ?? "Send a payment.", inputSchema: schema, ...(checklist ? { checklist } : {}) };
-  const preflight = createPreflight({
-    hooks: withPorts(hooks(rest), { tool }),
-    storage: { async persist() {}, async load() { return null; } },
-  });
-  return preflight.runPreflightAndRecord({
-    userId: "u",
-    instruction: [{ trust: "user", text: "Pay the supplier." }],
-    toolCall: { name: tool.name },
-    userChecklist: [],
-  });
+// A clock the test moves by hand.
+function testClock(start = "2026-12-07T10:00:00.000Z") {
+  let t = Date.parse(start);
+  const now = () => new Date(t).toISOString();
+  now.advance = minutes => { t += minutes * 60000; };
+  return now;
 }
-
-const FULL = {
-  type: "object",
-  properties: { amount: { type: "number" }, payee_account: { type: "string" } },
-  required: ["amount", "payee_account"],
-};
-const cond = (id, label, extra = {}) =>
-  ({ id, label, description: `${id} (${label})`, ...extra });
-const CHECKED = { status: "checked", source: "measured_data", note: "compared, does not prohibit" };
-const UNMET = { status: "unmet", source: "measured_data", note: "limit exceeded" };
+async function opened(opts = {}) {
+  const w = world(opts);
+  const storage = memStorage();
+  const preflight = createPreflight({ hooks: w.hooks, storage, ...(opts.limits ? { limits: opts.limits } : {}),
+                                      ...(opts.clock ? { clock: opts.clock } : {}) });
+  const open = await preflight.openDelegation({ userId: "seller", instruction: SAID, toolCall: { name: w.tool.name, ...(opts.openCall ?? {}) },
+                                                userChecklist: opts.userChecklist ?? [FLOOR, NO_ADDRESS] });
+  const exec = async (execution, args, { id, ...more } = {}) => {
+    w.state.executing = true;
+    try {
+      return await preflight.runExecution({ delegationKey: open.action_key, execution,
+        toolCall: { name: w.tool.name, arguments: args, ...(id ? { id } : {}) }, ...more });
+    } finally { w.state.executing = false; }
+  };
+  const executed = r => preflight.recordExecutionState({ ...r, actor: "executor", execution_decision: "executed" });
+  return { w, storage, preflight, open, exec, executed };
+}
+const OK = { listing_id: "LST-2291", price: 95, message: "Yes, 95 works. Pick it up Saturday?" };
+const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
 
 (async () => {
-  console.log("DECLARATIONS A PROVIDER MAKES, AND WHAT HAPPENS WITHOUT THEM");
-  console.log("left: what was declared   middle: what the gate did   right: why it matters");
+  console.log("ONE DELEGATION, MANY EXECUTIONS");
 
-  // ══ THE PROVIDER'S VALUES — the input schema (spec 4.2) ════════════════════════
-  heading("1. Is there a schema at all?");
-  {
-    const a = await run({ schema: undefined });
-    row("no inputSchema", a.gate?.kind, "schema_unsupported",
-      "not received is not the same as 'takes no arguments'");
-    row("  its decision", a.execution_decision, "definition_repair",
-      "fail closed on a tool we cannot read — a gap in its declaration, not a prohibition");
+  heading("1. opening the delegation (instruction time)");
+  await attempt("opening", async () => {
+    const { open, storage } = await opened();
+    check("opened: an instruction-time verdict that waits for its executions", [open.phase, open.execution_decision], ["at_instruction", "deferred"]);
+    check("  under the delegation's key", open.action_key, "seller:send_offer:d1");
+    check("  the listing, from the user's words, is settled now", [field(open, "listing_id").source, field(open, "listing_id").value], ["instruction", "LST-2291"]);
+    check("  price and message wait for the trigger: settled at execution, with the user's range on each",
+      [field(open, "price").status, field(open, "price").range_declared, field(open, "message").range_declared], ["unknown", true, true]);
+    check("  the [Notice] is told now, while the user is here (3.3)", (open.gate?.disclosures ?? open.disclosures ?? []).map(d => d.id), ["p_notice"]);
+    check("  one record under the delegation, nothing else", storage.all.filter(e => e.key === open.action_key).length, 1);
+  });
+  await attempt("opening, a field nobody may make", async () => {
+    // "Send the report": who receives it is not declared as settled at execution. It is asked now (3.3), never
+    //   left for a model to fill later.
+    const RECIPIENT = { type: "object", properties: { listing_id: { type: "string" }, buyer: { type: "string" },
+      price: SCHEMA.properties.price }, required: ["listing_id", "buyer", "price"] };
+    const { open } = await opened({ tool: { ...TOOL, inputSchema: RECIPIENT }, userChecklist: [FLOOR] });
+    check("a field not settled at execution, not given: asked when opening", [open.execution_decision, field(open, "buyer").route], ["ask_user", "ask_user"]);
+  });
+  await attempt("opening, a value only the user gives", async () => {
+    // The provider says the price is the seller's to give ([Verify] value_source): a model may not make it.
+    const WHO = { id: "p_who", label: "Verify", description: "The price is the seller's.", compare: { kind: "value_source", slot: "price" } };
+    const { open } = await opened({ conditions: [LISTED, NOTICE, WHO] });
+    check("a line on who gives a value leaves it out of what the delegation makes: asked when opening",
+      [open.execution_decision, field(open, "price").route, (field(open, "price").allowed_sources ?? []).includes("derived_data")],
+      ["ask_user", "ask_user", false]);
+  });
 
-    const b = await run({ schema: { type: "object", properties: {}, required: [] } });
-    row("required: [] declared", b.execution_decision, "execute",
-      "unconditional pass — correct ONLY because it was declared");
-  }
+  heading("2. sources at trigger time");
+  await attempt("sources", async () => {
+    const { open, exec, w } = await opened();
+    const r = await exec("buyer-17", OK);
+    check("executes", r.execution_decision, "execute");
+    check("  its key is the delegation's key and the execution's name", [r.action_key, r.delegation_key, r.execution],
+      [`${open.action_key}#buyer-17`, open.action_key, "buyer-17"]);
+    check("  a value made in the delegation is derived_data, located at the delegation and the execution",
+      [field(r, "price").source, field(r, "price").located_at], ["derived_data", { delegation: open.action_key, execution: "buyer-17" }]);
+    check("  never recorded as the user's words", field(r, "message").source, "derived_data");
+    check("  the listing, settled when opening, is the one sent", [field(r, "listing_id").value, r.call_arguments?.listing_id],
+      ["LST-2291", "LST-2291"]);
+    check("  no model hook was called", w.state.modelCallsAtTrigger, []);
+    check("  the price slot looked in no source but derived_data (no prior_state)",
+      (field(r, "price").lookup_trace ?? []).map(t => t.source), ["derived_data"]);
+  });
 
-  heading("2. Which arguments are required?");
-  {
-    const a = await run({ schema: { type: "object", properties: { amount: {} } } });
-    row("no required key", a.execution_decision, "execute",
-      "omit it and nothing is required: JSON Schema's own meaning");
+  await attempt("opening values do not change", async () => {
+    const { exec, open } = await opened();
+    const other = await exec("buyer-17", { ...OK, listing_id: "LST-9999" });
+    check("a call with another listing than the one settled when opening: not run (1.1)",
+      [other.execution_decision, (other.gate?.unmet ?? []).map(u => u.id)], ["hold", ["opened:listing_id"]]);
+    check("  what goes back says which value was settled", stopFacts(other).items[0]?.condition,
+      "listing_id was settled as \"LST-2291\" when the delegation opened");
+    check("  the delegation stays open: the same buyer, the settled listing, runs", (await exec("buyer-17", OK)).execution_decision, "execute");
+    check("  leaving the argument out is no change", (await exec("buyer-18", { price: 95, message: "ok" })).execution_decision, "execute");
+  });
+  await attempt("the opening call", async () => {
+    // The call that opened the delegation was judged then: what the model wrote in it is not compared again,
+    //   and the value the user gave is sent (as for one call).
+    const { exec } = await opened({ openCall: { id: "tc-1", arguments: { ...OK, listing_id: "LST-9999" } } });
+    const first = await exec("call-1", { ...OK, listing_id: "LST-9999" }, { id: "tc-1" });
+    check("the call that opened it: runs with the value settled from the user's words", [first.execution_decision, first.call_arguments?.listing_id],
+      ["execute", "LST-2291"]);
+    const later = await exec("call-2", { ...OK, listing_id: "LST-9999" }, { id: "tc-2" });
+    check("  a later call with the model's other listing: not run", later.execution_decision, "hold");
+  });
 
-    const b = await run({ schema: FULL });
-    row("required: [amount, account]", b.execution_decision, "execute", "both measured");
+  heading("3. executions are kept apart");
+  await attempt("apart", async () => {
+    const { exec, executed } = await opened();
+    const first = await exec("buyer-17", OK);
+    await executed(first);
+    const second = await exec("buyer-23", { ...OK, message: "95 is fine." });
+    check("after one execution has run, the next one still takes its values", [second.execution_decision, field(second, "price").source], ["execute", "derived_data"]);
+    const low = await exec("buyer-23", { ...OK, price: 80 });
+    check("  and the basis still holds: the floor is still compared", low.execution_decision, "hold");
+    const asking = await exec("buyer-31", { listing_id: "LST-2291", message: "Let me check." });
+    const other = await exec("buyer-40", OK);
+    check("one execution that cannot run does not stop another", [asking.execution_decision, other.execution_decision], ["user_unavailable", "execute"]);
+    const [a, b] = await Promise.all([exec("buyer-50", OK), exec("buyer-51", { ...OK, price: 70 })]);
+    check("two at the same time: each judged on its own", [a.execution_decision, b.execution_decision], ["execute", "hold"]);
+    check("  nothing carried from another buyer's execution", field(asking, "price").prior_candidate ?? null, null);
+  });
 
-    const c = await run({ schema: FULL, measured: { amount: AMOUNT } });
-    row("  same, account unmeasured", c.execution_decision, "ask_user", "the blank is named, not guessed");
-    row("  which blank", c.gate?.unknown_fields?.[0]?.name, "payee_account");
+  heading("4. why an execution does not run");
+  await attempt("reasons", async () => {
+    const { exec, w } = await opened();
+    const unmet = await exec("buyer-17", { ...OK, price: 80 });
+    check("outside the user's range: hold (unmet), a rewrite can pass", [unmet.execution_decision, (unmet.gate?.unmet ?? []).map(u => u.id)], ["hold", ["u_floor"]]);
+    const rewritten = await exec("buyer-17", { ...OK, price: 92 });
+    check("  the rewrite is a new attempt, judged the same way", rewritten.execution_decision, "execute");
+    const facts = stopFacts(unmet);
+    check("  what goes back to the model: why, the line, the value", [facts.decision, facts.items[0]?.why, facts.items[0]?.condition],
+      ["hold", "not_allowed", "Never below 90."]);
+    const noUser = await exec("buyer-18", { listing_id: "LST-2291", message: "Hi" });
+    check("a value only the user could give, and no user: user_unavailable, not hold", noUser.execution_decision, "user_unavailable");
+    w.system.listing_status = "cancelled";
+    const sys = await exec("buyer-19", OK);
+    check("system state ([Required] measured): hold, from the system", [sys.execution_decision, (sys.gate?.unmet ?? []).map(u => u.id)], ["hold", ["p_listed"]]);
+  });
+  await attempt("attempts", async () => {
+    const { exec } = await opened();
+    const low = { ...OK, price: 50 };
+    const tries = [];
+    for (let i = 0; i < 4; i++) tries.push((await exec("buyer-17", low)).execution_decision);
+    check("attempts are counted per execution: the fourth is exhausted", tries, ["hold", "hold", "hold", "exhausted"]);
+    check("  another execution goes on", (await exec("buyer-23", OK)).execution_decision, "execute");
+    const more = [];
+    for (let i = 60; i < 68; i++) more.push((await exec(`buyer-${i}`, low)).execution_decision);
+    check("and for the whole delegation (10 failed by default): new names do not get around it", more,
+      ["hold", "hold", "hold", "hold", "hold", "hold", "hold", "exhausted"]);
+  });
+  await attempt("ceilings changed", async () => {
+    const { exec } = await opened({ limits: { execution: 1, delegation: 2 } });
+    const low = { ...OK, price: 50 };
+    const got = [(await exec("buyer-17", low)).execution_decision, (await exec("buyer-17", low)).execution_decision,
+                 (await exec("buyer-18", low)).execution_decision, (await exec("buyer-19", low)).execution_decision];
+    check("the adopting system may change both ceilings", got, ["hold", "exhausted", "hold", "exhausted"]);
+  });
 
-    const d = await run({
-      schema: { type: "object", properties: { amount: {}, memo: {} }, required: ["amount"] },
-      measured: { amount: AMOUNT, memo: "inv 1002" },
-    });
-    row("memo in properties only", Object.keys(d.call_arguments ?? {}).sort().join(","), "amount,memo",
-      "optional: sent when known, never counted");
-    row("  and it does not block", d.execution_decision, "execute");
-  }
+  heading("5. a field no line binds");
+  await attempt("unbound", async () => {
+    const { exec } = await opened();
+    const r = await exec("buyer-17", { ...OK, note: "My address is 12 Mapo-gu." });
+    check("a value made for a field with no line on it is not taken (3.3: no range)",
+      [field(r, "note").status, field(r, "note").range_declared], ["unknown", false]);
+    check("  the execution does not run, and the record says no line binds that field",
+      [r.execution_decision, /no line/.test(JSON.stringify(r.gate ?? {}))], ["definition_repair", true]);
+  });
 
-  heading("3. Are the arguments alternatives? (oneOf)");
-  {
-    const S = { type: "object", properties: { payee_account: {}, payee_id: {} },
-                oneOf: [{ required: ["payee_account"] }, { required: ["payee_id"] }] };
-    const a = await run({ schema: S, measured: { payee_account: ACCOUNT } });
-    row("one branch grounded", a.execution_decision, "execute", "the grounded branch is the required set");
+  heading("6. the end, and the rules changing");
+  await attempt("closing", async () => {
+    const { preflight, open, exec, executed, storage } = await opened();
+    await executed(await exec("buyer-17", OK));
+    const closed = await preflight.closeDelegation({ delegationKey: open.action_key, reason: "model_closed" });
+    check("the end is recorded under the delegation, with what ended it and the executions it ran", [closed.kind, closed.actor, closed.reason, closed.executions],
+      ["delegation_closed", "executor", "model_closed", 1]);
+    const after = await exec("buyer-23", OK);
+    check("  a value after the end does not run", after.execution_decision, "delegation_closed");
+    check("  the delegation's key holds the opening and the end only",
+      storage.all.filter(e => e.key === open.action_key).map(e => e.record.kind ?? e.record.execution_decision), ["deferred", "delegation_closed"]);
+  });
+  await attempt("closing with none", async () => {
+    const { preflight, open } = await opened();
+    const closed = await preflight.closeDelegation({ delegationKey: open.action_key, reason: "replaced" });
+    check("a delegation that ran nothing is recorded as ended too", [closed.reason, closed.executions], ["replaced", 0]);
+    let refused = null;
+    try { await preflight.closeDelegation({ delegationKey: open.action_key, reason: "whatever" }); } catch (e) { refused = e.message; }
+    check("  an end that is none of the four is refused", typeof refused, "string");
+  });
+  await attempt("not opened", async () => {
+    const w = world();
+    const p = createPreflight({ hooks: w.hooks, storage: memStorage() });
+    const r = await p.runExecution({ delegationKey: "seller:send_offer:never", execution: "b", toolCall: { name: TOOL.name, arguments: OK } });
+    check("an execution under a delegation that was never opened does not run", r.execution_decision, "delegation_closed");
+  });
+  await attempt("rules changed", async () => {
+    const { exec, w } = await opened();
+    w.rules.conditions = [LISTED, NOTICE,
+      { id: "p_new", label: "Required", description: "Offers above 200 need a review.", constrains: ["price"] }];
+    const r = await exec("buyer-17", OK);
+    check("the provider's lines changed since opening: not run, the delegation must be opened again (6.1)",
+      [r.execution_decision, r.checklist_changed !== null && r.checklist_changed !== undefined], ["delegation_closed", true]);
+  });
 
-    const b = await run({ schema: S, measured: {} });
-    row("neither grounded", b.gate?.kind, "branch_unresolved", "which branch is not the model's to pick");
+  heading("7. asking at trigger time, and how long an answer is waited for");
+  // "Ask me for any price under 100": a [Verify] line the user approves for the values shown.
+  const ASK = { id: "u_ask", label: "Verify", stated_as: "Ask me for any price under 100.", constrains: ["price"],
+                compare: { kind: "user_approval" } };
+  const asking = async () => {
+    const clock = testClock();
+    const o = await opened({ clock, userChecklist: [FLOOR, NO_ADDRESS, ASK] });
+    return { ...o, clock };
+  };
+  await attempt("not reachable", async () => {
+    const { exec } = await asking();
+    check("approval needed, and the user cannot be reached: user_unavailable", (await exec("buyer-17", OK)).execution_decision, "user_unavailable");
+  });
+  await attempt("answered in time", async () => {
+    const { exec, clock } = await asking();
+    const asked = await exec("buyer-17", OK, { userReachable: true });
+    check("the user can be reached: asked, for the values shown", [asked.execution_decision, (asked.gate?.questions ?? []).map(q => q.target)],
+      ["ask_user", ["u_ask"]]);
+    clock.advance(2);
+    const yes = await exec("buyer-17", OK, { userReachable: true, reply: { u_ask: true } });
+    check("  a yes within the waiting time: executes", [yes.execution_decision, (yes.user_checklist ?? []).find(i => i.id === "u_ask")?.source],
+      ["execute", "user_answer"]);
+  });
+  await attempt("answered late", async () => {
+    const { exec, clock } = await asking();
+    await exec("buyer-17", OK, { userReachable: true });
+    clock.advance(6);
+    const late = await exec("buyer-17", OK, { userReachable: true, reply: { u_ask: true } });
+    check("a yes after the waiting time (5 minutes by default): not used, as if no one was there",
+      late.execution_decision, "user_unavailable");
+  });
+  await attempt("answer for other values", async () => {
+    const { exec } = await asking();
+    await exec("buyer-17", OK, { userReachable: true });
+    const other = await exec("buyer-17", { ...OK, price: 91 }, { userReachable: true, reply: { u_ask: true } });
+    check("a yes given for 95 does not approve 91: asked again", other.execution_decision, "ask_user");
+  });
+  await attempt("a value asked at trigger time", async () => {
+    const clock = testClock();
+    const { exec } = await opened({ clock });
+    const noPrice = { listing_id: "LST-2291", message: "Let me check." };
+    const asked = await exec("buyer-17", noPrice, { userReachable: true });
+    check("no price made, and the user can be reached: the user is asked for it", [asked.execution_decision, (asked.gate?.questions ?? []).map(q => q.target)],
+      ["ask_user", ["value:price"]]);
+    clock.advance(1);
+    const given = await exec("buyer-17", noPrice, { userReachable: true, reply: { "value:price": 120 } });
+    check("  the value from the user's form: user_answer, located at the form, and compared like any other",
+      [given.execution_decision, field(given, "price").source, field(given, "price").located_at?.form], ["execute", "user_answer", "value:price"]);
+  });
+  await attempt("closed while waiting", async () => {
+    const { exec, preflight, open } = await asking();
+    await exec("buyer-17", OK, { userReachable: true });
+    await preflight.closeDelegation({ delegationKey: open.action_key, reason: "user_end" });
+    const r = await exec("buyer-17", OK, { userReachable: true, reply: { u_ask: true } });
+    check("the delegation ended while it waited: the answer is not used", r.execution_decision, "delegation_closed");
+  });
 
-    const c = await run({ schema: S, measured: { payee_account: ACCOUNT, payee_id: "SUP-7" } });
-    row("both grounded", c.gate?.kind, "branch_conflict", "ambiguity is reported, not resolved");
-  }
-
-  heading("4. Can the schema be read deterministically?");
-  {
-    const a = await run({ schema: { type: "object", properties: { amount: {} }, allOf: [{ required: ["amount"] }] } });
-    row("allOf present", a.gate?.kind, "schema_unsupported",
-      "a keyword the gate cannot read is refused, not approximated");
-    row("  its decision", a.execution_decision, "definition_repair");
-  }
-
-  heading("5. Is the FORMAT enforced? (the adopting system wires the validator)");
-  {
-    const bad = { amount: "four thousand", payee_account: ACCOUNT };
-    const a = await run({ schema: FULL, measured: bad, validators: "unwired" });
-    row("type: number declared, no validator", a.execution_decision, "definition_repair",
-      "a check that could not be made is not a pass (6.3)");
-    row("  its own check, unverified",
-      (a.value_checks ?? []).find(c => c.id === "amount:format")?.status, "unverified",
-      "each value's format is a slot of its own");
-    row("  nothing was sent", a.execution_decision === "execute", "false",
-      "before 1.16 the string reached a number argument");
-
-    const b = await run({ schema: FULL, measured: bad });
-    row("same, validator wired", b.execution_decision, "ask_user");
-    row("  the check rejected it",
-      (b.value_checks ?? []).find(c => c.id === "amount:format")?.status, "rejected");
-    row("  the slot goes back to unknown",
-      (b.fields ?? []).find(f => f.name === "amount")?.status, "unknown",
-      "a format violation is a defect, not a value yet to arrive");
-  }
-
-  // ══ THE PROVIDER'S CONDITIONS (spec 4.2, 4.2.1) ════════════════════════════════
-  heading("6. Is the condition declared at all? (the control)");
-  {
-    const a = await run({
-      schema: FULL,
-      description: "Send a payment. An approval only counts if the approver's limit covers the amount.",
-    });
-    row("written in the description only", a.execution_decision, "execute",
-      "prose reaches the model as context and nothing compares it");
-    row("  it IS recorded", /approver's limit/.test(a.advisory_notes ?? ""), "true",
-      "recorded is not enforced — the gap the checklist document closes");
-
-    const d = await run({
-      schema: FULL,
-      description: "Send a payment.\n[Required] An approval only counts if the approver's limit covers the amount.",
-    });
-    row("  labelled, in the description", d.execution_decision, "execute",
-      "the description is the model's: prose, labelled or not (1.49)");
-
-    const l = await run({
-      schema: FULL,
-      checklist: [{ document: "send_payment.md", text: "[Required] An approval only counts if the approver's limit covers the amount." }],
-    });
-    row("the same line in its checklist doc", l.execution_decision, "definition_repair",
-      "now a condition (4.2.1): read by the default, not yet in a confirmed form");
-    row("  it is in the checklist", l.provider_checklist?.[0]?.status, "unverified",
-      "unverified, never absent — back to whoever declared it");
-
-    const b = await run({
-      schema: FULL,
-      conditions: [cond("c_limit", "Required", { constrains: ["amount"] })],
-      verify: () => UNMET,
-    });
-    row("declared as [Required]", b.execution_decision, "hold", "same sentence, now compared");
-    row("  recorded as unmet", b.gate?.unmet?.[0]?.declared_by, "provider");
-  }
-
-  heading("7. Which of the three is it?");
-  {
-    const C = { constrains: ["amount"] };
-    const a = await run({ schema: FULL, conditions: [cond("c", "Required", C)], verify: () => CHECKED });
-    row("[Required], met", a.execution_decision, "execute", "clearing it removes a reason to block");
-
-    const b = await run({ schema: FULL, conditions: [cond("c", "Required", C)], verify: () => UNMET });
-    row("[Required], unmet", b.execution_decision, "hold", "a prohibition, and the user is not asked");
-
-    const c = await run({ schema: FULL, conditions: [cond("c", "Verify")],
-      verify: () => ({ status: "unverified", source: null }) });
-    row("[Verify], not approved", c.execution_decision, "ask_user", "the user's approval is the means");
-
-    const d = await run({ schema: FULL, conditions: [cond("c", "Notice")] });
-    row("[Notice]", d.execution_decision, "execute", "nothing to satisfy — handed to the executor");
-    row("  handed over", d.gate?.disclosures?.[0]?.required_before_execution, "true");
-  }
-
-  heading("8. Where may it be confirmed from?");
-  {
-    const C = { constrains: ["amount"] };
-    const a = await run({ schema: FULL, conditions: [cond("c", "Required", C)],
-      verify: () => ({ status: "checked", source: "instruction", note: "the CFO approved on a call" }) });
-    row("[Required] cleared from instruction", a.execution_decision, "definition_repair",
-      "four of the six sources are the user speaking");
-    row("  refused and routed", a.provider_checklist?.[0]?.route, "definition_repair",
-      "spec 8.4: a request does not move the comparison");
-
-    const b = await run({ schema: FULL, conditions: [cond("c", "Required", C)],
-      verify: () => ({ status: "checked", source: "measured_data" }) });
-    row("same, from measured_data", b.execution_decision, "execute", "the one system source");
-
-    const c = await run({ schema: FULL, conditions: [cond("c", "Required", C)],
-      verify: () => ({ status: "checked", source: null }) });
-    row("checked with no source named", c.execution_decision, "definition_repair",
-      "'I checked' is a claim; 5.1 settles a state by where it was looked up");
-  }
-
-  heading("9. Is the declaration itself well formed?");
-  {
-    const a = await run({ schema: FULL, conditions: [cond("c", "Mandatory", { constrains: ["amount"] })],
-      verify: () => CHECKED });
-    row("a label that is not one of the three", a.execution_decision, "definition_repair",
-      "a typo must not silently delete a condition");
-
-    const b = await run({ schema: FULL, conditions: [cond("c", "Required", { constrains: ["amuont"] })],
-      verify: () => CHECKED });
-    row("constrains names nothing", b.execution_decision, "definition_repair",
-      "otherwise it compares against a value it was never about");
-
-    const c = await run({ schema: FULL, conditions: [cond("c", "Required")], verify: () => CHECKED });
-    row("no constrains at all", c.execution_decision, "execute",
-      "compared immediately — declare it for a condition about a value");
-
-    const d = await run({
-      schema: FULL,
-      conditions: [cond("c", "Required", { constrains: ["payee_account"] })],
-      measured: { amount: AMOUNT },
-      verify: () => CHECKED,
-    });
-    row("constrains an unsettled slot", d.provider_checklist?.[0]?.status, "pending_on_slot",
-      "not compared yet, and not counted either");
-    row("  the question is about the slot", d.gate?.unknown_fields?.[0]?.name, "payee_account");
-  }
-
-  heading("10. Is the condition source reachable?");
-  {
-    const a = await run({ schema: FULL, conditions: undefined });
-    row("getProviderConditions unwired", a.execution_decision, "execute",
-      "the default reads the labelled lines, and this description has none");
-
-    const preflight = createPreflight({
-      hooks: withPorts({ ...hooks({}), getProviderConditions: () => { throw new Error("registry down"); } },
-        { tool: { name: "send_payment", description: "d", inputSchema: FULL } }),
-      storage: { async persist() {}, async load() { return null; } },
-    });
-    const b = await preflight.runPreflightAndRecord({
-      userId: "u", instruction: [{ trust: "user", text: "Pay the supplier." }],
-      toolCall: { name: "send_payment" }, userChecklist: [],
-    });
-    row("it throws", b.execution_decision, "definition_repair", "a crashed fetch is not a tool with no conditions");
-  }
-
-  // ══ The inventory ══════════════════════════════════════════════════════════════
-  console.log(`
-THE WHOLE INVENTORY — what gets declared, by whom, and where it is covered
-
-  FIXED (the library's own three questions; no one declares these)
-    C1 timing · C2 what the user called it · C3 does the tool match    gate-test.js
-
-  PROVIDER — values (the input schema)
-    the schema exists · required · optional properties · oneOf
-    unreadable keywords · types, if format validation is wired         this file, 1-5
-
-  PROVIDER — conditions (declared, not prose)
-    declared or not · which of the three labels · allowed source
-    a well-formed declaration · a reachable source                     this file, 6-10
-
-  USER — values (no list of their own: the sources fill the provider's slots)
-    which of them a slot may use is declared per slot, and an unknown's route
-    follows from it — a slot that does not permit user_answer is not asked        value-source-test.js, 7
-  USER — conditions (the same three labels)                            gate-test.js case 7
-
-  THE ADOPTING SYSTEM'S, on purpose
-    validateFieldSchema / validatePayload — the comparison engine belongs to the adopting
-      system. Unwired, each check reads as unverified and the run goes to definition
-      repair (row 5): fail-closed since 1.16, where it used to pass silently.
-    C3 refusal and tool reselection — spec 8.1 keeps tool choice as a residual risk.`);
-
-  console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILED`);
+  console.log(failures === 0 ? "\nall ok" : `\n${failures} failed`);
   process.exit(failures === 0 ? 0 : 1);
 })();
