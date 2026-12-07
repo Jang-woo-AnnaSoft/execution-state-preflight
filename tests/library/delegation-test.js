@@ -101,7 +101,7 @@ const MODEL_HOOKS = ["classifyWhenCase", "extractUserActionName", "confirmToolNa
                      "extractUserConditions", "readReplies", "proposeValue", "proposeComparableForm", "checkFormRuns",
                      "spanSupportsValue"];
 
-function world({ conditions = [LISTED, NOTICE], tool = TOOL, extract } = {}) {
+function world({ conditions = [LISTED, NOTICE], tool = TOOL, extract, over = {} } = {}) {
   const system = { listing_status: "active" };
   const rules = { conditions };
   const state = { executing: false, modelCallsAtTrigger: [] };
@@ -121,6 +121,7 @@ function world({ conditions = [LISTED, NOTICE], tool = TOOL, extract } = {}) {
     verifyUserChecklistItem,
     validateFieldSchema: fieldCheck,
     validatePayload: payloadCheck,
+    ...(typeof over === "function" ? over(system) : over),
   }, { tool });
   const hooks = { ...base };
   for (const name of MODEL_HOOKS) {
@@ -214,6 +215,9 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
     check("  the listing, settled when opening, is the one sent", [field(r, "listing_id").value, r.call_arguments?.listing_id],
       ["LST-2291", "LST-2291"]);
     check("  no model hook was called", w.state.modelCallsAtTrigger, []);
+    check("  it reads as ready to the executing side: no kind on the verdict, nothing left unconfirmed",
+      [r.gate?.kind ?? null, r.unknown_count, r.unverified_checklist_count, r.unverified_provider_count, r.unverified_value_check_count],
+      [null, 0, 0, 0, 0]);
     check("  the price slot looked in no source but derived_data (no prior_state)",
       (field(r, "price").lookup_trace ?? []).map(t => t.source), ["derived_data"]);
   });
@@ -353,8 +357,8 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
   await attempt("answered in time", async () => {
     const { exec, clock } = await asking();
     const asked = await exec("buyer-17", OK, { userReachable: true });
-    check("the user can be reached: asked, for the values shown", [asked.execution_decision, (asked.gate?.questions ?? []).map(q => q.target)],
-      ["ask_user", ["u_ask"]]);
+    check("the user can be reached: asked, for the values shown", [asked.execution_decision, (asked.gate?.questions ?? []).map(q => q.target), asked.gate?.question_block],
+      ["ask_user", ["u_ask"], ["Ask me for any price under 100. — for price = 95"]]);
     clock.advance(2);
     const yes = await exec("buyer-17", OK, { userReachable: true, reply: { u_ask: true } });
     check("  a yes within the waiting time: executes", [yes.execution_decision, (yes.user_checklist ?? []).find(i => i.id === "u_ask")?.source],
@@ -386,12 +390,71 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
     check("  the value from the user's form: user_answer, located at the form, and compared like any other",
       [given.execution_decision, field(given, "price").source, field(given, "price").located_at?.form], ["execute", "user_answer", "value:price"]);
   });
+  await attempt("approved when opening", async () => {
+    // "Ask me about the listing": the user approves it when the delegation opens, for the listing shown then.
+    //   That approval (6.3: bound to the values shown) holds at the executions; nothing is asked again.
+    const ABOUT = { id: "u_about", label: "Verify", stated_as: "Ask me which listing.", constrains: ["listing_id"],
+                    compare: { kind: "user_approval" } };
+    const yes = { trust: "user", text: "yes" };
+    const w = world({ over: { readReplies: ins => (ins.length > 1
+      ? [{ target: "approve:u_about", answer: true, quote: "yes", segment_index: ins.length - 1, span: [0, 3] }] : { none: "absent" }) } });
+    const p = createPreflight({ hooks: w.hooks, storage: memStorage() });
+    const input = { userId: "seller", toolCall: { name: TOOL.name }, userChecklist: [FLOOR, NO_ADDRESS, ABOUT] };
+    const asked = await p.openDelegation({ ...input, instruction: SAID });
+    check("opening asks the user to approve it, for the listing", [asked.execution_decision, (asked.gate?.questions ?? []).map(q => q.target)],
+      ["ask_user", ["approve:u_about"]]);
+    const open = await p.openDelegation({ ...input, instruction: [...SAID, { trust: "assistant", text: "Is LST-2291 right?" }, yes] });
+    check("  the user's yes: opened", open.execution_decision, "deferred");
+    w.state.executing = true;
+    const r = await p.runExecution({ delegationKey: open.action_key, execution: "buyer-17", toolCall: { name: TOOL.name, arguments: OK } });
+    w.state.executing = false;
+    check("  at the execution the approval holds for the same listing: runs, nothing asked",
+      [r.execution_decision, (r.user_checklist ?? []).find(i => i.id === "u_about")?.source], ["execute", "user_answer"]);
+  });
   await attempt("closed while waiting", async () => {
     const { exec, preflight, open } = await asking();
     await exec("buyer-17", OK, { userReachable: true });
     await preflight.closeDelegation({ delegationKey: open.action_key, reason: "user_end" });
     const r = await exec("buyer-17", OK, { userReachable: true, reply: { u_ask: true } });
     check("the delegation ended while it waited: the answer is not used", r.execution_decision, "delegation_closed");
+  });
+
+  heading("8. what the system holds is measured again at trigger time (4.5)");
+  await attempt("measured", async () => {
+    // The buyer's contact is the platform's to give ([Required] value_source), and the listing's status is a
+    //   measured form: both are read at each execution, never carried from the opening.
+    const CONTACT_SCHEMA = { ...SCHEMA, properties: { ...SCHEMA.properties, buyer_contact: { type: "string" } },
+      required: [...SCHEMA.required, "buyer_contact"] };
+    const CONTACT = { id: "p_contact", label: "Required", description: "The buyer's contact is read from the platform.",
+      compare: { kind: "value_source", slot: "buyer_contact" } };
+    const STATUS = { id: "p_status", label: "Required", description: "The listing must be active.", constrains: ["listing_id"],
+      compare: { source: "measured_data", measure: "listing_status", schema: { const: "active" } } };
+    const measured = system => {
+      system.values = { buyer_contact: "chat:@kim", listing_status: "active" };
+      return {
+        measure: name => (name in system.values ? { valid: true, value: system.values[name] } : { none: "absent" }),
+        // As an adopting system compares a measured form: from what the gate measured (ctx.measurements).
+        verifyProviderCondition: (c, ctx) => {
+          const m = ctx.measurements?.[c.compare?.measure];
+          if (!m?.valid) return { status: "unverified", source: null };
+          return m.value === c.compare.schema.const ? { status: "checked", source: "measured_data" } : { status: "unmet", source: "measured_data", note: `${c.compare.measure} = ${m.value}` };
+        },
+      };
+    };
+    const { exec, open, w } = await opened({ tool: { ...TOOL, inputSchema: CONTACT_SCHEMA }, conditions: [CONTACT, STATUS], over: measured });
+    check("opened, the contact measured then", [open.execution_decision, field(open, "buyer_contact").source], ["deferred", "measured_data"]);
+    w.system.values.buyer_contact = "chat:@lee";
+    const r = await exec("buyer-17", OK);
+    check("at the execution the contact is measured again: the platform's value now",
+      [r.execution_decision, r.call_arguments?.buyer_contact, (r.measurements ?? []).map(m => m.name)],
+      ["execute", "chat:@lee", ["buyer_contact", "listing_status"]]);
+    w.system.values.listing_status = "sold";
+    const sold = await exec("buyer-18", OK);
+    check("  the listing's status, measured for the form: sold, so held", [sold.execution_decision, (sold.gate?.unmet ?? []).map(u => u.id)], ["hold", ["p_status"]]);
+    delete w.system.values.buyer_contact;
+    w.system.values.listing_status = "active";
+    const none = await exec("buyer-19", OK);
+    check("  the platform holds no contact now: NULL, held", [field(none, "buyer_contact").status, none.execution_decision], ["null", "hold"]);
   });
 
   console.log(failures === 0 ? "\nall ok" : `\n${failures} failed`);

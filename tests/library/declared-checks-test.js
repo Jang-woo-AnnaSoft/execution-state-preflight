@@ -894,8 +894,8 @@ const cond = (r, i = 0) => (r.provider_checklist ?? [])[i] ?? {};
         (fresh.r.gate?.questions ?? []).map(q => q.kind), ["confirm_form"]);
     }
 
-    // [WITHDRAWN] A condition the user takes back is not dropped: the user confirms it, and it stays in the
-    //   record as withdrawn. Declined, it is compared as before.
+    // [WITHDRAWN] A condition the user takes back is not dropped: it stays in the record as withdrawn, with the
+    //   user's words. Those words are the consent (4.4): nothing more is asked.
     {
       const late = "Pick up LST-2291 at 2026-10-31T21:00:00+09:00, Hongdae station lockers. Nothing after 8pm.";
       const back = "Keep 9pm and drop the 8pm limit.";
@@ -905,26 +905,11 @@ const cond = (r, i = 0) => (r.provider_checklist ?? [])[i] ?? {};
       const NA = { compare: { kind: "not_after", hhmm: "20:00" }, constrains: ["time"] };
       const conv = (...more) => [{ trust: "user", text: late }, { trust: "user", text: back }, ...more];
       const over = list => ({ extractUserConditions: () => list, proposeComparableForm: req => (req.declared_by === "user" ? NA : undefined), verifyUserChecklistItem: evening });
-      const sW = memStorage();
-      const w1 = await run({ storage: sW, instruction: conv(), extract: exLate, measured: ALL_MEASURED, over: over([withBack]) });
+      const w1 = await run({ storage: memStorage(), instruction: conv(), extract: exLate, measured: ALL_MEASURED, over: over([withBack]) });
       const wi = (w1.r.user_checklist ?? []).find(i => i.extracted) ?? {};
-      const wq = (w1.r.gate?.questions ?? []).find(q => q.kind === "withdraw") ?? {};
-      check("taken back in the user's words: not dropped, asked to confirm, and not compared meanwhile",
-        [wi.status, wi.withdrawal?.status, wq.withdrawn_by, w1.r.execution_decision,
-         (w1.r.gate?.question_block ?? []).includes('"Nothing after 8pm." — remove this condition? (you said: "drop the 8pm limit")')],
-        ["unverified", "proposed", "drop the 8pm limit", "ask_user", true]);
-      const w2 = await run({ storage: sW, instruction: conv({ trust: "user", text: "yes" }), extract: exLate, measured: ALL_MEASURED, over: over([withBack]) });
-      const wi2 = (w2.r.user_checklist ?? []).find(i => i.extracted) ?? {};
-      check("  confirmed: withdrawn, kept in the record with the words, 21:00 executes",
-        [wi2.status, wi2.withdrawal?.status, wi2.withdrawal?.quote, w2.r.execution_decision], ["withdrawn", "confirmed", "drop the 8pm limit", "execute"]);
-      const sN = memStorage();
-      await run({ storage: sN, instruction: conv(), extract: exLate, measured: ALL_MEASURED, over: over([withBack]) });
-      const n2 = await run({ storage: sN, instruction: conv({ trust: "user", text: "no" }), extract: exLate, measured: ALL_MEASURED, over: over([withBack]) });
-      const ni = (n2.r.user_checklist ?? []).find(i => i.extracted) ?? {};
-      check("  declined: the condition stands, and its form is asked for now", [ni.withdrawal?.status, n2.r.execution_decision,
-        (n2.r.gate?.questions ?? []).some(q => q.kind === "confirm_form" && q.id === ni.id)], ["declined", "ask_user", true]);
-      const n3 = await run({ storage: sN, instruction: conv({ trust: "user", text: "no" }, { trust: "user", text: "yes" }), extract: exLate, measured: ALL_MEASURED, over: over([withBack]) });
-      check("    its form confirmed, it is compared: 21:00 is held", n3.r.execution_decision, "hold");
+      check("taken back in the user's words: withdrawn at once, kept in the record with the words, nothing asked; 21:00 executes",
+        [wi.status, wi.withdrawal?.status, wi.withdrawal?.quote, w1.r.execution_decision, (w1.r.gate?.questions ?? []).some(q => q.kind === "withdraw")],
+        ["withdrawn", "confirmed", "drop the 8pm limit", "execute", false]);
       const misplaced = { ...cond, withdrawn_by: { quote: "Hongdae station lockers", segment_index: 0, span: [late.indexOf("Hongdae"), late.indexOf("Hongdae") + 23] } };
       const m1 = await run({ storage: memStorage(), instruction: conv(), extract: exLate, measured: ALL_MEASURED, over: over([misplaced]) });
       const mi = (m1.r.user_checklist ?? []).find(i => i.extracted) ?? {};
@@ -935,19 +920,13 @@ const cond = (r, i = 0) => (r.provider_checklist ?? [])[i] ?? {};
       await run({ storage: sC, instruction: [{ trust: "user", text: late }], extract: exLate, measured: ALL_MEASURED, over: over([cond]) });
       const c2 = await run({ storage: sC, instruction: conv(), extract: exLate, measured: ALL_MEASURED, over: over([withBack]) });
       const ci = (c2.r.user_checklist ?? []).find(i => i.extracted) ?? {};
-      check("  a carried condition taken back in the new words: asked to confirm", [ci.withdrawal?.status, c2.r.execution_decision], ["proposed", "ask_user"]);
-      // [WITHDRAW ALONE] With a value still to ask (no place), the taking back is asked on its own: a yes
-      //   is for it alone. The value is asked in the next question.
+      check("  a carried condition taken back in the new words: withdrawn, and it runs", [ci.withdrawal?.status, c2.r.execution_decision], ["confirmed", "execute"]);
+      // With a value still to ask (no place): only the value is asked.
       const exNoPlace = { item_id: exLate.item_id, time: exLate.time };
-      const sA = memStorage();
-      const a1 = await run({ storage: sA, instruction: conv(), extract: exNoPlace, measured: ALL_MEASURED, over: over([withBack]) });
-      check("  with a value still to ask: the taking back is asked alone, the value waits",
-        [(a1.r.gate?.questions ?? []).map(q => q.kind), a1.r.execution_decision, (a1.r.fields ?? []).find(f => f.name === "location")?.route],
-        [["withdraw"], "ask_user", "ask_user"]);
-      const a2 = await run({ storage: sA, instruction: conv({ trust: "user", text: "yes" }), extract: exNoPlace, measured: ALL_MEASURED, over: over([withBack]) });
-      const ai2 = (a2.r.user_checklist ?? []).find(i => i.extracted) ?? {};
-      check("    its yes removes the condition and nothing else: the place is asked next",
-        [ai2.withdrawal?.status, (a2.r.gate?.questions ?? []).map(q => q.target), a2.r.execution_decision], ["confirmed", ["value:location"], "ask_user"]);
+      const a1 = await run({ storage: memStorage(), instruction: conv(), extract: exNoPlace, measured: ALL_MEASURED, over: over([withBack]) });
+      const ai1 = (a1.r.user_checklist ?? []).find(i => i.extracted) ?? {};
+      check("  with a value still to ask: the taking back needs no question, only the place is asked",
+        [(a1.r.gate?.questions ?? []).map(q => q.target), a1.r.execution_decision, ai1.withdrawal?.status], [["value:location"], "ask_user", "confirmed"]);
     }
 
     const only = "Pick up LST-2291, Hongdae station lockers. Nothing after 8pm.";
