@@ -155,12 +155,13 @@ async function opened(opts = {}) {
   const storage = memStorage();
   const preflight = createPreflight({ hooks: w.hooks, storage, ...(opts.limits ? { limits: opts.limits } : {}),
                                       ...(opts.clock ? { clock: opts.clock } : {}) });
-  const open = await preflight.openDelegation({ userId: "seller", instruction: SAID, toolCall: { name: w.tool.name },
+  const open = await preflight.openDelegation({ userId: "seller", instruction: SAID, toolCall: { name: w.tool.name, ...(opts.openCall ?? {}) },
                                                 userChecklist: opts.userChecklist ?? [FLOOR, NO_ADDRESS] });
-  const exec = async (execution, args, more = {}) => {
+  const exec = async (execution, args, { id, ...more } = {}) => {
     w.state.executing = true;
     try {
-      return await preflight.runExecution({ delegationKey: open.action_key, execution, toolCall: { name: w.tool.name, arguments: args }, ...more });
+      return await preflight.runExecution({ delegationKey: open.action_key, execution,
+        toolCall: { name: w.tool.name, arguments: args, ...(id ? { id } : {}) }, ...more });
     } finally { w.state.executing = false; }
   };
   const executed = r => preflight.recordExecutionState({ ...r, actor: "executor", execution_decision: "executed" });
@@ -203,18 +204,39 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
   heading("2. sources at trigger time");
   await attempt("sources", async () => {
     const { open, exec, w } = await opened();
-    const r = await exec("buyer-17", { ...OK, listing_id: "LST-9999" });
+    const r = await exec("buyer-17", OK);
     check("executes", r.execution_decision, "execute");
     check("  its key is the delegation's key and the execution's name", [r.action_key, r.delegation_key, r.execution],
       [`${open.action_key}#buyer-17`, open.action_key, "buyer-17"]);
     check("  a value made in the delegation is derived_data, located at the delegation and the execution",
       [field(r, "price").source, field(r, "price").located_at], ["derived_data", { delegation: open.action_key, execution: "buyer-17" }]);
     check("  never recorded as the user's words", field(r, "message").source, "derived_data");
-    check("  a value settled when opening is not replaced by the call's argument", [field(r, "listing_id").value, r.call_arguments?.listing_id],
+    check("  the listing, settled when opening, is the one sent", [field(r, "listing_id").value, r.call_arguments?.listing_id],
       ["LST-2291", "LST-2291"]);
     check("  no model hook was called", w.state.modelCallsAtTrigger, []);
     check("  the price slot looked in no source but derived_data (no prior_state)",
       (field(r, "price").lookup_trace ?? []).map(t => t.source), ["derived_data"]);
+  });
+
+  await attempt("opening values do not change", async () => {
+    const { exec, open } = await opened();
+    const other = await exec("buyer-17", { ...OK, listing_id: "LST-9999" });
+    check("a call with another listing than the one settled when opening: not run (1.1)",
+      [other.execution_decision, (other.gate?.unmet ?? []).map(u => u.id)], ["hold", ["opened:listing_id"]]);
+    check("  what goes back says which value was settled", stopFacts(other).items[0]?.condition,
+      "listing_id was settled as \"LST-2291\" when the delegation opened");
+    check("  the delegation stays open: the same buyer, the settled listing, runs", (await exec("buyer-17", OK)).execution_decision, "execute");
+    check("  leaving the argument out is no change", (await exec("buyer-18", { price: 95, message: "ok" })).execution_decision, "execute");
+  });
+  await attempt("the opening call", async () => {
+    // The call that opened the delegation was judged then: what the model wrote in it is not compared again,
+    //   and the value the user gave is sent (as for one call).
+    const { exec } = await opened({ openCall: { id: "tc-1", arguments: { ...OK, listing_id: "LST-9999" } } });
+    const first = await exec("call-1", { ...OK, listing_id: "LST-9999" }, { id: "tc-1" });
+    check("the call that opened it: runs with the value settled from the user's words", [first.execution_decision, first.call_arguments?.listing_id],
+      ["execute", "LST-2291"]);
+    const later = await exec("call-2", { ...OK, listing_id: "LST-9999" }, { id: "tc-2" });
+    check("  a later call with the model's other listing: not run", later.execution_decision, "hold");
   });
 
   heading("3. executions are kept apart");
