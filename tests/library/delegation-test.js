@@ -10,9 +10,12 @@
  * unit, judged at trigger time against what was settled when the delegation was opened.
  *
  *   openDelegation(input)                           instruction time: the gate as today, the user is here
- *   runExecution({ delegationKey, execution, toolCall })
- *                                                   trigger time: code only, no model hook is called
- *   closeDelegation({ delegationKey, reason })      the end, recorded even with no execution
+ *   runExecution({ delegationKey, execution, toolCall, userReachable?, reply? })
+ *                                                   trigger time: code only, no model hook is called. The
+ *                                                   user is asked only when the adopting system says the user
+ *                                                   can be reached; a reply comes as a form ({ item id: yes/no })
+ *   closeDelegation({ delegationKey, reason })      the end, recorded even with no execution. reason: user_end,
+ *                                                   system_stop, model_closed, replaced
  *
  * The execution's key is the delegation's key and the execution's name (given by the adopting system,
  * never by the model). The tool call's arguments for the fields settled at execution are derived_data,
@@ -24,9 +27,13 @@
  *   4. why an execution does not run: unmet, no user to ask, system state, attempts, closed
  *   5. a field no line binds (3.3: no range, nothing made in the delegation confirms it)
  *   6. the end, the rules changing, and what was told when
+ *   7. asking at trigger time, and how long an answer is waited for
+ *
+ * Ceilings and the waiting time have defaults (3 attempts per execution, 10 failed attempts per delegation,
+ * 5 minutes); the adopting system may change them.
  */
 
-const { createPreflight, stopFacts } = require("../../execution-state-preflight");
+const { createPreflight, stopFacts, defaultHooks } = require("../../execution-state-preflight");
 const { locatedActionName } = require("./c2-stub");
 const { withPorts } = require("./ports");
 
@@ -117,10 +124,10 @@ function world({ conditions = [LISTED, NOTICE], tool = TOOL, extract } = {}) {
   }, { tool });
   const hooks = { ...base };
   for (const name of MODEL_HOOKS) {
-    const fn = base[name];
+    const fn = base[name] ?? defaultHooks[name];
     hooks[name] = (...args) => {
       if (state.executing) { state.modelCallsAtTrigger.push(name); throw new Error(`model hook ${name} called at trigger time`); }
-      return fn ? fn(...args) : undefined;
+      return fn(...args);
     };
   }
   return { hooks, system, rules, state, tool };
@@ -136,17 +143,24 @@ function memStorage() {
   };
 }
 
-const LIMITS = { execution: 3, delegation: 6 };
+// A clock the test moves by hand.
+function testClock(start = "2026-12-07T10:00:00.000Z") {
+  let t = Date.parse(start);
+  const now = () => new Date(t).toISOString();
+  now.advance = minutes => { t += minutes * 60000; };
+  return now;
+}
 async function opened(opts = {}) {
   const w = world(opts);
   const storage = memStorage();
-  const preflight = createPreflight({ hooks: w.hooks, storage, limits: opts.limits ?? LIMITS });
+  const preflight = createPreflight({ hooks: w.hooks, storage, ...(opts.limits ? { limits: opts.limits } : {}),
+                                      ...(opts.clock ? { clock: opts.clock } : {}) });
   const open = await preflight.openDelegation({ userId: "seller", instruction: SAID, toolCall: { name: w.tool.name },
                                                 userChecklist: opts.userChecklist ?? [FLOOR, NO_ADDRESS] });
-  const exec = async (execution, args) => {
+  const exec = async (execution, args, more = {}) => {
     w.state.executing = true;
     try {
-      return await preflight.runExecution({ delegationKey: open.action_key, execution, toolCall: { name: w.tool.name, arguments: args } });
+      return await preflight.runExecution({ delegationKey: open.action_key, execution, toolCall: { name: w.tool.name, arguments: args }, ...more });
     } finally { w.state.executing = false; }
   };
   const executed = r => preflight.recordExecutionState({ ...r, actor: "executor", execution_decision: "executed" });
@@ -176,6 +190,14 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
       price: SCHEMA.properties.price }, required: ["listing_id", "buyer", "price"] };
     const { open } = await opened({ tool: { ...TOOL, inputSchema: RECIPIENT }, userChecklist: [FLOOR] });
     check("a field not settled at execution, not given: asked when opening", [open.execution_decision, field(open, "buyer").route], ["ask_user", "ask_user"]);
+  });
+  await attempt("opening, a value only the user gives", async () => {
+    // The provider says the price is the seller's to give ([Verify] value_source): a model may not make it.
+    const WHO = { id: "p_who", label: "Verify", description: "The price is the seller's.", compare: { kind: "value_source", slot: "price" } };
+    const { open } = await opened({ conditions: [LISTED, NOTICE, WHO] });
+    check("a line on who gives a value leaves it out of what the delegation makes: asked when opening",
+      [open.execution_decision, field(open, "price").route, (field(open, "price").allowed_sources ?? []).includes("derived_data")],
+      ["ask_user", "ask_user", false]);
   });
 
   heading("2. sources at trigger time");
@@ -236,18 +258,16 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
     check("attempts are counted per execution: the fourth is exhausted", tries, ["hold", "hold", "hold", "exhausted"]);
     check("  another execution goes on", (await exec("buyer-23", OK)).execution_decision, "execute");
     const more = [];
-    for (const n of ["buyer-60", "buyer-61", "buyer-62"]) more.push((await exec(n, low)).execution_decision);
-    check("and for the whole delegation: new names do not get around it", more, ["hold", "hold", "exhausted"]);
+    for (let i = 60; i < 68; i++) more.push((await exec(`buyer-${i}`, low)).execution_decision);
+    check("and for the whole delegation (10 failed by default): new names do not get around it", more,
+      ["hold", "hold", "hold", "hold", "hold", "hold", "hold", "exhausted"]);
   });
-  await attempt("no delegation ceiling", async () => {
-    let refused = null;
-    try {
-      const w = world();
-      const p = createPreflight({ hooks: w.hooks, storage: memStorage(), limits: { execution: 3 } });
-      await p.runExecution({ delegationKey: "seller:send_offer:d1", execution: "b", toolCall: { name: TOOL.name, arguments: OK } });
-    } catch (e) { refused = e.message; }
-    check("the delegation's ceiling is the adopting system's to give: without it, runExecution is refused",
-      /limits\.delegation/.test(refused ?? ""), true);
+  await attempt("ceilings changed", async () => {
+    const { exec } = await opened({ limits: { execution: 1, delegation: 2 } });
+    const low = { ...OK, price: 50 };
+    const got = [(await exec("buyer-17", low)).execution_decision, (await exec("buyer-17", low)).execution_decision,
+                 (await exec("buyer-18", low)).execution_decision, (await exec("buyer-19", low)).execution_decision];
+    check("the adopting system may change both ceilings", got, ["hold", "exhausted", "hold", "exhausted"]);
   });
 
   heading("5. a field no line binds");
@@ -264,9 +284,9 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
   await attempt("closing", async () => {
     const { preflight, open, exec, executed, storage } = await opened();
     await executed(await exec("buyer-17", OK));
-    const closed = await preflight.closeDelegation({ delegationKey: open.action_key, reason: "ended" });
-    check("the end is recorded under the delegation, with the executions it ran", [closed.kind, closed.actor, closed.reason, closed.executions],
-      ["delegation_closed", "executor", "ended", 1]);
+    const closed = await preflight.closeDelegation({ delegationKey: open.action_key, reason: "model_closed" });
+    check("the end is recorded under the delegation, with what ended it and the executions it ran", [closed.kind, closed.actor, closed.reason, closed.executions],
+      ["delegation_closed", "executor", "model_closed", 1]);
     const after = await exec("buyer-23", OK);
     check("  a value after the end does not run", after.execution_decision, "delegation_closed");
     check("  the delegation's key holds the opening and the end only",
@@ -276,10 +296,13 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
     const { preflight, open } = await opened();
     const closed = await preflight.closeDelegation({ delegationKey: open.action_key, reason: "replaced" });
     check("a delegation that ran nothing is recorded as ended too", [closed.reason, closed.executions], ["replaced", 0]);
+    let refused = null;
+    try { await preflight.closeDelegation({ delegationKey: open.action_key, reason: "whatever" }); } catch (e) { refused = e.message; }
+    check("  an end that is none of the four is refused", typeof refused, "string");
   });
   await attempt("not opened", async () => {
     const w = world();
-    const p = createPreflight({ hooks: w.hooks, storage: memStorage(), limits: LIMITS });
+    const p = createPreflight({ hooks: w.hooks, storage: memStorage() });
     const r = await p.runExecution({ delegationKey: "seller:send_offer:never", execution: "b", toolCall: { name: TOOL.name, arguments: OK } });
     check("an execution under a delegation that was never opened does not run", r.execution_decision, "delegation_closed");
   });
@@ -290,6 +313,63 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
     const r = await exec("buyer-17", OK);
     check("the provider's lines changed since opening: not run, the delegation must be opened again (6.1)",
       [r.execution_decision, r.checklist_changed !== null && r.checklist_changed !== undefined], ["delegation_closed", true]);
+  });
+
+  heading("7. asking at trigger time, and how long an answer is waited for");
+  // "Ask me for any price under 100": a [Verify] line the user approves for the values shown.
+  const ASK = { id: "u_ask", label: "Verify", stated_as: "Ask me for any price under 100.", constrains: ["price"],
+                compare: { kind: "user_approval" } };
+  const asking = async () => {
+    const clock = testClock();
+    const o = await opened({ clock, userChecklist: [FLOOR, NO_ADDRESS, ASK] });
+    return { ...o, clock };
+  };
+  await attempt("not reachable", async () => {
+    const { exec } = await asking();
+    check("approval needed, and the user cannot be reached: user_unavailable", (await exec("buyer-17", OK)).execution_decision, "user_unavailable");
+  });
+  await attempt("answered in time", async () => {
+    const { exec, clock } = await asking();
+    const asked = await exec("buyer-17", OK, { userReachable: true });
+    check("the user can be reached: asked, for the values shown", [asked.execution_decision, (asked.gate?.questions ?? []).map(q => q.target)],
+      ["ask_user", ["u_ask"]]);
+    clock.advance(2);
+    const yes = await exec("buyer-17", OK, { userReachable: true, reply: { u_ask: true } });
+    check("  a yes within the waiting time: executes", [yes.execution_decision, (yes.user_checklist ?? []).find(i => i.id === "u_ask")?.source],
+      ["execute", "user_answer"]);
+  });
+  await attempt("answered late", async () => {
+    const { exec, clock } = await asking();
+    await exec("buyer-17", OK, { userReachable: true });
+    clock.advance(6);
+    const late = await exec("buyer-17", OK, { userReachable: true, reply: { u_ask: true } });
+    check("a yes after the waiting time (5 minutes by default): not used, as if no one was there",
+      late.execution_decision, "user_unavailable");
+  });
+  await attempt("answer for other values", async () => {
+    const { exec } = await asking();
+    await exec("buyer-17", OK, { userReachable: true });
+    const other = await exec("buyer-17", { ...OK, price: 91 }, { userReachable: true, reply: { u_ask: true } });
+    check("a yes given for 95 does not approve 91: asked again", other.execution_decision, "ask_user");
+  });
+  await attempt("a value asked at trigger time", async () => {
+    const clock = testClock();
+    const { exec } = await opened({ clock });
+    const noPrice = { listing_id: "LST-2291", message: "Let me check." };
+    const asked = await exec("buyer-17", noPrice, { userReachable: true });
+    check("no price made, and the user can be reached: the user is asked for it", [asked.execution_decision, (asked.gate?.questions ?? []).map(q => q.target)],
+      ["ask_user", ["value:price"]]);
+    clock.advance(1);
+    const given = await exec("buyer-17", noPrice, { userReachable: true, reply: { "value:price": 120 } });
+    check("  the value from the user's form: user_answer, located at the form, and compared like any other",
+      [given.execution_decision, field(given, "price").source, field(given, "price").located_at?.form], ["execute", "user_answer", "value:price"]);
+  });
+  await attempt("closed while waiting", async () => {
+    const { exec, preflight, open } = await asking();
+    await exec("buyer-17", OK, { userReachable: true });
+    await preflight.closeDelegation({ delegationKey: open.action_key, reason: "user_end" });
+    const r = await exec("buyer-17", OK, { userReachable: true, reply: { u_ask: true } });
+    check("the delegation ended while it waited: the answer is not used", r.execution_decision, "delegation_closed");
   });
 
   console.log(failures === 0 ? "\nall ok" : `\n${failures} failed`);
