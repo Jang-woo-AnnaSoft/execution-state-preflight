@@ -769,7 +769,7 @@ async function writeStop({ ask, say, model = "model" }, { record, conversation }
 //   { "<their words>": { tool, trust: "user" } }. A name in it is matched by lookup, not by the model.
 async function judgeRound({ ask, model = "model", runId = "run", unitKey = null, measure, readToolDefinition, measurements = [],
                             storage, userId = "user", conversation, toolCall, userChecklist, intentAttempt = 0,
-                            preSetData = {}, priorExecutionState, whenCase, userActionName, derivedData }) {
+                            preSetData = {}, priorExecutionState, whenCase, userActionName }) {
   const hooks = createHooks({ ask, model, runId, unitKey, measure, readToolDefinition, measurements });
   if (whenCase !== undefined && whenCase !== null) {
     if (!WHEN_CASES.includes(whenCase)) throw new Error(`judgeRound: whenCase must be one of ${WHEN_CASES.join(", ")}`);
@@ -781,7 +781,6 @@ async function judgeRound({ ask, model = "model", runId = "run", unitKey = null,
     userId, instruction: conversation, toolCall, preSetData: preSetData ?? {}, priorExecutionState: prior,
     userChecklist, intent_attempt: intentAttempt, tool_attempt: 0,
     ...(userActionName && typeof userActionName === "object" ? { user_action_name: userActionName } : {}),
-    ...(derivedData ? { derived_data: derivedData } : {}),
   });
   await preflight.recordExecutionState(st);
   return st;
@@ -967,13 +966,10 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
   // conversation: every segment so far, each with who wrote it ("user" only for what the user typed).
   // preSetData, priorExecutionState: as judgeRound takes them; left out, read through readPreSet and loadPrior.
   // userChecklist: left out, read through readUserChecklist; given, it is what this run is judged by.
-  // derivedData: values a tool's own model made inside an execution under way (spec 5.2 derived_data):
-  //   { from: <action_key of that execution's record>, values: { field: value } }. Each is judged when it
-  //   enters this call's input schema, like any other value. Not the agent's model: it never gives these.
-  //   Not a derived value either (derived: true on a field): that is the user's words worked out with other
-  //   inputs, from the instruction.
   // whenCase: this run's, where your scheduler started it (see judgeRound).
   async function run({ unitKey, conversation, toolCall, userChecklist: given, preSetData, priorExecutionState, whenCase, derivedData }) {
+    // A value made in a delegation is judged by the library's runExecution (spec 5.2), not by a run of the gate.
+    if (derivedData !== undefined) throw new Error("judge.run: derivedData is replaced by openDelegation and runExecution (library 1.51)");
     round += 1;
     const userChecklist = given !== undefined ? given
       : typeof readUserChecklist === "function" ? ((await readUserChecklist(userId, toolCall?.name)) ?? []) : [];
@@ -985,7 +981,7 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
     const st = await judgeRound({ ask, model, runId: `${runId}-${round}`, unitKey, measure, readToolDefinition, measurements,
                                   storage, userId, conversation, toolCall, userChecklist, intentAttempt,
                                   preSetData: settings, priorExecutionState,
-                                  whenCase: whenCase ?? productWhenCase, userActionName: names, derivedData });
+                                  whenCase: whenCase ?? productWhenCase, userActionName: names });
     // Raised while the gate keeps asking for a restatement; kept where it ran out; anything else starts
     //   the count again.
     const next = st.gate?.next_intent_attempt;
