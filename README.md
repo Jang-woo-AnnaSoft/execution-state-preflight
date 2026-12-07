@@ -9,7 +9,7 @@ Whoever owns a rule writes and changes it as a single line of plain language, no
 
 Starting from the tool, the [specification](./spec.en.md) sets what form a rule takes and who sets it; the code checks it and records why.
 
-Not a safety brake. Only what has a confirmed source runs, exactly as it is. The intent and the values come from the user's words and the system's data; each condition is declared by whoever is responsible for it. The model reads and translates, but does not decide. Every run and every block is recorded with its reason and whose part it was. [More than run or block](./model-reasons-agent-executes.en.md#more-than-run-or-block)
+**Other approaches verify the model's output; this checks the source.** They take the call the model made and ask whether it is allowed or looks safe, often as a score. Here the model's call is not a source: a value it filled in is not judged right or wrong; it has no source, so it does not run. Not a safety brake. Only what has a confirmed source runs, exactly as it is. The intent and the values come from the user's words and the system's data; each condition is declared by whoever is responsible for it. The model reads and translates, but does not decide. Every run and every block is recorded with its reason and whose part it was. [More than run or block](./model-reasons-agent-executes.en.md#more-than-run-or-block)
 
 Rules can be written not only for MCP tools but at every point an agent passes through, apart from what the model reads.
 
