@@ -1968,11 +1968,12 @@ function locatedWithdrawal(claim, condAt, instruction) {
       (at.located_at.segment_index === condAt.segment_index && at.located_at.span[0] < condAt.span[1]))) {
     return { bad: "the words taking it back come before the condition" };
   }
-  return { quote: w.quote, located_at: at.located_at, status: "proposed" };
+  // 4.4: the user's words taking it back are the consent; nothing more is asked.
+  return { quote: w.quote, located_at: at.located_at, status: "confirmed" };
 }
 // [KEEP] Where the user's words ask to keep something for next time ("from now on", "save it"): located in
 //   the user's own words, as a taking back is. Nothing is kept from it here: the record says what the user
-//   asked to keep, and the adopting system asks, after the run, before it writes (4.4).
+//   asked to keep, and the adopting system writes it (4.4: the user's words are the consent).
 function locatedKeep(k, instruction) {
   if (!k || typeof k !== "object") return null;
   const at = checkC2Claim({ value: k.quote, segment_index: k.segment_index, span: k.span }, instruction);
@@ -2505,7 +2506,7 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   // [DELEGATION] What the provider declared and the schema, as read now: an execution compares them with
   //   what it reads then (6.1).
   const delegationBasis = delegation === true
-    ? { provider_raw_hash: providerRawHash(rawProviderConditions), schema_hash: schemaHash } : null;
+    ? { provider_raw_hash: providerRawHash(rawProviderConditions), schema_hash: schemaHash, user_id: userId ?? null } : null;
   // Normalized here rather than at the loop: the at_instruction records carry this array too, and a hook
   //   that returns a non-array would otherwise put null in provider_checklist, which already means "no
   //   decision made".
@@ -2960,7 +2961,14 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
               description: a.it.description ?? a.it.stated_as ?? null, approve: approvalPrompt(a.it, fieldsNow) })),
             formItems: formRequests.filter(r => r.proposal && userFormsNow.some(i => i.id === r.item_id)),
             withdrawItems: checklist.filter(i => i?.withdrawal?.status === "proposed"),
-            values: [...fields, ...extra_fields] })
+            values: [...fields, ...extra_fields],
+            // An item the user approves for a value still being asked is asked with it, for the value shown
+            //   ([SHOWN TOGETHER]), as at the trigger.
+            waitingItems: checklist.filter(i => i && typeof i === "object" && !userNotALimit(i) && !preferAnswered(i) && !i.form_pending &&
+                (i.form_none || i.compare?.kind === "user_approval") &&
+                i.withdrawal?.status !== "proposed" && i.withdrawal?.status !== "confirmed" &&
+                (i.constrains ?? []).some(n => fieldsNow.get(n)?.status !== "known"))
+              .map(i => ({ ...i, waiting_on: (i.constrains ?? []).filter(n => fieldsNow.get(n)?.status !== "known") })) })
         : null;
       if (asked) value_checks.push(...asked.checks);
       // Block the scheduling itself (fail-closed). This is the last moment the user is present.
@@ -3055,7 +3063,19 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
       // [DELEGATION] The opening: what it was opened under, and the notices told now, while the user is here
       //   (3.3). Its executions read it; nothing of the user's words is kept for them.
       ...(delegation === true
-        ? { delegation: true, delegation_basis: delegationBasis, ...(disclosuresNow.length ? { disclosures: disclosuresNow } : {}) }
+        ? { delegation: true, delegation_basis: delegationBasis, ...(disclosuresNow.length ? { disclosures: disclosuresNow } : {}),
+            // [KEEP] What the user's words in this instruction ask to keep, take back, or say for this
+            //   delegation (4.4): written by the adopting system, the lines for the delegation when it opens,
+            //   the rest when it closes. The words are the consent.
+            ...(() => {
+              const k = keepFacts(withApprovalNow(checklist).map(it => {
+                if (!it || typeof it !== "object") return it;
+                if (it.withdrawal?.status === "confirmed") return { ...it, status: "withdrawn" };
+                const l = it.label === "prefer" ? "prefer" : userLabelOf(it);
+                return l === "prefer" ? { ...it, status: "prefer" } : l === "notice" ? { ...it, status: "disclosure_required" } : it;
+              }), [...fields, ...extra_fields], extraction.keepValues);
+              return k ? { keep: k } : {};
+            })() }
         // The digest it was scheduled under goes with it, written by the gate after the hook, so the trigger
         //   run can tell whether the rules changed in between (6.1).
         : { deferred_input: {
@@ -3808,11 +3828,35 @@ async function runExecution(h, { delegationKey, execution, toolCall, userReachab
   const userItems = (opening.user_checklist ?? []).filter(i => i && typeof i === "object");
   const providerItems = (opening.provider_checklist ?? []).filter(c => c && typeof c === "object");
   const fields = [], notTaken = [], formatUnmet = [], formatRepair = [];
+  // [MEASURE] What the system holds is measured now, with the values settled so far (4.5: what was filled by
+  //   lookup is checked again at trigger time; 3.5: system state is not inherited).
+  const measurements = [], measureCache = new Map(), toMeasure = [];
+  const settledNow = () => Object.fromEntries(fields.filter(f => f.status === "known").map(f => [f.name, f.value]));
+  async function measureNow(name) {
+    const margs = { values: settledNow(), userId: opening.delegation_basis?.user_id ?? null, tool: toolName };
+    const cacheKey = `${name}\u0000${stableJson(margs.values)}`;
+    if (measureCache.has(cacheKey)) return measureCache.get(cacheKey);
+    const out = await safeHook(h.measure, [name, margs], lookupFailed("measured_data"));
+    const none = noneReport(out);
+    measurements.push({ name, with: Object.keys(margs.values).sort(),
+      result: out?.[LOOKUP_HOOK_FAILED] ? "failed" : out === undefined ? "no_report"
+        : none ? (none === "malformed" ? "rejected" : none)
+        : out?.valid === true ? "found" : out?.valid === false ? "cannot_answer" : "rejected",
+      ...(out?.valid === true && !none ? { value: out.value } : {}) });
+    measureCache.set(cacheKey, out);
+    return out;
+  }
   // The call that opened the delegation was judged when it opened: its arguments are not compared again.
   const openingCall = typeof tool_call.id === "string" && tool_call.id !== "" && tool_call.id === opening.tool_call?.id;
   for (const name of Object.keys(props)) {
     const before = openedFields.get(name);
     const given = Object.prototype.hasOwnProperty.call(args, name);
+    // A value the system gives is measured again now, after the values the user and the delegation give.
+    if (before && (before.source === "measured_data" ||
+        (before.status !== "known" && before.route === "system_lookup" && (before.allowed_sources ?? []).includes("measured_data")))) {
+      toMeasure.push(before);
+      continue;
+    }
     if (before && before.status === "known") {
       fields.push(before);
       // A value settled when the delegation opened does not change in it (1.1). A call that says otherwise is
@@ -3831,7 +3875,10 @@ async function runExecution(h, { delegationKey, execution, toolCall, userReachab
     const facts = { settled_at_execution: settledAt, range_declared: lines.length > 0 };
     // A value the user gave in a form, for the question this execution asked (5.2: the form's field is the
     //   user's, and it is the location).
-    const valueAnswer = given ? undefined : answerFor(`value:${name}`, null);
+    const typedAnswer = given ? undefined : answerFor(`value:${name}`, null);
+    const t = props[name]?.type;
+    const valueAnswer = typeof typedAnswer === "string" && (t === "number" || t === "integer") && typedAnswer.trim() !== "" && Number.isFinite(Number(typedAnswer))
+      ? Number(typedAnswer) : typeof typedAnswer === "boolean" ? undefined : typedAnswer;
     if (valueAnswer !== undefined && allowed.includes("user_answer")) {
       const rec = { name, value: valueAnswer, status: "known", source: "user_answer", origin_source: "user_answer",
         located_at: { form: `value:${name}`, delegation: delegationKey, execution }, allowed_sources: allowed, resolved_at: now,
@@ -3873,6 +3920,31 @@ async function runExecution(h, { delegationKey, execution, toolCall, userReachab
     fields.push({ name, value: undefined, status: "unknown", source: null, allowed_sources: allowed, resolved_at: now,
       lookup_trace: [], route: required.has(name) ? (allowed.includes("user_answer") ? "ask_user" : "definition_repair") : null, ...facts });
   }
+  for (const before of toMeasure) {
+    const name = before.name;
+    const base = { name, allowed_sources: before.allowed_sources ?? [], resolved_at: now,
+      ...(before.settled_at_execution ? { settled_at_execution: true, range_declared: before.range_declared ?? false } : {}),
+      ...(before.source_rule_ids ? { source_rule_ids: before.source_rule_ids } : {}) };
+    const out = await measureNow(name);
+    const none = noneReport(out);
+    if (out?.valid === true && !none) {
+      const rec = { ...base, value: out.value, status: "known", source: "measured_data", origin_source: "measured_data",
+        lookup_trace: [{ source: "measured_data", result: "found" }] };
+      const v = await safeHook(h.validateFieldSchema, [rec.value, props[name], { fields }, name],
+        e => ({ unverified: `validation hook failed: ${e?.message ?? String(e)}` }));
+      if (v === null || v === undefined) fields.push({ ...rec, format_check: { status: "checked", source: "measured_data" } });
+      else {
+        fields.push({ ...rec, value: undefined, status: "unknown", source: null, route: "definition_repair",
+          note: `the measured value does not fit: ${typeof v === "string" ? v : v?.unverified}` });
+      }
+    } else if (none === "absent" || none === "no_place") {
+      fields.push({ ...base, value: undefined, status: "null", source: null, lookup_trace: [{ source: "measured_data", result: none }], route: null });
+    } else {
+      fields.push({ ...base, value: undefined, status: "unknown", source: null,
+        lookup_trace: [{ source: "measured_data", result: out?.[LOOKUP_HOOK_FAILED] ? "failed" : "no_report" }],
+        route: out?.[LOOKUP_HOOK_FAILED] ? "definition_repair" : "system_lookup" });
+    }
+  }
   const byName = new Map(fields.map(f => [f.name, f]));
   const known = n => byName.get(n)?.status === "known";
   const valuesOf = names => Object.fromEntries((names ?? []).map(n => [n, byName.get(n)?.value]));
@@ -3880,21 +3952,40 @@ async function runExecution(h, { delegationKey, execution, toolCall, userReachab
 
   // The conditions, in the forms confirmed when the delegation opened. [Notice] was told then.
   const unmet = [...formatUnmet], repair = [], questions = [];
-  const askFor = (target, declared_by, description, constrains) => {
+  const shownOf = names => Object.fromEntries((names ?? []).map(n => [n, renderValue(byName.get(n)?.value, props[n])]));
+  const askFor = (item, target, declared_by, description, constrains) => {
     const values = valuesOf(constrains);
+    // An approval given when the delegation opened, bound to the values shown then (6.3), holds for the same
+    //   values.
+    const given = item?.approval && item.approved_at === "at_instruction" && typeof item.approval.answer === "boolean" &&
+      (constrains ?? []).every(n => stableJson(item.approval.shown?.[n]) === stableJson(byName.get(n)?.value)) ? item.approval : null;
+    if (given?.answer === true) return { status: "verified", source: "user_answer", approval: given };
+    if (given?.answer === false) { unmet.push({ id: target, declared_by, note: "the user said no for these values when the delegation opened" }); return { status: "unmet", source: "user_answer" }; }
     const a = answerFor(target, values);
     if (a === true) return { status: "verified", source: "user_answer", approval: { values, at: now } };
     if (a === false) { unmet.push({ id: target, declared_by, note: "the user said no for the values shown" }); return { status: "unmet", source: "user_answer" }; }
-    questions.push({ target, kind: "approval", declared_by, description, values });
+    questions.push({ target, kind: "approve", id: target, declared_by, description, values, shown_text: shownOf(constrains) });
     return { status: "unverified", source: null };
   };
   const user_checklist = [];
   for (const it of userItems) {
-    if (userNotALimit(it)) { user_checklist.push(it); continue; }
+    // Told when the delegation opened, or what the user would like: neither is compared (3.3).
+    if (userNotALimit(it)) {
+      user_checklist.push(userLabelOf(it) === "notice"
+        ? { ...it, status: "disclosure_required", source: null, note: "the user asked to be told: told when the delegation opened (3.3)" }
+        : { ...it, status: "prefer", source: it.prefer_answer ? "user_answer" : null, note: "what the user would like: not a slot (3.3)" });
+      continue;
+    }
+    // Taken back in the user's words when the delegation opened: kept in the record, not compared (4.4).
+    if (it.withdrawal?.status === "confirmed") {
+      user_checklist.push({ ...it, status: "withdrawn", source: "user_answer", note: `the user took it back ("${it.withdrawal.quote}")` });
+      continue;
+    }
     const on = Array.isArray(it.constrains) ? it.constrains : [];
     if (!on.every(known)) { user_checklist.push({ ...it, status: "pending_on_slot", source: null, waiting_on: on.filter(n => !known(n)) }); continue; }
-    if (it.form_none || it.compare?.kind === "user_approval") {
-      user_checklist.push({ ...it, ...askFor(it.id, "user", it.description ?? it.stated_as ?? null, on) });
+    // No form to compare it in: it is the user's to approve for the values shown, as when it opened.
+    if (it.form_none || it.compare?.kind === "user_approval" || it.compare === null || it.compare === undefined) {
+      user_checklist.push({ ...it, ...askFor(it, it.id, "user", it.description ?? it.stated_as ?? null, on) });
       continue;
     }
     const out = await safeHook(h.verifyUserChecklistItem, [it, ctx], e => ({ status: "unverified", source: null, note: `hook failed: ${e?.message ?? String(e)}` }));
@@ -3921,14 +4012,27 @@ async function runExecution(h, { delegationKey, execution, toolCall, userReachab
       if (!ok) unmet.push({ id: c.id ?? null, declared_by: "provider", note: `${rule.slot} came from ${byName.get(rule.slot).source}` });
       continue;
     }
-    const out = await safeHook(h.verifyProviderCondition, [c, ctx], e => ({ status: "unverified", source: null, note: `hook failed: ${e?.message ?? String(e)}` }));
-    if (out?.status === "checked") { provider_checklist.push({ ...c, ...out, status: "checked" }); continue; }
+    const measureName = c.compare?.source === "measured_data" && typeof c.compare.measure === "string" ? c.compare.measure : null;
+    const condCtx = measureName
+      ? { ...ctx, measurements: { [measureName]: await (async () => {
+          const m = await measureNow(measureName);
+          return m?.[LOOKUP_HOOK_FAILED] ? { valid: false, failed: m.detail } : m;
+        })() } }
+      : ctx;
+    let out = await safeHook(h.verifyProviderCondition, [c, condCtx], e => ({ status: "unverified", source: null, note: `hook failed: ${e?.message ?? String(e)}` }));
+    const unfit = out?.status === "unmet" && measureName ? unfitMeasurement(c.compare.schema, condCtx.measurements[measureName]) : null;
+    if (unfit) out = { status: "unverified", source: null, unfit_measurement: unfit, note: `the form does not fit what was measured (${unfit.why})` };
+    // [Required] is confirmed only from a declared system source (3.3).
+    if (l === "required" && (out?.status === "checked" || out?.status === "unmet") && !SYSTEM_SOURCES.has(out?.source)) {
+      out = { status: "unverified", source: null, note: `[Required] is confirmed only from a system source; the hook said ${JSON.stringify(out?.source ?? null)}` };
+    }
+    if (out?.status === "checked" && out?.source) { provider_checklist.push({ ...c, ...out, status: "checked" }); continue; }
     if (out?.status === "unmet" && out?.source) {
       provider_checklist.push({ ...c, ...out, status: "unmet" });
       unmet.push({ id: c.id ?? null, declared_by: "provider", note: out.note ?? null });
       continue;
     }
-    if (l === "verify") { provider_checklist.push({ ...c, ...askFor(c.id, "provider", c.description ?? null, on) }); continue; }
+    if (l === "verify") { provider_checklist.push({ ...c, ...askFor(c, c.id, "provider", c.description ?? null, on) }); continue; }
     provider_checklist.push({ ...c, status: "unverified", source: null, route: "definition_repair" });
     repair.push({ id: c.id ?? null, description: c.description ?? null, declared_by: "provider" });
   }
@@ -3937,40 +4041,49 @@ async function runExecution(h, { delegationKey, execution, toolCall, userReachab
   //   (hold), then what cannot be checked (definition_repair), then what only the user can give.
   const unknownRequired = fields.filter(f => required.has(f.name) && f.status !== "known");
   for (const f of unknownRequired) {
-    if (f.route === "ask_user") questions.push({ target: `value:${f.name}`, kind: "value", declared_by: "provider", description: null, values: null });
+    if (f.route === "ask_user") questions.push({ target: `value:${f.name}`, kind: "value", slot: f.name, declared_by: "provider", values: null });
+    // The system reported none for a required value: a finished check that prohibits (5.1, 4.5).
+    if (f.status === "null") unmet.push({ id: `null:${f.name}`, declared_by: "system", description: `${f.name}: the system holds none`, note: null });
   }
-  const repairFields = [...notTaken, ...unknownRequired.filter(f => f.route !== "ask_user").map(f => ({ name: f.name, note: "no source left for it" }))];
+  const systemWait = unknownRequired.filter(f => f.status === "unknown" && f.route === "system_lookup");
+  const repairFields = [...notTaken, ...unknownRequired.filter(f => f.status === "unknown" && f.route !== "ask_user" && f.route !== "system_lookup")
+    .map(f => ({ name: f.name, note: f.note ?? "no source left for it" }))];
   const call_arguments = Object.fromEntries(fields.filter(f => f.status === "known").map(f => [f.name, f.value]));
   let payload_violation = null;
-  if (!unmet.length && !repair.length && !repairFields.length && !formatRepair.length && !questions.length) {
+  if (!unmet.length && !repair.length && !repairFields.length && !formatRepair.length && !systemWait.length && !questions.length) {
     const pv = await safeHook(h.validatePayload, [call_arguments, schema, ctx], e => ({ unverified: `validation hook failed: ${e?.message ?? String(e)}` }));
     if (typeof pv === "string") payload_violation = pv;
     else if (pv !== null && pv !== undefined) formatRepair.push({ slot: null, note: pv?.unverified ?? "the call could not be checked" });
   }
   const decision = unmet.length || payload_violation ? "hold"
     : repair.length || repairFields.length || formatRepair.length ? "definition_repair"
+    : systemWait.length ? "system_lookup"
     : questions.length ? (userReachable === true ? "ask_user" : "user_unavailable")
     : "execute";
   const gate = {
-    kind: decision,
+    ...(decision === "execute" ? {} : { kind: decision }),
     ...(unmet.length ? { unmet } : {}),
     ...(payload_violation ? { payload_violation } : {}),
     ...(repair.length ? { definition_repair: repair } : {}),
     ...(formatRepair.length ? { definition_repair_checks: formatRepair } : {}),
     ...(repairFields.length ? { definition_repair_fields: repairFields } : {}),
     ...(questions.length && (decision === "ask_user" || decision === "user_unavailable")
-      ? { questions, unknown_fields: unknownRequired.filter(f => f.route === "ask_user").map(f => ({ name: f.name })) } : {}),
+      ? { questions, unknown_fields: unknownRequired.filter(f => f.route === "ask_user").map(f => ({ name: f.name })),
+          question_block: questions.map(q => (q.kind === "value" ? `${q.slot}: not given yet`
+            : `${q.description ?? q.id}${Object.keys(q.shown_text ?? {}).length ? ` — for ${Object.entries(q.shown_text).map(([k, v]) => `${k} = ${v}`).join(", ")}` : ""}`)) } : {}),
     ...(decision === "user_unavailable" ? { note: "the user would have to be asked, and cannot be reached (4.5)" } : {}),
+    ...(systemWait.length ? { system_lookup: systemWait.map(f => ({ name: f.name })) } : {}),
   };
   const reason = decision === "execute" ? `execute: delegation ${delegationKey}, execution ${execution}`
     : decision === "hold" ? `hold: unmet ${[...unmet.map(u => u.id), ...(payload_violation ? ["payload"] : [])].join(", ")}`
     : decision === "definition_repair" ? `definition_repair: ${[...repair.map(r => r.id), ...repairFields.map(f => f.name), ...formatRepair.map(f => f.slot)].join(", ")}`
     : `${decision}: ${questions.map(q => q.target).join(", ")}`;
   return write({
-    fixed, tool_definition: opening.tool_definition ?? null, fields, extra_fields: null,
+    fixed, tool_definition: opening.tool_definition ?? null, measurements, fields, extra_fields: null,
     user_checklist, provider_checklist, unknown_count: unknownRequired.length,
     unverified_checklist_count: user_checklist.filter(i => i.status === "unverified").length,
     unverified_provider_count: provider_checklist.filter(i => i.status === "unverified").length,
+    value_checks: [], unverified_value_check_count: 0,
     checklist_digest: opening.checklist_digest ?? null, checklist_changed: null,
     gate, call_arguments: decision === "execute" ? call_arguments : null,
     execution_decision: decision, reason,
