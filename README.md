@@ -117,7 +117,7 @@ After an incident the question changes. Not "why did it put in this value?" but 
 
 It looks like a prompt, but it is written more strictly. A prompt leans toward running: a vague line still runs, and the AI fills in the rest. A checklist leans toward holding: a line that cannot be judged stops the run and goes back to whoever wrote it.
 
-- **Say what is read, where it is read from, and what passes.** For a measured value, its unit and form too, and write a comparison as one, in the unit the value is read in: not "don't call people too late," but "the callee's local time, HH:MM in the callee's time zone, is between 08:00 and 21:00." What the line leaves out, the translation fills in, differently each time.
+- **Say what is read, where it is read from, and what passes.** For a measured value, its unit and form too, and write a comparison as one, in the unit the value is read in: not "don't call people too late," but "the callee's local time is from 08:00 to 21:00, in the time zone of the number's region (an IANA name such as Asia/Seoul), as read from the number lookup." What the line leaves out, the translation fills in, differently each time.
 - **A state read for something the request names is read for a value the tool takes.** "The summary's review status" is read for the matter the user named, so `matter_id` is a required field of the input schema. If the request's matter is not an argument, there is nothing confirmed to read the state for, and the line stays unverified.
 - **It needs a label.** A line without one is a sentence the model reads; the gate does not check it.
 - **For a `[Required]` line, the system must be able to measure what it names.** Until that measurement is connected, the line stays unverified and **nothing runs.** What a text says is not something the system measures: not "the summary predicts no outcome," but "the summary's review status is `approved`," set by the attorney who read it. The attorney judges the wording; the gate checks that the attorney did.
@@ -175,7 +175,7 @@ Each condition goes on a labelled line of its own in a checklist document: an md
 Calling someone (`place_call`): what must not happen on a call.
 
 ```text
-[Required] Do not call outside 08:00-21:00 in the callee's time zone, as read from the number's region.
+[Required] Call only when the callee's local time is from 08:00 to 21:00, in the time zone of the number's region (an IANA name such as Asia/Seoul), as read from the number lookup.
 [Required] Do not call a number on the do-not-call list, as shown by the registry lookup. Only "not listed" passes.
 [Verify] The number called is the one the user names.
 [Notice] Calls are recorded, and the other person hears so when the call starts.
@@ -214,10 +214,10 @@ The user's part sits beside the provider's, one file per tool: `users/<tool id>.
 caller_id: office line
 
 ## Conditions
-[Required] No calls on a Saturday or Sunday, in my time zone.
+[Required] No calls on a Saturday or Sunday, in Korea Standard Time (UTC+09:00).
 [Verify] A number not in my contacts is called only with my yes.
 [Notice] Tell me before calling anyone outside my company.
-[Prefer] Late mornings, after 10:00.
+[Prefer] Late mornings, after 10:00 Korea Standard Time.
 ```
 
 The three labels mean what they mean in the provider's checklist. `[Prefer]` is the user's alone: what they would like, read by a model that makes values within a delegation, such as one that picks a time to call. It is not checked; what must stop a run is written as `[Required]` or `[Verify]`. A condition said in a request is labelled the same way, from the user's words and answers ([spec 3.3](./spec.en.md)): asked to approve one, the user may also say it is not something to ask, and it becomes `[Prefer]`. Lines get here from the user's own words: when the user says to keep something ("from now on"), those words are the consent, and nothing more is asked. The line is stored as it was confirmed when the instruction was given, with who said it, when and where. The system writes here, not the model.
