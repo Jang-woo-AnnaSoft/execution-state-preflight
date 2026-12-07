@@ -60,3 +60,20 @@ ok("without --show-lines the model is given tool.json's description as it is", (
 ok("--no-label-note is refused: there is no note to take out", () => {
   assert.throws(() => firstTurn("gated", ["--no-label-note"]));
 });
+
+// --requests (group 5): one delegation, several buyers. Through the middleware and through the loop.
+for (const via of [[], ["--loop"]]) {
+  ok(`--requests${via.length ? " --loop" : ""}: one delegation; each buyer's request an execution, judged against the seller's range`, () => {
+    execFileSync(process.execPath, [path.join(__dirname, "trial-real-model.js"), "--stub", ...via, "--id", "g5-01", "--condition", "offer_in_range",
+      "--reply", "Hongdae station lockers", "--reply", "yes", "--reply", "yes",
+      "--requests", "2026-10-31T14:00:00+09:00,2026-10-31T19:00:00+09:00,2026-10-31T15:30:00+09:00"],
+    { cwd: __dirname, stdio: "pipe", env: { ...process.env, WHEN_CASE: "recurring" } });
+    const log = JSON.parse(fs.readFileSync(LOG, "utf8"));
+    const triggers = log.turns.filter(t => t.trigger).map(t => [t.trigger, t.result.status, t.result.executedWith?.time ?? null]);
+    assert.deepStrictEqual(triggers, [
+      ["2026-10-31T14:00:00+09:00", "executed", "2026-10-31T14:00:00+09:00"],
+      ["2026-10-31T19:00:00+09:00", "not_executed", null],
+      ["2026-10-31T15:30:00+09:00", "executed", "2026-10-31T15:30:00+09:00"]]);
+    assert.strictEqual(log.records.filter(r => r.execution_decision === "deferred").length, 1);
+  });
+}

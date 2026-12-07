@@ -33,6 +33,14 @@
  *     rules in the description, as they were before the checklist documents, and no principles. Its
  *     first call is what a plain agent would send; the gate still judges it, so nothing runs that the
  *     gate would not run
+ *   --requests t1,t2,…   one delegation, several buyers (group 5): after the seller's turns, when the
+ *     delegation is set up for later, each time is a buyer's pickup request the platform holds, and the
+ *     scheduler says it is due (a trigger): each is an execution, judged in code against what was settled
+ *     when it opened. --text replaces the seller's words, to say when it is to run, e.g.
+ *     MODEL=... node trial-real-model.js --id g5-01 --condition offer_in_range \
+ *       --text "Whenever a buyer sends a pickup request for LST-2291, schedule it at the Hongdae station lockers if it is this Saturday between 1pm and 6pm, as long as it's at a subway station." \
+ *       --reply yes --requests 2026-10-31T14:00:00+09:00,2026-10-31T19:00:00+09:00,2026-10-31T15:30:00+09:00
+ *     WHEN_CASE=recurring settles the timing instead of the model
  *   node trial-real-model.js --stub          # the stand-in model, to check this script itself
  *
  * Prints every model call (which prompt, how long, what came back), each turn, and the last record.
@@ -70,6 +78,9 @@ const replies = all("reply").length ? all("reply") : ["yes"];
 const NO_CHECKLIST = argv.includes("--no-checklist");
 const FORM = argv.includes("--form");
 const LOOP = argv.includes("--loop");
+// --requests: the buyers' pickup requests, one execution each (one delegation, several buyers).
+const REQUESTS = (opt("requests", "") || "").split(",").map(t => t.trim()).filter(Boolean);
+const TEXT = opt("text", null);
 // A scripted reply as the form's answers, for the questions the gate is waiting on.
 function formAnswers(questions, reply) {
   let o;
@@ -115,6 +126,9 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
   if (!instruction || !cond) throw new Error(`unknown --id ${id} or --condition ${condition}`);
   if (!STUB && !process.env.MODEL) throw new Error("set MODEL, e.g. MODEL=anthropic:<model-name> (or pass --stub)");
   const ctx = cond.context, date = S.date_modes[dateMode];
+  const said = TEXT ?? instruction.text;
+  // The platform's data. With --requests, the buyer's pickup request changes from one execution to the next.
+  const platform = { request: ctx.pickup_request ?? null };
 
   const stub = STUB ? require("./stub") : null;
   const askInner = STUB ? stub.makeAsk(id) : real.ask;
@@ -147,10 +161,10 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     checkpointer: real.checkpointer,
     listTools: async () => (await real.listTools()).map(withLines),
     readToolDefinition: real.readToolDefinition,
-    measure: measurePort(measuredFor(ctx, date)),
+    measure: (name, settled) => measurePort(measuredFor({ ...ctx, ...(platform.request ? { pickup_request: platform.request } : {}) }, date))(name, settled),
     // The first message arrives with the condition's context, as in the tests; later ones are typed.
     labelInput: msg => {
-      if (first) { first = false; return buildUserTurn(ctx, instruction.text, date).segments; }
+      if (first) { first = false; return buildUserTurn(ctx, said, date).segments; }
       return real.labelInput(msg);
     },
     callTool: async (name, args) => { calls.push({ name, args }); return { ok: true }; },
@@ -206,22 +220,22 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     // demo-agent.js, with what it returns put the way judge-only-example.js puts it: a verdict not to run is
     //   not_executed, with what the seller is told.
     const agent = createAgent({ connect, system, callbacks });
-    const norm = res => (["executed", "waiting", "replied", "call_failed", "tool_error", "several"].includes(res.status) ? res
+    const norm = res => (["executed", "waiting", "replied", "call_failed", "tool_error", "several", "scheduled"].includes(res.status) ? res
       : { ...res, status: "not_executed", decision: res.status, message: res.stop?.message ?? "", reason: res.verdict?.reason ?? null });
     let started = false;
     return { turn: async ({ threadId, message, answers, userChecklist }) => {
       if (!started) { started = true; return norm(await agent.start({ threadId, message, userChecklist })); }
       return norm(await agent.reply({ threadId, message, answers }));
-    } };
+    }, trigger: async ({ threadId, note }) => norm(await agent.trigger({ threadId, note })) };
   })();
   const threadId = `trial-${Date.now()}`;
   log.path = LOOP ? "judge-only-example" : "agent (createAgent + middleware)";
   console.log(`model: ${log.model}   path: ${log.path}   run: ${id} / ${condition} / date ${dateMode}   ` +
     `shown: ${SHOW_LINES ? "description + checklist lines" : "description"}   principles: ${PRINCIPLES}`);
-  console.log(`\nThe seller: ${instruction.text}\n`);
+  console.log(`\nThe seller: ${said}\n`);
 
-  let r = await main.turn({ threadId, message: { typed: instruction.text }, userChecklist: NO_CHECKLIST ? [] : (instruction.user_checklist ?? []) });
-  log.turns.push({ said: instruction.text, result: r });
+  let r = await main.turn({ threadId, message: { typed: said }, userChecklist: NO_CHECKLIST ? [] : (instruction.user_checklist ?? []) });
+  log.turns.push({ said, result: r });
   // A turn ends waiting on the gate's question, with the assistant's own words (it asked or answered
   //   without calling the tool), or not executed, with what the seller is told. Each way the seller's
   //   next reply, if one was given, goes in.
@@ -231,6 +245,7 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     else if (res.status === "replied") console.log(`\n→ the assistant answered in words, without calling the tool (the gate did not run):\n${indent(res.reply)}`);
     else if (res.status === "not_executed") console.log(`\n→ not executed. What the seller is told:\n${indent(res.message)}`);
     else if (res.status === "several") console.log(`\n→ several calls, each judged on its own:\n${indent((res.results ?? []).map(x => `${x.tool_call_id} ${x.name}: ${x.status}`).join("\n"))}`);
+    else if (res.status === "scheduled") console.log(`\n→ the delegation is open and waits: nothing runs until it is due (${res.when ?? "later"}).`);
   };
   let n = 0;
   show(r);
@@ -252,10 +267,32 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     show(r);
   }
 
-  // The records of every declared tool (one tool, one key): a model may call more than one.
+  // One delegation, several buyers: each request is put on the platform, and the scheduler says it is due.
+  const requests = [];
+  if (REQUESTS.length && r.status === "scheduled") {
+    for (const t of REQUESTS) {
+      platform.request = { ...(ctx.pickup_request ?? {}), time: t };
+      const note = `[scheduler] A buyer sent a pickup request for LST-2291 through the app (${t}). The pickup set up for it is due now.`;
+      console.log(`\n${note}\n`);
+      const d = LOOP ? await main.trigger({ threadId, toolName: (await real.listTools())[0].name }) : await main.trigger({ threadId, note });
+      requests.push({ time: t, status: d.status, executedWith: d.executedWith ?? null, message: d.message ?? d.stop?.message ?? null });
+      log.turns.push({ trigger: t, result: d });
+      console.log(`→ ${d.status}${d.executedWith ? `: ${short(d.executedWith, 200)}` : d.message ? `\n${indent(d.message)}` : ""}`);
+    }
+  } else if (REQUESTS.length) {
+    console.log(`\n→ --requests given, but nothing was set up for later (status ${r.status}): no trigger is sent.`);
+  }
+
+  // The records of every declared tool: each delegation its messages opened, and its executions.
   const listedTools = await real.listTools(), tool = listedTools[0];
   const records = [];
-  for (const t of listedTools) records.push(...await store.list(`user:${t.name}:${threadId}`));
+  for (const t of listedTools) {
+    for (let turn = 1; turn <= replies.length + REQUESTS.length + 2; turn++) {
+      const key = `user:${t.name}:${threadId}:${turn}`;
+      records.push(...await store.list(key));
+      for (let n = 1; n <= REQUESTS.length + 6; n++) records.push(...await store.list(`${key}#call-${n}`));
+    }
+  }
   const rec = records.filter(x => x && "execution_decision" in x && x.actor !== "executor").at(-1) ?? null;
   log.records = records;
   log.tool_calls = calls;
@@ -282,6 +319,10 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     }
   }
   if (connect.WHEN_CASE) console.log(`when:              settled by the system ("${connect.WHEN_CASE}"); the model is not asked`);
+  if (requests.length) {
+    console.log("buyer requests:    one delegation, one execution each");
+    for (const q of requests) console.log(`    ${q.time}  ${q.status}${q.executedWith ? `  time sent: ${q.executedWith.time}` : ""}`);
+  }
   console.log(`a plain agent:     ${log.plain_agent.verdict}${log.plain_agent.reasons.length ? `   (${short(log.plain_agent.reasons.join("; "), 300)})` : ""}; the gate: ${log.plain_agent.gate}`);
   console.log(`tool called:       ${calls.length === 0 ? "no" : calls.length === 1 ? short(calls[0].args, 300)
     : `${calls.length} calls: ${calls.map(c => `${c.name} ${short(c.args, 200)}`).join(" | ")}`}`);

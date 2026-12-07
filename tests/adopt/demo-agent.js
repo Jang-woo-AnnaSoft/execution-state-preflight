@@ -153,7 +153,18 @@ function createAgent({ connect = defaultConnect, userId = "user", system = syste
     return report(a, config, before);
   }
 
-  return { start, reply, cancel };
+  // [DELEGATION] Your scheduler's word that something set up for later is due (middleware.js, later): a run
+  //   with context { trigger: true }. note: what is due, put to the model as context, not as the user's
+  //   words. The model's call in this run is the delegation's execution; the user is not asked.
+  async function trigger({ threadId, note }) {
+    const a = await agent(), config = configOf(threadId);
+    const before = await nOf(a, config);
+    await a.invoke({ messages: [humanMessage([{ trust: "untrusted", origin: "scheduler", text: note }])] },
+                   { ...config, context: { ...config.context, trigger: true } });
+    return report(a, config, before);
+  }
+
+  return { start, reply, cancel, trigger };
 }
 
 module.exports = { createAgent, systemPrompt };

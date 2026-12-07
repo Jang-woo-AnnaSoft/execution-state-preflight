@@ -303,6 +303,25 @@ const count = (list, hook) => list.filter(h => h === hook).length;
     }
   }
 
+  console.log("\n--- [DELEGATION] set up for later: it waits, and the scheduler's run is its execution ---");
+  {
+    const inner = askAllGiven("g1-01");
+    const t = setup("g1-01", "clean", { text: ALL_GIVEN, ask: async (m, sys, u, h, sh) => (h === "when_case" ? { when_case: "scheduled" } : inner(m, sys, u, h, sh)),
+      toolCalls: [[{ name: TOOL.name, args: { item_id: "LST-2291" }, id: "call_1" }], [], [], [{ name: TOOL.name, args: {}, id: "call_due" }], []] });
+    let state = await t.start();
+    check("opened for later: nothing runs, and the model is told it runs when it is due",
+      [t.calls.length, /set up for later/.test(String(t.toolResult(state)?.content)), state.preflightDelegations?.[TOOL.name]?.when, await t.opening()],
+      [0, true, "scheduled", ["deferred"]]);
+    state = await t.say("thanks");
+    check("  the seller's next message does not end it", [Boolean(state.preflightDelegations?.[TOOL.name]), (await t.store.list(t.key)).some(x => x.kind === "delegation_closed")], [true, false]);
+    // The scheduler's run: its note is context, not the seller's words; the model's call is the execution.
+    state = await t.agent.invoke({ messages: [middleware.humanMessage([{ trust: "untrusted", text: "[scheduler] The pickup is due now." }])] },
+                                 { ...t.config, context: { trigger: true } });
+    check("when it is due: the model's call runs as its execution, with what was settled when it opened",
+      [t.calls.length, t.calls[0]?.time, (await t.decisions(1)).slice(-2)], [1, SAT_2PM, ["execute", "executed"]]);
+    check("  it ran once, and the system ended it", [(await t.store.list(t.key)).at(-1)?.closed_by, state.preflightDelegations?.[TOOL.name] ?? null], ["system", null]);
+  }
+
   console.log("\n--- [ANSWER SHAPES] ---");
   shapes.report(check);
 

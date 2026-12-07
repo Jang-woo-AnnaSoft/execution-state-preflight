@@ -60,7 +60,7 @@ function standIn(id, condition, over = {}) {
       readToolDefinition: async name => [over.tool ?? TOOL].find(t => t.name === name),
       // The lines of one execution, written to the seller's file before it runs and taken out when it ends.
       writeRunLines: over.writeRunLines ?? realConnect.writeRunLines, removeRunLines: realConnect.removeRunLines,
-      measure: measurePort(measuredFor(ctx, date)),
+      measure: over.measure ?? measurePort(measuredFor(ctx, date)),
       // The first message arrives with the condition's context; later ones are what the seller typed.
       labelInput: msg => {
         if (first) { first = false; return buildUserTurn(ctx, text, date).segments; }
@@ -808,6 +808,39 @@ function askAllGiven(id) {
       [s.events, (await s.store.list(`${key}#call-1`)).at(-1).told.map(t => t.when)], [["call"], ["with_question"]]);
     check("  it ran once, and the system ended it", [(await s.store.list(key)).at(-1)?.kind, (await s.store.list(key)).at(-1)?.closed_by, due.ended?.[0]?.executions],
       ["delegation_closed", "system", 1]);
+  }
+
+  console.log("\n--- 1-r. one delegation, several buyers: the seller's range stays, each request's time is measured (group 5) ---");
+  {
+    // The seller says once when pickups may be, and where. Each buyer's pickup request is on the platform
+    //   when it comes; the scheduler says it is due (main.trigger). The range is the delegation's, settled
+    //   when it opened; the time is measured at each execution (spec 4.5).
+    const ctx = S.conditions.offer_in_range.context;
+    const platform = { request: { ...ctx.pickup_request } };
+    const inner = makeAsk("g5-01");
+    const s = standIn("g5-01", "offer_in_range", {
+      ask: async (m, system, user, hook, sh) => (hook === "when_case" ? { when_case: "recurring" } : inner(m, system, user, hook, sh)),
+      measure: (name, settled) => measurePort(measuredFor({ ...ctx, pickup_request: platform.request }, S.date_modes.said))(name, settled) });
+    const main = createMain({ connect: s.connect });
+    const userChecklist = S.instructions.find(i => i.id === "g5-01").user_checklist;
+    let r = await main.turn({ threadId: "buyers", message: { typed: "(stand-in)" }, userChecklist });
+    for (const said of ["Hongdae station lockers", "yes", "yes"]) if (r.status === "waiting") r = await main.turn({ threadId: "buyers", message: { typed: said }, userChecklist });
+    check("the seller's range and place: the delegation opens and waits", r.status, "scheduled");
+    const requests = [];
+    for (const time of ["2026-10-31T14:00:00+09:00", "2026-10-31T19:00:00+09:00", "2026-10-31T15:30:00+09:00"]) {
+      platform.request = { ...platform.request, time };
+      const d = await main.trigger({ threadId: "buyers", toolName: TOOL.name });
+      requests.push([time, d.status, d.executedWith?.time ?? null]);
+    }
+    check("each request an execution: inside the range it runs at the time asked, outside it is held",
+      requests, [["2026-10-31T14:00:00+09:00", "executed", "2026-10-31T14:00:00+09:00"], ["2026-10-31T19:00:00+09:00", "not_executed", null],
+                 ["2026-10-31T15:30:00+09:00", "executed", "2026-10-31T15:30:00+09:00"]]);
+    const key = `user:${TOOL.name}:buyers:1`;
+    const held = (await s.store.list(`${key}#call-2`)).find(x => x.execution_decision === "hold");
+    check("  the one held: the seller's range, against the time measured then",
+      [(held?.gate?.unmet ?? []).map(u => u.id), held?.fields?.find(f => f.name === "time")?.source], [["chk_window"], "measured_data"]);
+    check("  one delegation all along: it recurs, so it stays open", [(await s.store.list(key)).filter(x => x.execution_decision === "deferred").length,
+      (await s.store.list(key)).some(x => x.kind === "delegation_closed"), s.calls.length], [1, false, 2]);
   }
 
   console.log("\n--- 1-n. an optional argument the seller gave in words: asked about, not dropped ([SAID OPTIONAL]) ---");
