@@ -3808,10 +3808,22 @@ async function runExecution(h, { delegationKey, execution, toolCall, userReachab
   const userItems = (opening.user_checklist ?? []).filter(i => i && typeof i === "object");
   const providerItems = (opening.provider_checklist ?? []).filter(c => c && typeof c === "object");
   const fields = [], notTaken = [], formatUnmet = [], formatRepair = [];
+  // The call that opened the delegation was judged when it opened: its arguments are not compared again.
+  const openingCall = typeof tool_call.id === "string" && tool_call.id !== "" && tool_call.id === opening.tool_call?.id;
   for (const name of Object.keys(props)) {
     const before = openedFields.get(name);
     const given = Object.prototype.hasOwnProperty.call(args, name);
-    if (before && before.status === "known") { fields.push(before); continue; }
+    if (before && before.status === "known") {
+      fields.push(before);
+      // A value settled when the delegation opened does not change in it (1.1). A call that says otherwise is
+      //   not run: only values made in the delegation may vary.
+      if (given && !openingCall && !sameCallValue(args[name], before.value, props[name])) {
+        formatUnmet.push({ id: `opened:${name}`, declared_by: "delegation",
+          description: `${name} was settled as ${JSON.stringify(before.value)} when the delegation opened`,
+          note: `the call says ${JSON.stringify(args[name])}` });
+      }
+      continue;
+    }
     const allowed = Array.isArray(before?.allowed_sources) ? before.allowed_sources : [...SOURCES];
     const settledAt = before ? before.settled_at_execution === true
       : (await safeHook(h.isSettledAtExecution, [name, mcpTool], () => true)) !== false;
