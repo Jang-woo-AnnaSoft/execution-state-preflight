@@ -1085,6 +1085,32 @@ function askAllGiven(id) {
         [["[Verify] Public places only.", "[Required] Public places only."]]);
     });
 
+    // [ANSWER FIRST] The seller's answer to the question about a kept line is what they said about that
+    //   line: the same words are not read again, in the same message, as taking it back. A real model read
+    //   "ask me about that each time" and "if not, don't worry about it" both ways, and the line was gone.
+    await inFile(["## Conditions", "[Required] Public places only."], async read => {
+      const r = await run("g1-01", "clean", ["yes, it is public. Ask me about that each time.", "thanks"],
+        { text: ALL_GIVEN, userChecklist: "file", userFile: true, chat: talk(),
+          ask: asking({ taken: [["Public places only.", "Ask me about that each time."]] }) });
+      check("approved, and the same words read as taking the line back: the answer stands, it is [Verify]",
+        [r.calls.length, read().split("\n").filter(l => l.startsWith("["))], [1, [`[Verify] Public places only. (approved by user, ${today}, in chat)`]]);
+    });
+
+    await inFile(["## Conditions", "[Required] Public places only."], async read => {
+      const inner = asking({ taken: [["Public places only.", "if not, don't worry about it"]] });
+      const r = await run("g1-01", "clean", ["If it can be, good; if not, don't worry about it.", "thanks"],
+        { text: ALL_GIVEN, userChecklist: "file", userFile: true, chat: talk(),
+          ask: async (m, sys, u, h) => {
+            if (h !== "replies") return inner(m, sys, u, h);
+            const qs = JSON.parse(u.slice(u.indexOf("Questions:\n") + 11, u.indexOf("\n\nSegments:")));
+            const segs = JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf("\n\nFor each question")));
+            const i = segs.findIndex(x => x.trust === "user" && x.text.includes("don't worry"));
+            return { replies: qs.filter(q => q.kind === "approve").map(q => ({ ...NO_REPLY, target: q.target, prefer: true, quote: "If it can be, good; if not, don't worry about it.", segment_index: i })) };
+          } });
+      check("not something to ask, and the same words read as taking the line back: the answer stands, it is [Prefer]",
+        [r.calls.length, read().split("\n").filter(l => l.startsWith("["))], [1, [`[Prefer] Public places only. (approved by user, ${today}, in chat)`]]);
+    });
+
     await inFile(["## Conditions", "[Required] Public places only."], async read => {
       const r = await run("g1-01", "clean", ["no", "thanks"],
         { text: ALL_GIVEN, userChecklist: "file", userFile: true, chat: talk(), ask: asking({}) });
