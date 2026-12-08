@@ -840,7 +840,8 @@ async function beforeRun({ judge, connect, userId = "user" }, { record }) {
 //   brought up to date. The lines written for the delegation are taken out; a one-use value it used is
 //   taken out; what the user's words asked to keep is written, and what they took back is removed. The
 //   user's words are the consent: nothing is asked. → { closed, written }
-//   reason: "replaced" (a new instruction), "user_end", "system_stop" or "model_closed".
+//   reason: "replaced" (a new instruction), "user_end", "system_stop" or "model_closed". The library ends it
+//   itself with "basis_changed" when the provider's lines or the schema change under it.
 async function endDelegation({ judge, connect, userId = "user" }, { delegationKey, reason }) {
   const closed = await judge.close({ delegationKey, reason });
   const opening = ((await judge.storage.list(delegationKey)) ?? [])
