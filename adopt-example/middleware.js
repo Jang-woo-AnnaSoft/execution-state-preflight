@@ -17,7 +17,8 @@
  *             to date (endDelegation).
  *   later     when the gate's timing is not "immediate", it opens and waits: nothing runs when it opens,
  *             and the user's next message does not end it. Your scheduler starts a run when it is due,
- *             with context: { trigger: true }: the model's call in that run is its execution, the user not
+ *             with context: { trigger: true } and a message of its own (humanMessage, trust "system"): the
+ *             model is told to call the tool again then, and that call is its execution, the user not
  *             there to be asked. It ends once it ran, unless it recurs.
  *
  *   ready     the tool runs with the record's call_arguments, not the model's arguments (spec 3.5)
@@ -50,9 +51,12 @@ const textOf = m => (typeof m?.content === "string" ? m.content
 const userSegments = m => (Array.isArray(m?.additional_kwargs?.preflight_segments)
   ? m.additional_kwargs.preflight_segments : [{ trust: "user", text: textOf(m) }]);
 // A HumanMessage from labelled segments: the model reads someone else's words marked as such, and the
-//   gate reads the segments.
+//   gate reads the segments. trust "system": your system's own word, such as your scheduler's that a
+//   delegation set up for later is due. It tells the model when, never a value: the gate takes values only
+//   from the user's words and your data, so it is no more the user's words to the gate than any other part.
 function humanMessage(segments, fields = {}) {
-  const content = segments.map(s => (s.trust === "user" ? s.text : `[context, not the user's words] ${s.text}`)).join("\n\n");
+  const content = segments.map(s => (s.trust === "user" ? s.text : s.trust === "system" ? `[system] ${s.text}`
+    : `[context, not the user's words] ${s.text}`)).join("\n\n");
   return new HumanMessage({ ...fields, content, additional_kwargs: { ...(fields.additional_kwargs ?? {}), preflight_segments: segments } });
 }
 
@@ -83,7 +87,8 @@ const RAN_WITH = "Note: the system ran this call with the values the user confir
   "message. Do not issue your original call again. Executed:";
 // At an execution no model is called (spec 3.3, 4.5): the question is the gate's list as code wrote it.
 const ASK_AT_EXECUTION = "Before this can run, please answer:";
-const SCHEDULED = "Not run now, and nothing has been sent: it is set up for later, and runs when it is due.";
+const SCHEDULED = "Not run now, and nothing has been sent: it is set up for later. When the system says it is due, " +
+  "call this tool again for it: that call is judged against what was settled now, and runs only if it holds then.";
 const NOTHING_DUE = "Not run, and nothing has been sent: nothing set up for later is open for this.";
 
 // What the user was asked and answered inside a call, put before the call's result. The agent's model does
