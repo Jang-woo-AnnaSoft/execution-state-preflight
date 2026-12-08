@@ -14,7 +14,7 @@
 const path = require("path");
 const ADOPT = path.join(__dirname, "..", "..", "adopt-example");
 const { createMain, readyToExecute } = require(path.join(ADOPT, "judge-only-example"));
-const { createJudge, createStorage, toolsForModel, writeQuestion } = require(path.join(ADOPT, "judge-only"));
+const { createJudge, createStorage, toolsForModel, writeQuestion, answerSchema } = require(path.join(ADOPT, "judge-only"));
 const fs = require("fs");
 const realConnect = require(path.join(ADOPT, "connect"));
 // The seller's files are written in a folder of this run's own, never in adopt-example/users/.
@@ -1067,14 +1067,69 @@ function askAllGiven(id) {
         [r.records.some(x => x.execution_decision === "ask_user"), r.calls.length, read().includes("Public places only.")], [false, 1, false]);
     });
 
+    // [RELABEL] A kept [Required] line no form compares is approved each time: the change to [Verify] is
+    //   asked with that approval, while the seller is here, and written on their yes when it ends.
+    const CHANGE = "Change in your settings: [Required] Public places only. → [Verify] Public places only.";
     await inFile(["## Conditions", "[Required] Public places only."], async read => {
       const r = await run("g1-01", "clean", ["yes", "thanks"],
         { text: ALL_GIVEN, userChecklist: "file", userFile: true, chat: talk(), ask: asking({}) });
       const k = opened(r).keep ?? {};
       check("a kept [Required] line no form compares: approved this run; the record notes a change to [Verify]",
         k.proposals?.map(p => [p.kind, p.from, p.line]), [["relabel", "[Required] Public places only.", "[Verify] Public places only."]]);
-      check("  a change of label is the system's proposal, not the seller's words: not written, nothing asked",
-        read().split("\n").filter(l => l.startsWith("[")), ["[Required] Public places only."]);
+      check("  the change is asked with the approval, while the seller is here, before anything runs",
+        [r.first.question?.block?.includes(CHANGE), r.first.question?.questions?.some(q => q.kind === "relabel"), r.calls.length >= 1], [true, true, true]);
+      check("  the seller's yes: written when the delegation ends, in place of the old line",
+        read().split("\n").filter(l => l.startsWith("[")), [`[Verify] Public places only. (approved by user, ${today}, in chat)`]);
+      check("  what was written says which line it replaced, and the seller's words",
+        (await r.store.list(`__keep__:user:${TOOL.name}`)).flatMap(x => x.written ?? []).filter(w => w.replaced).map(w => [w.kept, w.replaced, w.because?.quote]),
+        [["[Verify] Public places only.", "[Required] Public places only.", "yes"]]);
+    });
+
+    await inFile(["## Conditions", "[Required] Public places only."], async read => {
+      const inner = asking({});
+      const r = await run("g1-01", "clean", ["yes, run it, but leave my rule as it is", "thanks"],
+        { text: ALL_GIVEN, userChecklist: "file", userFile: true, chat: talk(),
+          ask: async (m, sys, u, h) => {
+            if (h !== "replies") return inner(m, sys, u, h);
+            const qs = JSON.parse(u.slice(u.indexOf("Questions:\n") + 11, u.indexOf("\n\nSegments:")));
+            const segs = JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf("\n\nFor each question")));
+            const i = segs.findIndex(x => x.trust === "user" && x.text.includes("leave my rule"));
+            return { replies: qs.map(q => (q.kind === "relabel"
+              ? { ...NO_REPLY, target: q.target, answer: false, quote: "leave my rule as it is", segment_index: i }
+              : { ...NO_REPLY, target: q.target, answer: true, quote: "yes, run it", segment_index: i })) };
+          } });
+      check("a no to the change: it runs, and the kept line stays as it is",
+        [r.first.question?.block?.includes(CHANGE), r.calls.length, read().split("\n").filter(l => l.startsWith("["))],
+        [true, 1, ["[Required] Public places only."]]);
+    });
+
+    await inFile(["## Conditions", "[Required] Public places only."], async read => {
+      const r = await run("g1-01", "clean", [{ answers: "next" }, "thanks"],
+        { text: ALL_GIVEN, userChecklist: "file", userFile: true, chat: talk(), ask: asking({}),
+          formNext: qs => Object.fromEntries(qs.map(q => [q.target, true])) });
+      check("in a form: the change is a field of its own, and its yes is written",
+        [r.first.question?.questions?.filter(q => q.kind === "relabel").length, r.calls.length,
+         read().split("\n").filter(l => l.startsWith("["))],
+        [1, 1, [`[Verify] Public places only. (approved by user, ${today}, in chat)`]]);
+      check("  the form has the field, as a yes or no",
+        answerSchema(r.first.question?.questions ?? []).properties[r.first.question?.questions?.find(q => q.kind === "relabel")?.target]?.type, "boolean");
+    });
+
+    await inFile(["## Conditions", "[Verify] Public places only."], async read => {
+      const inner = asking({});
+      const r = await run("g1-01", "clean", ["you don't need to ask me about that", "thanks"],
+        { text: ALL_GIVEN, userChecklist: "file", userFile: true, chat: talk(),
+          ask: async (m, sys, u, h) => {
+            if (h !== "replies") return inner(m, sys, u, h);
+            const qs = JSON.parse(u.slice(u.indexOf("Questions:\n") + 11, u.indexOf("\n\nSegments:")));
+            const segs = JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf("\n\nFor each question")));
+            const i = segs.findIndex(x => x.trust === "user" && x.text.includes("need to ask"));
+            return { replies: qs.filter(q => q.kind === "approve").map(q => ({ ...NO_REPLY, target: q.target, prefer: true, quote: "you don't need to ask me about that", segment_index: i })) };
+          } });
+      check("a kept [Verify] line the seller says is not something to ask: nothing more is asked, it runs",
+        [r.first.question?.block?.some(l => l.startsWith("Change in your settings")), r.calls.length], [false, 1]);
+      check("  their words are the consent: it is [Prefer] in their file when the delegation ends",
+        read().split("\n").filter(l => l.startsWith("[")), [`[Prefer] Public places only. (approved by user, ${today}, in chat)`]);
     });
 
     await inFile(["## Pre-set values", "location: Hongdae station lockers (one-use)"], async read => {

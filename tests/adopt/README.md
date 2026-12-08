@@ -175,14 +175,16 @@ over-eager one also quotes the seller's limits.
   told make a `[Notice]`, told with the provider's; "if you can" makes a `[Prefer]`, no slot and no
   range; "not something to ask" turns an approval into a `[Prefer]`; and the labelled lines of the
   user's file are read before the run;
-- that what the user asks to keep is asked after the run and written to their file only on a yes; that
-  a value only the system gives is refused; that a kept line taken back is removed once confirmed; that
-  a kept `[Required]` line no form compares is proposed as `[Verify]`; and that a one-use value goes once
-  a run used it;
-- that this request's conditions and `[Prefer]` lines are in the user's file while the tool runs, for
-  that execution only, and gone when it ends; and that the tool does not run when they cannot be written;
-- that `judge.run` takes the values a tool's own model made (derived_data), located at the execution
-  under way;
+- that what the user asks to keep is written to their file when the delegation ends, the words being
+  the consent; that a value only the system gives is refused; that a kept line taken back is removed
+  once confirmed; that a kept `[Required]` line no form compares is asked, with its approval, whether to
+  become `[Verify]`, and changed only on a yes, in words or in a form; that a kept line the user says is
+  not something to ask becomes `[Prefer]`; and that a one-use value goes when the delegation that used
+  it ends;
+- that this instruction's conditions and `[Prefer]` lines are in the user's file while the delegation
+  is open, for it only, and gone when it ends; and that nothing runs when they cannot be written;
+- that `judge.run` does not take values a model made (derived_data): those are judged in a delegation,
+  by `judge.execute`;
 - that its first decision equals this folder's in all 35 runs, and that the agent's side reads every
   decision record the same way the gate decided.
 
@@ -193,7 +195,7 @@ on `interrupt()` and is not judged twice when it resumes; it runs with the recor
 model's; when it is not ready it is not run, and the user is told why; a declined or unanswered
 question stays open; the call's result tells the model what the user was asked and answered; this
 request's lines are in the user's file while the tool runs and gone after; and what the user asks to
-keep is asked after the run and read from their next message.
+keep is written when the delegation ends.
 `records-test.js` checks `adopt-example/records.js`, the records in a LangGraph `BaseStore`.
 
 [`demo-agent.js`](./demo-agent.js) is the middleware wired whole, as `adopt-example/README.md`
