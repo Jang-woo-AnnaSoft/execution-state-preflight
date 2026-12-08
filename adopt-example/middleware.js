@@ -83,12 +83,13 @@ function segmentsFor(messages, calls, labelMessage) {
 const NOT_ANSWERED = "Not run, and nothing has been sent: the user did not answer. The question stays open; " +
   "if the user still wants this, call the tool again and the system asks again. The user was shown:";
 const NOT_RUN = "Not run. The user was told:";
-const RAN_WITH = "Note: the system ran this call with the values the user confirmed, not the arguments in your " +
-  "message. Do not issue your original call again. Executed:";
+const RAN_WITH = "Note: the system ran this call with the values recorded for it (what the user said or confirmed, " +
+  "and the system's own data as read now), not the arguments in your message. Do not issue your original call again. Executed:";
 // At an execution no model is called (spec 3.3, 4.5): the question is the gate's list as code wrote it.
 const ASK_AT_EXECUTION = "Before this can run, please answer:";
-const SCHEDULED = "Not run now, and nothing has been sent: it is set up for later. When the system says it is due, " +
-  "call this tool again for it: that call is judged against what was settled now, and runs only if it holds then.";
+const SCHEDULED = "Not run now, and nothing has been sent: it is set up for later. Each time the system says it is due, " +
+  "call this tool again for it, even if you think it may not hold: that call is judged against what was settled now, " +
+  "and runs only if it holds then. Whether it runs is judged there, not by you, and you are told what happened.";
 const NOTHING_DUE = "Not run, and nothing has been sent: nothing set up for later is open for this.";
 
 // What the user was asked and answered inside a call, put before the call's result. The agent's model does
