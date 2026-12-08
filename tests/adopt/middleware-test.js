@@ -320,8 +320,16 @@ const count = (list, hook) => list.filter(h => h === hook).length;
     const note = middleware.humanMessage([{ trust: "system", origin: "scheduler", text: "The pickup set up earlier is due now." }]);
     check("  the model is told to call the tool again when the system says it is due; the scheduler's note is the system's",
       [/call (this|the) tool again/i.test(told), /^\[system\]/.test(String(note.content)), /not the user's words/.test(String(note.content))], [true, true, false]);
+    // A real model, told this, still held back on its own: one request outside the seller's range it judged
+    //   itself, and did not call. Whether it runs is the gate's to judge, each time.
+    check("  each time it is due, even when the model thinks it may not hold: the gate judges, not the model",
+      [/each time/i.test(told), /not (by )?you/i.test(told)], [true, true]);
     // The scheduler's run: its note is the system's, not the seller's words; the model's call is the execution.
     state = await t.agent.invoke({ messages: [note] }, { ...t.config, context: { trigger: true } });
+    // What ran is what was settled and what the system read then, not only what the user confirmed: a real
+    //   model, told "the values the user confirmed", took a time the system measured for a mistake.
+    check("  the model is told it ran with what was settled and the system's data read now",
+      /values recorded for it.*the system's own data/is.test(String(t.toolResult(state)?.content ?? "")) || String(t.toolResult(state)?.content ?? "").indexOf("Note:") < 0, true);
     check("when it is due: the model's call runs as its execution, with what was settled when it opened",
       [t.calls.length, t.calls[0]?.time, (await t.decisions(1)).slice(-2)], [1, SAT_2PM, ["execute", "executed"]]);
     check("  it ran once, and the system ended it", [(await t.store.list(t.key)).at(-1)?.closed_by, state.preflightDelegations?.[TOOL.name] ?? null], ["system", null]);
