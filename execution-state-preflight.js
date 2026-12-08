@@ -2914,7 +2914,7 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
     const approvalOf = new Map(approvalsNow.map(a => [a.it, a]));
     const withApprovalNow = items => items.map(it => {
       const p = preferAnswered(it);
-      if (p) return { ...it, label: "prefer", prefer_answer: p, answered_at: "at_instruction" };
+      if (p) return { ...it, label: "prefer", label_was: it.label ?? null, prefer_answer: p, answered_at: "at_instruction" };
       const a = approvalOf.get(it);
       if (!a) return it;
       return a.b?.ok
@@ -3152,7 +3152,7 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
     }
     const preferred = preferAnswered(item);
     if (preferred) {
-      finalUserChecklist.push({ ...item, id: item.id, label: "prefer", status: "prefer", source: "user_answer",
+      finalUserChecklist.push({ ...item, id: item.id, label: "prefer", label_was: item.label ?? null, status: "prefer", source: "user_answer",
         prefer_answer: preferred,
         note: "the user said it is not something to ask: what they would like, not a slot (3.3)" });
       continue;
@@ -3612,7 +3612,8 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
 }
 
 // [KEEP] What the user asked to keep for next time, and what their kept lines should now say (4.4). The
-//   record only says it: the adopting system asks the user after the run, and writes only on a yes. Each
+//   record only says it: the adopting system writes it when the delegation ends. The user's words are the
+//   consent; a change of label to [Verify] is the system's proposal, written only on the user's yes. Each
 //   line is written as it will stand in the user's file for the tool.
 //   proposals  condition  a condition from this request, with its label, the user's words asking to keep it
 //              value      a value the user asked to keep: one a setting may give (pre_set_data), settled
@@ -3623,8 +3624,8 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
 //              asking again
 //   refused    what the user asked to keep that cannot be: why
 //   this_run   the user's conditions and [Prefer] lines from this request, with the labels they were judged
-//              by: written for this execution only, before it runs, so a tool's own model can read them
-//              (3.3); taken out when it ends. Asking to keep one is still asked after the run.
+//              by: written for this delegation only, before anything runs in it, so a tool's own model can
+//              read them (3.3); taken out when it ends.
 const LABEL_WORD = { required: "Required", verify: "Verify", notice: "Notice", prefer: "Prefer" };
 function judgedLabel(it) {
   if (it.status === "prefer") return "prefer";
@@ -3640,7 +3641,8 @@ function keepFacts(items, values, keepValues) {
   for (const it of items ?? []) {
     if (!it || typeof it !== "object" || typeof it.stated_as !== "string") continue;
     if (it.in_words === true) {
-      const was = userLabelOf(it);
+      // A line the user said is not something to ask is [Prefer] now: the change is from the label it had.
+      const was = userLabelOf(it.label_was !== undefined ? { label: it.label_was } : it);
       if (it.status === "withdrawn") { removals.push({ id: id("remove", line(was, it.stated_as)), section: "conditions", item_id: it.id, line: line(was, it.stated_as), because: it.withdrawal ?? null }); continue; }
       const now = judgedLabel(it);
       if (was && now && now !== was && !(was === "required" && now === "verify" && !it.form_none)) {
