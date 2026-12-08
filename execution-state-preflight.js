@@ -3645,10 +3645,14 @@ function keepFacts(items, values, keepValues) {
       const was = userLabelOf(it.label_was !== undefined ? { label: it.label_was } : it);
       if (it.status === "withdrawn") { removals.push({ id: id("remove", line(was, it.stated_as)), section: "conditions", item_id: it.id, line: line(was, it.stated_as), because: it.withdrawal ?? null }); continue; }
       const now = judgedLabel(it);
-      if (was && now && now !== was && !(was === "required" && now === "verify" && !it.form_none)) {
+      // [Required] to [Verify]: a kept line no form compares, by the user's yes to approving it (spec 3.3).
+      //   With no yes it stays as it is, and the execution it applies to does not run.
+      const approvedNow = it.approval?.answer === true && it.approved_at === "at_instruction";
+      if (was && now && now !== was && !(was === "required" && now === "verify" && !(it.form_none && approvedNow))) {
         proposals.push({ id: id("relabel", line(now, it.stated_as)), kind: "relabel", section: "conditions", item_id: it.id,
           from: line(was, it.stated_as), line: line(now, it.stated_as),
-          why: now === "prefer" ? "the user said it is not something to ask" : "no form compares it: it is approved each time" });
+          why: now === "prefer" ? "the user said it is not something to ask" : "no form compares it: the user approved it, so it is [Verify]",
+          ...(now === "verify" ? { because: { approved: it.approval } } : {}) });
       }
       continue;
     }
