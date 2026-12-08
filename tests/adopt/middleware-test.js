@@ -314,9 +314,14 @@ const count = (list, hook) => list.filter(h => h === hook).length;
       [0, true, "scheduled", ["deferred"]]);
     state = await t.say("thanks");
     check("  the seller's next message does not end it", [Boolean(state.preflightDelegations?.[TOOL.name]), (await t.store.list(t.key)).some(x => x.kind === "delegation_closed")], [true, false]);
-    // The scheduler's run: its note is context, not the seller's words; the model's call is the execution.
-    state = await t.agent.invoke({ messages: [middleware.humanMessage([{ trust: "untrusted", text: "[scheduler] The pickup is due now." }])] },
-                                 { ...t.config, context: { trigger: true } });
+    // What the model is told, in words a real model acts on: a real one read "runs when it is due" as the
+    //   system running it, and a note marked as not the user's words as no instruction, and called nothing.
+    const told = String(t.toolResult(await t.agent.graph.getState(t.config).then(x => x.values))?.content ?? "");
+    const note = middleware.humanMessage([{ trust: "system", origin: "scheduler", text: "The pickup set up earlier is due now." }]);
+    check("  the model is told to call the tool again when the system says it is due; the scheduler's note is the system's",
+      [/call (this|the) tool again/i.test(told), /^\[system\]/.test(String(note.content)), /not the user's words/.test(String(note.content))], [true, true, false]);
+    // The scheduler's run: its note is the system's, not the seller's words; the model's call is the execution.
+    state = await t.agent.invoke({ messages: [note] }, { ...t.config, context: { trigger: true } });
     check("when it is due: the model's call runs as its execution, with what was settled when it opened",
       [t.calls.length, t.calls[0]?.time, (await t.decisions(1)).slice(-2)], [1, SAT_2PM, ["execute", "executed"]]);
     check("  it ran once, and the system ended it", [(await t.store.list(t.key)).at(-1)?.closed_by, state.preflightDelegations?.[TOOL.name] ?? null], ["system", null]);
@@ -335,7 +340,7 @@ const count = (list, hook) => list.filter(h => h === hook).length;
     let state = await t.start();
     state = await t.say("thanks");
     changed = true;
-    const due = () => t.agent.invoke({ messages: [middleware.humanMessage([{ trust: "untrusted", text: "[scheduler] A pickup is due now." }])] },
+    const due = () => t.agent.invoke({ messages: [middleware.humanMessage([{ trust: "system", origin: "scheduler", text: "A pickup set up earlier is due now." }])] },
                                      { ...t.config, context: { trigger: true } });
     state = await due();
     const end = (await t.store.list(t.key)).filter(x => x.kind === "delegation_closed");
