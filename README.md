@@ -9,7 +9,7 @@ Whoever owns a rule writes and changes it as a single line of plain language, no
 
 Starting from the tool, the [specification](./spec.en.md) sets what form a rule takes and who sets it; the code checks it and records why.
 
-**Other approaches verify the model's output; this checks the source.** They take the call the model made and ask whether it is allowed or looks safe, often as a score. Here the model's call is not a source: a value it filled in is not judged right or wrong; it has no source, so it does not run. Not a safety brake. Only what has a confirmed source runs, exactly as it is. The intent and the values come from the user's words and the system's data; each condition is declared by whoever is responsible for it. The model reads and translates, but does not decide. Every run and every block is recorded with its reason and whose part it was. [More than run or block](./model-reasons-agent-executes.en.md#more-than-run-or-block)
+**Other approaches verify the model's output; this checks the source.** They take the call the model made and ask whether it is allowed or looks safe, often as a score. Here the model's call is not a source: a value it filled in is not judged right or wrong; it has no source, so it does not run. Not a safety brake. Only what has a confirmed source runs, exactly as it is. The intent and the values come from the user's words and the system's data, and within a delegation from a model, only in a field declared for it and within the lines that bind that field; each condition is declared by whoever is responsible for it. The model reads and translates, but does not decide. Every run and every block is recorded with its reason and whose part it was. [More than run or block](./model-reasons-agent-executes.en.md#more-than-run-or-block)
 
 Rules can be written not only for MCP tools but at every point an agent passes through, apart from what the model reads.
 
@@ -144,7 +144,7 @@ These six answer two things a model does on its own: it fills a blank with a pla
 They are what [following the specification](./LICENSE.md#following-the-specification) asks for. The adopt example does them, when every tool goes through it and its records are kept in a store that lasts.
 
 1. **Everything that enters an execution comes from a declared source, and the source is recorded with it.** The action comes only from the user's words in this request; values and conditions, from the sources declared for them. The call's arguments and what the model says are not a source. The place in the original text is kept too. Not being prohibited is not a ground for execution. Asking again, changing the arguments, or claiming the user approved does not change the verdict.
-2. **A value not yet confirmed is UNKNOWN.** The model does not fill it.
+2. **A value not yet confirmed is UNKNOWN.** The model does not fill it. Within a delegation a model may make a value, but only in a field declared to be made then, and within the lines that bind that field ([spec 5.2](./spec.en.md)).
 3. **Each condition is declared by whoever holds it**, not by one team for everything: the provider declares the tool's conditions, the user limits and preferences, the adopting system the rules common to every execution. The rules are files, so the rules in force can be listed, and a rule's history is its file's history.
 4. **Code, not the model, decides whether each condition holds.**
 5. **Every call to a tool goes through the gate, and the run follows the decision record.** Blocked executions and checks that did not run are recorded too.
