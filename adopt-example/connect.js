@@ -320,11 +320,12 @@ const steps = recordStore(baseStore, "steps");
 //   (approved by seller_1, 2026-11-20, in chat). The user takes a line back by saying so.
 const usersDirOf = userId => process.env.USERS_DIR ?? path.join(__dirname, "users");
 const APPROVED = /\s*\(approved by ([^,()]+),\s*([^,()]+),\s*in ([^()]+)\)\s*$/;
-// A value kept for one run only ends with (one-use): it is taken out once a run that used it executed.
+// A value kept for one use only ends with (one-use): the delegation that took it uses it up, and it is taken
+//   out when that delegation ends.
 const ONE_USE = /\s*\(one-use\)\s*$/;
-// A condition written for one execution only ends with (for <its action_key>): written before it runs, so a
-//   tool's own model can read it, and taken out when it ends. The gate does not read these: it reads this
-//   request's conditions from the request itself.
+// A condition written for one delegation only ends with (for <its delegation key>): written before anything
+//   runs in it, so a tool's own model can read it, and taken out when it ends. The gate does not read these:
+//   it reads this instruction's conditions from the instruction itself.
 const FOR_RUN = /\s*\(for ([^()]+)\)\s*$/;
 const userFileOf = (userId, toolId) => (typeof toolId === "string" && /^[A-Za-z0-9_.-]+$/.test(toolId) && !/^\.+$/.test(toolId)
   ? path.join(usersDirOf(userId), `${toolId}.md`) : null);
@@ -370,11 +371,11 @@ async function readPreSet(userId, toolId) {
   return readUserFile(userId, toolId).preSet;
 }
 
-// ── keepInUserFile, removeFromUserFile: writing the user's file, only on the user's yes ──────────
-// What the gate's record proposes and the user said yes to (spec 4.4): the line as it was shown, under its
-//   heading, with who approved it, when and where. A value line replaces the line for the same field; a
-//   condition already there is not written twice. Taking back removes the line. The model never calls
-//   these: your executing side does, after reading the user's answer (judge.readKeeps).
+// ── keepInUserFile, removeFromUserFile: writing the user's file, from the user's words ──────────
+// What the user's words ask to keep (spec 4.4), or a change of label they said yes to: the line as it
+//   was confirmed, under its heading, with who approved it, when and where. A value line replaces the line
+//   for the same field; a condition already there is not written twice. Taking back removes the line. The
+//   model never calls these: your executing side does, when a delegation ends (endDelegation).
 const SECTION_TITLE = { "what i call it": "What I call it", "pre-set values": "Pre-set values", "conditions": "Conditions" };
 function editUserFile(userId, toolId, section, edit) {
   const file = userFileOf(userId, toolId), title = SECTION_TITLE[section];
@@ -433,12 +434,12 @@ async function readUserChecklist(userId, toolId) {
   }));
 }
 
-// ── writeRunLines, removeRunLines, readForRun: the lines of one execution ──────────────────────
-// Before a call runs, its user conditions and [Prefer] lines from the request (the record's
-//   keep.this_run) are written with (for <action_key>), so a tool's own model can read them before it
-//   works (spec 3.3); when the execution ends, executed or not, they are taken out. readForRun is what such
-//   a tool reads: the user's standing lines and the lines for its own execution, never another's. How the
-//   tool learns its action_key is yours.
+// ── writeRunLines, removeRunLines, readForRun: the lines of one delegation ─────────────────────
+// Before anything runs in a delegation, the user's conditions and [Prefer] lines from the instruction (the
+//   opening record's keep.this_run) are written with (for <delegation key>), so a tool's own model can read
+//   them before it works (spec 3.3); when the delegation ends they are taken out. readForRun is what such a
+//   tool reads: the user's standing lines and the lines for its own delegation, never another's. How the
+//   tool learns its delegation key is yours.
 async function writeRunLines(userId, toolId, actionKey, lines) {
   if (!userFileOf(userId, toolId) || typeof actionKey !== "string" || /[()]/.test(actionKey)) return false;
   for (const l of lines ?? []) {

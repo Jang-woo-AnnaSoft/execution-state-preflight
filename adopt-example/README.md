@@ -344,26 +344,28 @@ lines under it are shown as they are. The record keeps the user's words for each
 handed to `judge.run`, or in the run's context, is judged by instead of the file.
 
 **Keeping for next time** (spec 4.4). What goes into the file comes from the user's own words, and is
-written only on their yes:
+written when the delegation ends:
 
 - **Asked to keep.** Where the user's words ask to keep a condition or a value ("from now on", "save this
-  place"), the record says so (`keep.proposals`), with those words. After the run ends, executed or not,
-  the user is asked, each line shown as it will be written: `Keep for next time: [Required] Nothing
-  after 8pm`. The run is never held for it. Their next words are read for the answer, and each yes is
-  written with who approved it, when and where (`connect.keepInUserFile`). Nothing is asked without
-  such words: your model does not offer to keep things on its own.
+  place"), the record says so (`keep.proposals`), with those words. The words are the consent: nothing
+  more is asked, and the line is written as it was confirmed when the instruction was given, with who
+  said it, when and where (`connect.keepInUserFile`). Your model does not offer to keep things on its own.
 - **Only what a setting may give.** A value only the system may give, such as the buyer's contact, is
   not kept (`keep.refused`, with why).
-- **Taken back.** A kept line the user takes back in words is asked about on its own before the run,
-  and removed once confirmed (`connect.removeFromUserFile`).
-- **Changed.** A kept `[Required]` line no form compares is approved each run; after the run the user is
-  asked to change it to `[Verify]`. A kept line they said is not something to ask, to `[Prefer]`.
-- **One-use.** A value line ending in `(one-use)` is taken out once a run that used it executed.
-- **This run's lines.** Before a call runs, the user's conditions and `[Prefer]` lines from this request
-  are written with `(for <action_key>)`, so a tool with its own model can read them before it works
-  (`connect.readForRun`: the standing lines and its own execution's, never another's). Not written,
-  not run. They are taken out when the execution ends, executed or not; the gate never reads them.
-  How the tool learns its `action_key` is yours.
+- **Taken back.** A kept line the user takes back in words, once confirmed, is removed
+  (`connect.removeFromUserFile`).
+- **Changed.** A kept `[Required]` line no form compares is approved each time, as `[Verify]` is. While
+  the user is asked to approve it, they are asked with it whether to change it in their settings:
+  `Change in your settings: [Required] Public places only. → [Verify] Public places only.` It is the
+  system's proposal, so only their yes changes the line. A kept line they said is not something to ask
+  becomes `[Prefer]`: their words are the consent.
+- **One-use.** A value line ending in `(one-use)` is used up by the delegation that took it: taken out
+  when that delegation ends.
+- **The delegation's lines.** Before anything runs in a delegation, the user's conditions and `[Prefer]`
+  lines from this instruction are written with `(for <delegation key>)`, so a tool with its own model can
+  read them before it works (`connect.readForRun`: the standing lines and its own delegation's, never
+  another's). Not written, nothing runs. They are taken out when the delegation ends; the gate never
+  reads them. How the tool learns its delegation key is yours.
 
 `judge-only-example.js` does this after each run (`keepAfterRun`) and on the next message
 (`answerKeeps`); the middleware puts the question in `preflightLast.keep.message` for your app to show
@@ -510,12 +512,6 @@ const state = await preflight.runPreflightAndRecord({
   ],
   toolCall: { name: "transfer_funds", arguments },   // the call the model made; its arguments are recorded, never used as values
   preSetData, priorExecutionState, userChecklist,
-  // Optional. Values a tool's own model made inside an execution under way (spec 5.2 derived_data):
-  //   { from: <action_key of that execution>, values: { field: value } }. Taken only while that
-  //   execution's latest record is the gate's verdict to execute, and judged like any other value.
-  //   judge.run takes the same as derivedData. Not a derived value (derived: true on a field),
-  //   which is the user's words worked out with other inputs.
-  // derived_data,
   // Optional. What this user calls a tool, settled earlier in conversation with consent (spec 4.1.1).
   //   Read only by the tool gate, as reference; it never stands in for what the user said now.
   user_action_name: { "send": { tool: "transfer_funds", trust: "user" } },
