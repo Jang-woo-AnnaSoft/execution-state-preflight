@@ -354,11 +354,11 @@ written when the delegation ends:
   not kept (`keep.refused`, with why).
 - **Taken back.** A kept line the user takes back in words, once confirmed, is removed
   (`connect.removeFromUserFile`).
-- **Changed.** A kept `[Required]` line no form compares is approved each time, as `[Verify]` is. While
-  the user is asked to approve it, they are asked with it whether to change it in their settings:
-  `Change in your settings: [Required] Public places only. → [Verify] Public places only.` It is the
-  system's proposal, so only their yes changes the line. A kept line they said is not something to ask
-  becomes `[Prefer]`: their words are the consent.
+- **Changed.** A kept `[Required]` line no form compares cannot be confirmed in code, so it does not
+  pass as `[Required]` (spec 3.3). The user is asked to approve it, as for a condition stated now, and
+  their yes makes it `[Verify]`: in their file it is `[Verify]` when the delegation ends, and nothing more
+  is asked. With no yes, what it applies to does not run, and the line stays. A kept line they said is not
+  something to ask becomes `[Prefer]`: their words are the consent.
 - **One-use.** A value line ending in `(one-use)` is used up by the delegation that took it: taken out
   when that delegation ends.
 - **The delegation's lines.** Before anything runs in a delegation, the user's conditions and `[Prefer]`

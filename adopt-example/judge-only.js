@@ -630,8 +630,7 @@ const QUESTION_SYSTEM =
   "it or to say another; for one that offers choices, ask which one; ask for a value only where none is " +
   "shown. For an item marked may_say_not_to_ask, which is the user's own condition, let them know in your " +
   "own words, as fits the conversation, that they may also say it is not something to be asked about, and " +
-  "it will be kept to where possible. An item of kind relabel is about a line the user keeps in their " +
-  "settings: ask, with the rest, whether to change it as shown. Do not write any value yourself: the values to approve are shown " +
+  "it will be kept to where possible. Do not write any value yourself: the values to approve are shown " +
   "under your message, exactly as they will be used.";
 // What a question is about, as the model writing it and the model reading the reply are told: the same
 //   words for both. A model told only a question's kind guessed: "withdraw" became "Cancel the pickup".
@@ -640,14 +639,7 @@ const QUESTION_SYSTEM =
 //   answers come back as the user's segments through labelInput({ form }) (formSegments). The gate reads
 //   them itself. NOTE: LangGraph does not check a JSON Schema resume value against it; the gate checks
 //   each field when it reads it, and one not asked, or of the wrong kind, is not taken.
-// A change of label in the user's settings ([RELABEL]) is asked in the same form, as a yes or no.
-const answerSchema = questions => {
-  const form = formSchema((questions ?? []).filter(q => q?.kind !== "relabel"));
-  for (const q of (questions ?? []).filter(q => q?.kind === "relabel" && typeof q.target === "string")) {
-    form.properties[q.target] = { type: "boolean", title: `Change in your settings: ${q.from} → ${q.line}` };
-  }
-  return form;
-};
+const answerSchema = questions => formSchema(questions);
 
 function aboutQuestion(q) {
   return {
@@ -659,62 +651,9 @@ function aboutQuestion(q) {
                                  ...(q.declared_by === "user" ? { may_say_not_to_ask: true } : {}) } : {}),
     ...(q.kind === "confirm_form" ? { said: q.wording, checked_like_this: q.text } : {}),
     ...(q.kind === "withdraw" ? { remove_condition: q.stated_as, because_you_said: q.withdrawn_by } : {}),
-    ...(q.kind === "relabel" ? { change_kept_line: q.from, to: q.line, because: q.why } : {}),
   };
 }
 
-// [RELABEL] A [Required] line the user keeps in their file that no form compares is approved each time,
-//   as a [Verify] line is (spec 3.3, 4.4). While the user is here to approve it, they are asked, with the
-//   same question, whether to change the line in their settings to [Verify]. It is the system's proposal,
-//   not the user's words: written only on their yes, when the delegation ends (endDelegation). A line the
-//   user said is not something to ask becomes [Prefer] from their words, and is not asked about.
-const labelWord = item => (typeof item?.label === "string" ? item.label.trim().toLowerCase().replace(/^\[/, "").replace(/\]$/, "") : null);
-function relabelOffers(record) {
-  if (record?.execution_decision !== "ask_user") return [];
-  const items = new Map((record.user_checklist ?? []).filter(i => i && typeof i.id === "string").map(i => [i.id, i]));
-  const offers = [];
-  for (const q of record.gate?.questions ?? []) {
-    const it = q?.kind === "approve" && q.declared_by === "user" ? items.get(q.id) : null;
-    if (!it || it.in_words !== true || labelWord(it) !== "required" || !it.form_none || typeof it.stated_as !== "string") continue;
-    offers.push({ target: `relabel:${it.id}`, kind: "relabel", id: it.id, section: "conditions",
-                  from: `[Required] ${it.stated_as}`, line: `[Verify] ${it.stated_as}`,
-                  why: "no form compares it: it is approved each time" });
-  }
-  return offers;
-}
-// The user's answer to each change asked, from the words or the form field after the question
-//   (asked_through: the first segment after it). → [{ question, answer, quote?, located_at }]
-async function readRelabelAnswers({ ask, model = "model" }, { questions, conversation, asked_through }) {
-  if (!Array.isArray(questions) || questions.length === 0 || !Number.isInteger(asked_through)) return [];
-  const answers = new Map();
-  const segs = conversation ?? [];
-  // A form field: the user's own answer to that question.
-  for (const q of questions) {
-    const i = segs.findIndex((x, j) => j >= asked_through && x?.trust === "user" && x.field === q.target && typeof x.answer === "boolean");
-    if (i >= 0) answers.set(q.target, { question: q, answer: segs[i].answer, located_at: { segment_index: i, field: q.target } });
-  }
-  const left = questions.filter(q => !answers.has(q.target));
-  if (left.length === 0 || !segs.slice(asked_through).some(x => x?.trust === "user" && typeof x.text === "string")) return [...answers.values()];
-  const shown = left.map(q => ({ target: q.target, asked_after_segment: asked_through - 1, ...aboutQuestion(q) }));
-  let out;
-  try {
-    out = await ask(model, REPLIES_SYSTEM,
-      `Questions:\n${JSON.stringify(shown, null, 2)}\n\nSegments:\n${JSON.stringify(segmentsOf(conversation), null, 2)}\n\n` +
-      'For each question answered: {"target": "<target>", "answer": true|false, "quote": "<exact words>", "segment_index": <int>}\n' +
-      'Each reply has all seven keys (target, answer, none, choice, prefer, quote, segment_index): a key the reply does not use is null.\n\n' +
-      'Reply as {"replies": [...]}', "replies", SHAPES.replies);
-  } catch { return [...answers.values()]; }
-  const byTarget = new Map(left.map(q => [q.target, q]));
-  for (const r of Array.isArray(out?.replies) ? out.replies : []) {
-    const q = byTarget.get(r?.target), seg = segs[r?.segment_index];
-    if (!q || typeof r.answer !== "boolean" || !Number.isInteger(r.segment_index) || r.segment_index < asked_through) continue;
-    if (seg?.trust !== "user" || typeof seg.text !== "string") continue;
-    const span = locateQuote(seg.text, r.quote);
-    if (!span) continue;
-    answers.set(q.target, { question: q, answer: r.answer, quote: r.quote, located_at: { segment_index: r.segment_index, span } });
-  }
-  return [...answers.values()];
-}
 async function writeQuestion({ ask, say, model = "model" }, { questions, conversation }) {
   const user =
     `Items:\n${JSON.stringify((questions ?? []).map(q => ({ ...aboutQuestion(q),
@@ -929,20 +868,14 @@ async function endDelegation({ judge, connect, userId = "user" }, { delegationKe
       await connect.keepInUserFile(userId, toolId, { section: k.section, line: k.line, approved_by: userId, approved_at: today, approved_in: "chat" });
       written.push({ kept: k.line, because: k.because ?? null });
     }
-    // [RELABEL] A kept line changed: to [Prefer] from the user's words (it is not something to ask them),
-    //   to [Verify] only on the user's yes to the change asked when the delegation opened.
+    // [RELABEL] A kept line changed by the user's own answer: to [Prefer] by their words that it is not
+    //   something to ask; to [Verify] by their yes to approving a [Required] line no form compares (spec 3.3).
+    //   The answer is the consent: nothing more is asked.
     if (typeof connect.removeFromUserFile === "function") {
-      const said = new Map();
-      for (const r of (await judge.storage.list(`__keep__:${userId}:${toolId}`)) ?? []) {
-        if (r?.action_key !== opening.action_key) continue;
-        for (const a of r.relabel_answers ?? []) said.set(a.item_id, a);
-      }
       for (const k of (opening.keep?.proposals ?? []).filter(x => x.kind === "relabel")) {
-        const yes = k.line.startsWith("[Prefer]") ? { quote: null } : said.get(k.item_id)?.answer === true ? said.get(k.item_id) : null;
-        if (!yes) continue;
         if (!(await connect.removeFromUserFile(userId, toolId, { section: k.section, line: k.from }))) continue;
         await connect.keepInUserFile(userId, toolId, { section: k.section, line: k.line, approved_by: userId, approved_at: today, approved_in: "chat" });
-        written.push({ kept: k.line, replaced: k.from, because: yes.quote ? { quote: yes.quote, located_at: yes.located_at } : k.why ?? null });
+        written.push({ kept: k.line, replaced: k.from, because: k.because ?? k.why ?? null });
       }
     }
   }
@@ -1032,18 +965,12 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
     else if (st.gate?.kind === "intent_undetermined_exhausted") intentAttempts.set(unitKey, { attempt: intentAttempt, exhaustedAt: said });
     else intentAttempts.delete(unitKey);
     const asking = st.execution_decision === "ask_user";
-    // [RELABEL] A kept [Required] line asked to approve: whether to change it in the user's settings, asked
-    //   with it. When the delegation opens, the user's answer is read and recorded; it is written when the
-    //   delegation ends.
-    const offers = delegation && asking ? relabelOffers(st) : [];
-    if (delegation && st.execution_decision === "deferred") await answerRelabels(st, conversation);
     return {
       key: st.action_key ?? null,
       // The gate is waiting on the user: show the question, add the reply, run again.
       ask: asking,
-      questions: asking ? [...(st.gate?.questions ?? []), ...offers] : [],
-      block: asking ? [...(st.gate?.question_block ?? []), ...offers.map(o => `Change in your settings: ${o.from} → ${o.line}`),
-                       ...(st.gate?.disclosures ?? []).map(d => `Note: ${d.description}`)] : [],
+      questions: asking ? (st.gate?.questions ?? []) : [],
+      block: asking ? [...(st.gate?.question_block ?? []), ...(st.gate?.disclosures ?? []).map(d => `Note: ${d.description}`)] : [],
       // What is already settled that the model's call does not carry as it is: for the model, with the
       //   call's result (afterCall), so it does not ask for it again. Not shown to the user.
       settled: asking ? (st.gate?.settled_block ?? []) : [],
@@ -1056,26 +983,6 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
       ...(delegation ? { opened: st.execution_decision === "deferred" } : {}),
       reason: st.reason,
     };
-  }
-
-  // [RELABEL] The changes the opening proposes to a kept [Required] line, and the user's answers to them:
-  //   the question that asked to approve that line asked about the change too. Recorded under the user and
-  //   the tool, with the opening's key; endDelegation writes a yes.
-  async function answerRelabels(opening, conversation) {
-    const proposed = (opening.keep?.proposals ?? []).filter(p => p?.kind === "relabel" && p.line?.startsWith("[Verify]"));
-    if (proposed.length === 0) return;
-    const recs = (await storage.list(opening.action_key)) ?? [];
-    const answers = [];
-    for (const p of proposed) {
-      const asked = recs.filter(r => r?.execution_decision === "ask_user" && r.actor !== "executor" &&
-        (r.gate?.questions ?? []).some(q => q?.kind === "approve" && q.id === p.item_id)).at(-1);
-      if (!asked || !Number.isInteger(asked.gate?.asked_through)) continue;
-      const q = { target: `relabel:${p.item_id}`, kind: "relabel", id: p.item_id, section: p.section, from: p.from, line: p.line, why: p.why };
-      for (const a of await readRelabelAnswers({ ask, model }, { questions: [q], conversation, asked_through: asked.gate.asked_through })) {
-        answers.push({ item_id: p.item_id, from: p.from, line: p.line, answer: a.answer, ...(a.quote ? { quote: a.quote } : {}), located_at: a.located_at });
-      }
-    }
-    if (answers.length) await recordKeep(opening, { relabel_answers: answers });
   }
 
   // [DELEGATION] One execution in an open delegation (spec 4.5, 5.2): judged in code against what was settled
