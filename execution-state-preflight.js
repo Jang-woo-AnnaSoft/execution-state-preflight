@@ -68,7 +68,7 @@
  * @property {"value_gate"|"tool_undetermined"|"tool_undetermined_exhausted"
  *           |"intent_undetermined"|"intent_undetermined_exhausted"
  *           |"schema_unsupported"|"branch_unresolved"|"branch_conflict"|"payload_invalid"
- *           |"action_key_failed"|"tool_definition_unread"|"lookup_failed"|"system_lookup"|"definition_repair"|"unmet"|"exhausted"} [kind]
+ *           |"action_key_failed"|"tool_definition_unread"|"lookup_failed"|"system_lookup"|"definition_repair"|"unmet"|"exhausted"|"already_executed"} [kind]
  * @property {{name: string, note: string|null}[]} [unknown_fields]        // Absent on tool_undetermined / branch_* / schema_unsupported
  * @property {string[][]} [branch_options]   // branch_* only. The alternative required sets, for rendering
  * @property {string} [payload_violation]    // payload_invalid only. Reason text from validatePayload
@@ -103,7 +103,10 @@
  * @property {string|null} [checklist_digest]   // 6.1: the version of the whole checklist this verdict used
  * @property {Object|null} [checklist_changed]  // At the trigger: { at_instruction, now, approvals_voided }
  * @property {GateResult|null} gate     // The authoritative decision. Consumers read this, not reason.
- * @property {"execute"|"ask_user"|"system_lookup"|"definition_repair"|"exhausted"|"hold"|"deferred"|"executed"|"failed"|"not_executed"} execution_decision
+ * @property {"execute"|"ask_user"|"system_lookup"|"definition_repair"|"exhausted"|"hold"|"deferred"|"executed"|"failed"|"not_executed"
+ *            |"user_unavailable"|"delegation_closed"|"not_in_delegation"} execution_decision
+ *                                      // The last three at trigger time only: no one to ask; the delegation
+ *                                      //   ended; the call is not part of an open delegation.
  * @property {Object} [deferred_input]  // Present only on deferred records — the input for re-running at trigger time
  * @property {{proposals: Object[], removals: Object[], refused: Object[], this_run: Object[]}} [keep]
  *                                      // What the user asked to keep, what cannot be, kept lines taken back,
@@ -316,6 +319,8 @@ function stopFacts(record) {
     items.push({ why: "no_one_to_ask", names: [...(g.unknown_fields ?? []).map(f => f.name), ...(g.questions ?? []).map(q => named(q.target))] });
   } else if (decision === "delegation_closed") {
     items.push({ why: "delegation_ended", found: g.note ?? null });
+  } else if (decision === "not_in_delegation") {
+    items.push({ why: "not_in_delegation", found: g.note ?? null });
   }
   return { decision, items };
 }
@@ -3706,9 +3711,10 @@ async function runPreflightAndRecord(h, input) {
 //                    delegation opened. No model hook is called. Its key is the delegation's key and the
 //                    execution's name, which the adopting system gives (an id it holds), never the model.
 //   closeDelegation  the end, and what ended it, recorded even when nothing was executed.
-const DELEGATION_END_REASONS = { user_end: "user", system_stop: "system", model_closed: "model", replaced: "adopting system" };
+const DELEGATION_END_REASONS = { user_end: "user", system_stop: "system", model_closed: "model", replaced: "adopting system",
+                                 basis_changed: "system" };
+// The ceiling is per execution. The whole delegation has none: a hold is a verdict, not a failure to undo.
 const EXECUTION_ATTEMPT_LIMIT = 3;
-const DELEGATION_ATTEMPT_LIMIT = 10;
 const ANSWER_WAIT_MINUTES = 5;
 // Verdicts that count as a failed attempt. A question is not one, and neither is the stop itself (exhausted).
 const FAILED_AT_TRIGGER = new Set(["hold", "user_unavailable", "definition_repair"]);
@@ -3762,15 +3768,16 @@ async function runExecution(h, { delegationKey, execution, toolCall, userReachab
   const stop = (decision, note, extra = {}) => write({ fixed: extra.fixed ?? null, gate: { kind: decision, note, ...(extra.gate ?? {}) },
     execution_decision: decision, reason: `${decision}: ${note}`, ...(extra.state ?? {}) });
 
-  // The delegation: opened, and not ended.
+  // The delegation: opened, and not ended. delegation_closed is said only of one that ended; a call that is
+  //   not part of an open delegation is not_in_delegation, and the delegation stays as it is.
   const { opening, closed, unavailable } = await delegationState(h, delegationKey);
-  if (unavailable) return stop("delegation_closed", "the delegation's records cannot be listed");
-  if (!opening) return stop("delegation_closed", "no delegation was opened under this key");
+  if (unavailable) return stop("hold", "the delegation's records cannot be listed: nothing to judge against");
+  if (!opening) return stop("not_in_delegation", "no delegation was opened under this key");
   const fixed = opening.fixed ?? null;
   if (closed) return stop("delegation_closed", `the delegation ended (${closed.reason})`, { fixed });
   const toolName = fixed?.c3_provider_action_name ?? opening.tool_call?.name ?? null;
   if (!tool_call || tool_call.name !== toolName) {
-    return stop("delegation_closed", `this delegation is for ${JSON.stringify(toolName)}, not ${JSON.stringify(tool_call?.name ?? null)}`, { fixed });
+    return stop("not_in_delegation", `this delegation is for ${JSON.stringify(toolName)}, not ${JSON.stringify(tool_call?.name ?? null)}`, { fixed });
   }
 
   // Its basis still holds (6.1): what the provider declares and the schema, read now, as when it opened.
@@ -3780,27 +3787,25 @@ async function runExecution(h, { delegationKey, execution, toolCall, userReachab
   const was = opening.delegation_basis ?? {};
   const nowBasis = { provider_raw_hash: providerRawHash(raw), schema_hash: ruleHash(stableJson(mcpTool.inputSchema ?? null)) };
   if (nowBasis.provider_raw_hash !== was.provider_raw_hash || nowBasis.schema_hash !== was.schema_hash) {
-    return stop("delegation_closed", "the provider's lines or the tool's schema changed since the delegation opened: it is opened again (6.1)",
+    // A new basis is a new delegation: this one ends, and its end is recorded.
+    await closeDelegation(h, { delegationKey, reason: "basis_changed" });
+    return stop("delegation_closed", "the provider's lines or the tool's schema changed since the delegation opened: it ended (basis_changed), and is opened again with a new instruction (6.1)",
       { fixed, state: { checklist_changed: { at_instruction: was, now: nowBasis, approvals_voided: [] } } });
   }
 
-  // Attempts: this execution's since it last executed, and the whole delegation's (4.5).
+  // One execution is executed once (6.4). Judging one attempt at a time is the adopting system's: it names
+  //   the execution, and does not send the same name twice at once.
   const execRecs = (await listRecords(h, key)) ?? [];
-  let since = 0;
-  for (let i = execRecs.length - 1; i >= 0; i--) {
-    if (execRecs[i]?.actor === "executor" && execRecs[i].execution_decision === "executed") { since = i + 1; break; }
+  if (execRecs.some(r => r?.actor === "executor" && r.execution_decision === "executed")) {
+    return stop("hold", `the execution ${JSON.stringify(execution)} has already run: one execution is executed once`,
+      { fixed, gate: { kind: "already_executed" } });
   }
-  const verdicts = execRecs.slice(since).filter(r => r && r.actor !== "executor");
+  // Attempts: this execution's (4.5).
+  const verdicts = execRecs.filter(r => r && r.actor !== "executor");
   const failedHere = verdicts.filter(r => FAILED_AT_TRIGGER.has(r.execution_decision)).length;
-  const failedAll = ((await listRecords(h, delegationLogKey(delegationKey))) ?? [])
-    .filter(r => FAILED_AT_TRIGGER.has(r?.execution_decision)).length;
   if (failedHere >= h.limits.execution) {
     return stop("exhausted", `this execution failed ${failedHere} times (ceiling ${h.limits.execution})`,
       { fixed, gate: { exhausted: [{ route: "attempts", names: [execution] }] } });
-  }
-  if (failedAll >= h.limits.delegation) {
-    return stop("exhausted", `this delegation's executions failed ${failedAll} times (ceiling ${h.limits.delegation})`,
-      { fixed, gate: { exhausted: [{ route: "attempts", names: ["the whole delegation"] }] } });
   }
 
   // The question this execution is waiting on, and whether its time has run out (4.5).
@@ -4296,9 +4301,9 @@ function createPreflight({ hooks = {}, storage, clock, strict = false, limits = 
   // Route ceilings (4.5: "the adopting system sets the ceiling").
   const lim = (v, d) => (Number.isInteger(v) && v >= 0 ? v : d);
   const routeLimits = { ask: lim(limits.ask, ASK_ATTEMPT_LIMIT), lookup: lim(limits.lookup, LOOKUP_ATTEMPT_LIMIT),
-    // [DELEGATION] Attempts per execution and per delegation, and how long an answer is waited for. Each has a
-    //   default, so none is left out; the adopting system may change them.
-    execution: lim(limits.execution, EXECUTION_ATTEMPT_LIMIT), delegation: lim(limits.delegation, DELEGATION_ATTEMPT_LIMIT),
+    // [DELEGATION] Attempts per execution, and how long an answer is waited for. Each has a default, so none
+    //   is left out; the adopting system may change them. The whole delegation has no ceiling.
+    execution: lim(limits.execution, EXECUTION_ATTEMPT_LIMIT),
     answerWaitMinutes: typeof limits.answerWaitMinutes === "number" && limits.answerWaitMinutes > 0 ? limits.answerWaitMinutes : ANSWER_WAIT_MINUTES };
   const h = { ...defaultHooks, ...hooks, storage, limits: routeLimits,
               now: clock ?? (() => new Date().toISOString()) };
