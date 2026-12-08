@@ -115,13 +115,16 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
     if (!delegations.has(threadId)) delegations.set(threadId, { turn: 0, open: {} });
     return delegations.get(threadId);
   };
+  // Whether a delegation ended, read from its own records (its delegation_closed record), never from the
+  //   name of a verdict. The library ends one itself when its rules change (basis_changed).
+  const endedByRecord = async key => ((await connect.store.list(key)) ?? []).some(x => x?.kind === "delegation_closed");
   // The user's new message ends the delegations their earlier messages opened (replaced). One set up for
-  //   later waits for its time, and stays.
+  //   later waits for its time, and stays, unless its own records say it ended: then the end it has stands.
   async function newMessage(threadId) {
     const st = stateOf(threadId);
     const ended = [];
     for (const [tool, d] of Object.entries(st.open)) {
-      if (d.when !== "immediate") continue;
+      if (d.when !== "immediate" && !(await endedByRecord(d.key))) continue;
       const { closed, written } = await endDelegation({ judge, connect, userId }, { delegationKey: d.key, reason: "replaced" });
       ended.push({ tool, key: d.key, executions: closed?.executions ?? null, written });
       delete st.open[tool];
@@ -359,7 +362,8 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
     // Left out, the call carries no arguments of its own: what runs is what was settled when it opened.
     const call = toolCall ?? { name, arguments: {}, id: `call_${randomUUID()}` };
     const result = await runCall(threadId, conversation, call, undefined, null, true);
-    if (d.when !== "recurring" && result.status !== "waiting") {
+    // It ends once it ran, unless it recurs; and it is let go when its own records say it ended.
+    if ((d.when !== "recurring" && result.status !== "waiting") || await endedByRecord(d.key)) {
       const { closed, written } = await endDelegation({ judge, connect, userId }, { delegationKey: d.key, reason: "system_stop" });
       delete st.open[name];
       return { ...result, ended: [{ tool: name, key: d.key, executions: closed?.executions ?? null, written }] };

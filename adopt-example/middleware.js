@@ -84,6 +84,7 @@ const RAN_WITH = "Note: the system ran this call with the values the user confir
 // At an execution no model is called (spec 3.3, 4.5): the question is the gate's list as code wrote it.
 const ASK_AT_EXECUTION = "Before this can run, please answer:";
 const SCHEDULED = "Not run now, and nothing has been sent: it is set up for later, and runs when it is due.";
+const NOTHING_DUE = "Not run, and nothing has been sent: nothing set up for later is open for this.";
 
 // What the user was asked and answered inside a call, put before the call's result. The agent's model does
 //   not see these otherwise: a real model (Opus 5.5), told only "Executed: …", told the seller "You didn't
@@ -135,6 +136,9 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
                                labelMessage = userSegments, limits } = {}) {
   const model = connect.MODEL_NAME ?? "model";
   const store = connect.store;
+  // Whether a delegation ended, read from its own records (its delegation_closed record), never from the
+  //   name of a verdict.
+  const endedByRecord = async key => ((await store.list(key)) ?? []).some(x => x?.kind === "delegation_closed");
   const steps = connect.steps ?? connect.store;   // where the judging steps are kept (connect.js steps)
   const judge = createJudge({
     ask: connect.ask, measure: connect.measure, readToolDefinition: connect.readToolDefinition,
@@ -176,10 +180,15 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       preflightDelegations: withLangGraph(z.record(z.string(), z.any()).default({}), { reducer: { fn: mergeDelegations } }),
     }),
     // [DELEGATION] The user's new message ends the delegations its earlier messages opened (replaced). One
-    //   set up for later waits for its time, and stays.
+    //   set up for later waits for its time, and stays. One whose own records say it ended (the library
+    //   ends it when its rules change: basis_changed) is let go at the next run, whatever its timing: the
+    //   end it has stands, and the user's file is brought up to date.
     beforeAgent: async state => {
       const turn = turnOf(state?.messages);
-      const open = Object.entries(state?.preflightDelegations ?? {}).filter(([, d]) => d && d.turn < turn && (d.when ?? "immediate") === "immediate");
+      const open = [];
+      for (const [tool, d] of Object.entries(state?.preflightDelegations ?? {})) {
+        if (d && ((d.turn < turn && (d.when ?? "immediate") === "immediate") || await endedByRecord(d.key))) open.push([tool, d]);
+      }
       if (open.length === 0) return undefined;
       const ended = [];
       for (const [tool, d] of open) {
@@ -241,6 +250,8 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       let delegation = held && ((held.when ?? "immediate") !== "immediate" || held.turn === turn) ? held : null;
       // A run your scheduler started when a delegation set up for later is due.
       const due = request.runtime?.context?.trigger === true;
+      // The scheduler's run opens nothing: its note is not the user's instruction.
+      if (!delegation && due) return done(reply(NOTHING_DUE, "error"), { status: "not_executed", reason: "no delegation set up for later is open" });
       if (!delegation) {
         let r;
         for (;;) {
