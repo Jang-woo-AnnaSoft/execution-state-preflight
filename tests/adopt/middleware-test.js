@@ -322,6 +322,32 @@ const count = (list, hook) => list.filter(h => h === hook).length;
     check("  it ran once, and the system ended it", [(await t.store.list(t.key)).at(-1)?.closed_by, state.preflightDelegations?.[TOOL.name] ?? null], ["system", null]);
   }
 
+  console.log("\n--- [DELEGATION] it ended under its own records: let go by what they say, not by a verdict's name ---");
+  {
+    // The provider's lines change while a recurring delegation waits: the library ends it (basis_changed).
+    let changed = false;
+    const extra = { document: "added.md", text: "[Required] The pickup is not on a holiday, as shown by the calendar lookup." };
+    const inner = askAllGiven("g1-01");
+    const t = setup("g1-01", "clean", { text: ALL_GIVEN, ask: async (m, sys, u, h, sh) => (h === "when_case" ? { when_case: "recurring" } : inner(m, sys, u, h, sh)),
+      connect: { readToolDefinition: async name => (name === TOOL.name ? (changed ? { ...TOOL, checklist: [...(TOOL.checklist ?? []), extra] } : TOOL) : undefined) },
+      toolCalls: [[{ name: TOOL.name, args: { item_id: "LST-2291" }, id: "call_1" }], [], [], [{ name: TOOL.name, args: {}, id: "due_1" }], [],
+                  [{ name: TOOL.name, args: {}, id: "due_2" }], []] });
+    let state = await t.start();
+    state = await t.say("thanks");
+    changed = true;
+    const due = () => t.agent.invoke({ messages: [middleware.humanMessage([{ trust: "untrusted", text: "[scheduler] A pickup is due now." }])] },
+                                     { ...t.config, context: { trigger: true } });
+    state = await due();
+    const end = (await t.store.list(t.key)).filter(x => x.kind === "delegation_closed");
+    check("the rules changed while it waited: not run, and its own records say it ended (basis_changed)",
+      [t.calls.length, (await t.decisions(1)).slice(-2), end.map(x => x.reason)], [0, ["delegation_closed", "not_executed"], ["basis_changed"]]);
+    state = await due();
+    const thread = t.config.configurable.thread_id;
+    check("  the next run lets it go, by its records: nothing is opened from the scheduler's note, nothing runs",
+      [state.preflightDelegations?.[TOOL.name] ?? null, t.calls.length, (await t.store.list(`user:${TOOL.name}:${thread}:4`)).length,
+       /set up for later is open/.test(String(t.toolResult(state)?.content))], [null, 0, 0, true]);
+  }
+
   console.log("\n--- [ANSWER SHAPES] ---");
   shapes.report(check);
 

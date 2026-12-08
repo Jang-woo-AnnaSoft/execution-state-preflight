@@ -818,9 +818,10 @@ function askAllGiven(id) {
     const ctx = S.conditions.offer_in_range.context;
     const platform = { request: { ...ctx.pickup_request } };
     const inner = makeAsk("g5-01");
-    const s = standIn("g5-01", "offer_in_range", {
+    const over = {
       ask: async (m, system, user, hook, sh) => (hook === "when_case" ? { when_case: "recurring" } : inner(m, system, user, hook, sh)),
-      measure: (name, settled) => measurePort(measuredFor({ ...ctx, pickup_request: platform.request }, S.date_modes.said))(name, settled) });
+      measure: (name, settled) => measurePort(measuredFor({ ...ctx, pickup_request: platform.request }, S.date_modes.said))(name, settled) };
+    const s = standIn("g5-01", "offer_in_range", over);
     const main = createMain({ connect: s.connect });
     const userChecklist = S.instructions.find(i => i.id === "g5-01").user_checklist;
     let r = await main.turn({ threadId: "buyers", message: { typed: "(stand-in)" }, userChecklist });
@@ -841,6 +842,17 @@ function askAllGiven(id) {
       [(held?.gate?.unmet ?? []).map(u => u.id), held?.fields?.find(f => f.name === "time")?.source], [["chk_window"], "measured_data"]);
     check("  one delegation all along: it recurs, so it stays open", [(await s.store.list(key)).filter(x => x.execution_decision === "deferred").length,
       (await s.store.list(key)).some(x => x.kind === "delegation_closed"), s.calls.length], [1, false, 2]);
+    // The provider adds a line while it waits: the library ends it (basis_changed), and its own records say so.
+    const extra = { document: "added.md", text: "[Required] The pickup is not on a holiday, as shown by the calendar lookup." };
+    over.tool = { ...TOOL, checklist: [...(TOOL.checklist ?? []), extra] };
+    platform.request = { ...platform.request, time: "2026-10-31T16:00:00+09:00" };
+    const after = await main.trigger({ threadId: "buyers", toolName: TOOL.name });
+    check("the rules changed while it waited: not run, it ended (basis_changed), and it is let go by its records",
+      [after.status, (await s.store.list(key)).filter(x => x.kind === "delegation_closed").map(x => x.reason), (after.ended ?? []).map(e => e.key), s.calls.length],
+      ["not_executed", ["basis_changed"], [key], 2]);
+    let gone = null;
+    try { await main.trigger({ threadId: "buyers", toolName: TOOL.name }); } catch (e) { gone = e.message; }
+    check("  nothing is set up for later any more: a new instruction opens a new one", /nothing is set up for later/.test(String(gone)), true);
   }
 
   console.log("\n--- 1-n. an optional argument the seller gave in words: asked about, not dropped ([SAID OPTIONAL]) ---");
