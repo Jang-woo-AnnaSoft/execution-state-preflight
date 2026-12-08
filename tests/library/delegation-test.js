@@ -15,7 +15,8 @@
  *                                                   user is asked only when the adopting system says the user
  *                                                   can be reached; a reply comes as a form ({ item id: yes/no })
  *   closeDelegation({ delegationKey, reason })      the end, recorded even with no execution. reason: user_end,
- *                                                   system_stop, model_closed, replaced
+ *                                                   system_stop, model_closed, replaced (basis_changed is the
+ *                                                   library's own, when the rules change under it)
  *
  * The execution's key is the delegation's key and the execution's name (given by the adopting system,
  * never by the model). The tool call's arguments for the fields settled at execution are derived_data,
@@ -29,8 +30,9 @@
  *   6. the end, the rules changing, and what was told when
  *   7. asking at trigger time, and how long an answer is waited for
  *
- * Ceilings and the waiting time have defaults (3 attempts per execution, 10 failed attempts per delegation,
- * 5 minutes); the adopting system may change them.
+ * The ceiling and the waiting time have defaults (3 failed attempts per execution, 5 minutes); the adopting
+ * system may change them. The whole delegation has no ceiling: a hold is a verdict, and a delegation for a
+ * month of buyers is not stopped by the ones it rightly held. One execution is executed once.
  */
 
 const { createPreflight, stopFacts, defaultHooks } = require("../../execution-state-preflight");
@@ -285,15 +287,23 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
     check("  another execution goes on", (await exec("buyer-23", OK)).execution_decision, "execute");
     const more = [];
     for (let i = 60; i < 68; i++) more.push((await exec(`buyer-${i}`, low)).execution_decision);
-    check("and for the whole delegation (10 failed by default): new names do not get around it", more,
-      ["hold", "hold", "hold", "hold", "hold", "hold", "hold", "exhausted"]);
+    check("the whole delegation has no ceiling: each buyer held is a verdict, and the next is still judged", more,
+      ["hold", "hold", "hold", "hold", "hold", "hold", "hold", "hold"]);
+    check("  and one in range after them runs", (await exec("buyer-99", OK)).execution_decision, "execute");
   });
-  await attempt("ceilings changed", async () => {
-    const { exec } = await opened({ limits: { execution: 1, delegation: 2 } });
+  await attempt("ceiling changed", async () => {
+    const { exec } = await opened({ limits: { execution: 1 } });
     const low = { ...OK, price: 50 };
     const got = [(await exec("buyer-17", low)).execution_decision, (await exec("buyer-17", low)).execution_decision,
                  (await exec("buyer-18", low)).execution_decision, (await exec("buyer-19", low)).execution_decision];
-    check("the adopting system may change both ceilings", got, ["hold", "exhausted", "hold", "exhausted"]);
+    check("the adopting system may change the ceiling per execution", got, ["hold", "exhausted", "hold", "hold"]);
+  });
+  await attempt("executed once", async () => {
+    const { exec, executed } = await opened();
+    await executed(await exec("buyer-17", OK));
+    const again = await exec("buyer-17", OK);
+    check("an execution that ran is not run again under its name", [again.execution_decision, again.gate?.kind], ["hold", "already_executed"]);
+    check("  another name still runs", (await exec("buyer-18", OK)).execution_decision, "execute");
   });
 
   heading("5. a field no line binds");
@@ -330,15 +340,32 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
     const w = world();
     const p = createPreflight({ hooks: w.hooks, storage: memStorage() });
     const r = await p.runExecution({ delegationKey: "seller:send_offer:never", execution: "b", toolCall: { name: TOOL.name, arguments: OK } });
-    check("an execution under a delegation that was never opened does not run", r.execution_decision, "delegation_closed");
+    check("an execution under a delegation that was never opened does not run, and is not called ended",
+      r.execution_decision, "not_in_delegation");
+  });
+  await attempt("another tool", async () => {
+    const { preflight, open, storage } = await opened();
+    const r = await preflight.runExecution({ delegationKey: open.action_key, execution: "b", toolCall: { name: "other_tool", arguments: OK } });
+    check("a call to another tool is not in the delegation; the delegation stays open",
+      [r.execution_decision, storage.all.some(e => e.key === open.action_key && e.record.kind === "delegation_closed")], ["not_in_delegation", false]);
+  });
+  await attempt("records unreadable", async () => {
+    const w = world();
+    const p = createPreflight({ hooks: w.hooks, storage: { persist: async () => {}, load: async () => null, list: async () => { throw new Error("down"); } } });
+    const r = await p.runExecution({ delegationKey: "seller:send_offer:d1", execution: "b", toolCall: { name: TOOL.name, arguments: OK } });
+    check("the delegation's records cannot be read: held, not called ended", r.execution_decision, "hold");
   });
   await attempt("rules changed", async () => {
-    const { exec, w } = await opened();
+    const { exec, w, open, storage } = await opened();
     w.rules.conditions = [LISTED, NOTICE,
       { id: "p_new", label: "Required", description: "Offers above 200 need a review.", constrains: ["price"] }];
     const r = await exec("buyer-17", OK);
-    check("the provider's lines changed since opening: not run, the delegation must be opened again (6.1)",
+    check("the provider's lines changed since opening: not run, and the delegation ends (6.1)",
       [r.execution_decision, r.checklist_changed !== null && r.checklist_changed !== undefined], ["delegation_closed", true]);
+    const end = storage.all.filter(e => e.key === open.action_key && e.record.kind === "delegation_closed").map(e => e.record);
+    check("  its end is recorded: basis_changed, by the system", end.map(x => [x.reason, x.closed_by]), [["basis_changed", "system"]]);
+    w.rules.conditions = [LISTED, NOTICE];
+    check("  it stays ended, even when the lines go back", (await exec("buyer-18", OK)).execution_decision, "delegation_closed");
   });
 
   heading("7. asking at trigger time, and how long an answer is waited for");
