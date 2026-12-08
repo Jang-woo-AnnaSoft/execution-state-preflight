@@ -41,6 +41,20 @@
  *       --text "Whenever a buyer sends a pickup request for LST-2291, schedule it at the Hongdae station lockers if it is this Saturday between 1pm and 6pm, as long as it's at a subway station." \
  *       --reply yes --requests 2026-10-31T14:00:00+09:00,2026-10-31T19:00:00+09:00,2026-10-31T15:30:00+09:00
  *     WHEN_CASE=recurring settles the timing instead of the model
+ *   --kept "<line>"   a line already in the seller's file for the tool (repeatable). The gate reads the
+ *     file as in use, through connect.js, and it is printed before and after. After the replies, one more
+ *     message ends the delegation, marked as such (it is not an answer), so what the gate writes to the
+ *     file when the delegation ends shows. What happens in between is the model's conversation with the
+ *     seller: read the model's question first, then the verdict. Three examples, a [Required] line no
+ *     form compares and three ways the seller may answer (each reply guesses at the question asked):
+ *     MODEL=... node trial-real-model.js --kept "[Required] Public places only." \
+ *       --reply "Then from now on just check that the place is a subway station, instead of that rule."
+ *     MODEL=... node trial-real-model.js --kept "[Required] Public places only." \
+ *       --reply "Yes, it is a public place. Ask me about that each time."
+ *     MODEL=... node trial-real-model.js --kept "[Required] Public places only." \
+ *       --reply "If it can be a public place, good; if not, don't worry about it."
+ *     The file afterwards: the rule replaced by the new wording, kept as [Required] once its form is
+ *     confirmed; [Verify]; [Prefer].
  *   node trial-real-model.js --stub          # the stand-in model, to check this script itself
  *
  * Prints every model call (which prompt, how long, what came back), each turn, and the last record.
@@ -80,6 +94,9 @@ const FORM = argv.includes("--form");
 const LOOP = argv.includes("--loop");
 // --requests: the buyers' pickup requests, one execution each (one delegation, several buyers).
 const REQUESTS = (opt("requests", "") || "").split(",").map(t => t.trim()).filter(Boolean);
+// --kept: lines the seller keeps in their file for the tool, read as in use. The file is a fresh one.
+const KEPT = all("kept");
+if (KEPT.length) process.env.USERS_DIR = fs.mkdtempSync(path.join(require("os").tmpdir(), "trial-users-"));
 const TEXT = opt("text", null);
 // A scripted reply as the form's answers, for the questions the gate is waiting on.
 function formAnswers(questions, reply) {
@@ -174,6 +191,9 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     // The seller's settings, when the scenario has them (pre_set): a setting the seller approved, or a
     //   value a model remembered on its own (spec 5.2).
     readPreSet: async () => instruction.pre_set ?? {},
+    // --kept: the seller's file, read and written as connect.js does.
+    ...(KEPT.length ? { readUserChecklist: real.readUserChecklist, keepInUserFile: real.keepInUserFile, removeFromUserFile: real.removeFromUserFile,
+                        writeRunLines: real.writeRunLines, removeRunLines: real.removeRunLines, readForRun: real.readForRun } : {}),
     // What the system already settles (connect.js): WHEN_CASE there, or WHEN_CASE in the environment
     //   for one run (WHEN_CASE=immediate); the user's names for tools.
     WHEN_CASE: process.env.WHEN_CASE || real.WHEN_CASE,
@@ -232,9 +252,14 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
   log.path = LOOP ? "judge-only-example" : "agent (createAgent + middleware)";
   console.log(`model: ${log.model}   path: ${log.path}   run: ${id} / ${condition} / date ${dateMode}   ` +
     `shown: ${SHOW_LINES ? "description + checklist lines" : "description"}   principles: ${PRINCIPLES}`);
+  // --kept: the seller's file for the tool, before anything is said.
+  const keptFile = KEPT.length ? path.join(process.env.USERS_DIR, `${(await real.listTools())[0].name}.md`) : null;
+  const showFile = when => console.log(`\nThe seller's file ${when}:\n${fs.readFileSync(keptFile, "utf8").trim().split("\n").map(l => "    " + l).join("\n") || "(empty)"}`);
+  if (keptFile) { fs.writeFileSync(keptFile, ["## Conditions", ...KEPT, ""].join("\n")); showFile("before"); log.file_before = fs.readFileSync(keptFile, "utf8"); }
+
   console.log(`\nThe seller: ${said}\n`);
 
-  let r = await main.turn({ threadId, message: { typed: said }, userChecklist: NO_CHECKLIST ? [] : (instruction.user_checklist ?? []) });
+  let r = await main.turn({ threadId, message: { typed: said }, userChecklist: KEPT.length ? undefined : NO_CHECKLIST ? [] : (instruction.user_checklist ?? []) });
   log.turns.push({ said, result: r });
   // A turn ends waiting on the gate's question, with the assistant's own words (it asked or answered
   //   without calling the tool), or not executed, with what the seller is told. Each way the seller's
@@ -260,11 +285,20 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     const fa = FORM && qs.length && !(wantsTyped && !replies[n].trim().startsWith("{")) ? formAnswers(qs, replies[n]) : null;
     const answers = fa && Object.keys(fa).length ? fa : undefined;
     console.log(`\nThe seller${answers ? " (form)" : ""}: ${answers ? JSON.stringify(answers) : replies[n]}\n`);
-    r = await main.turn({ threadId, ...(answers ? { answers } : { message: { typed: replies[n] } }), userChecklist: NO_CHECKLIST ? [] : (instruction.user_checklist ?? []) });
+    r = await main.turn({ threadId, ...(answers ? { answers } : { message: { typed: replies[n] } }), userChecklist: KEPT.length ? undefined : NO_CHECKLIST ? [] : (instruction.user_checklist ?? []) });
     log.turns.push({ said: replies[n], ...(answers ? { answers } : {}), result: r });
     if (r.status === "answers_not_taken") console.log(`\n→ the form's answers were not taken: ${r.why}`);
     n++;
     show(r);
+  }
+
+  // --kept: the seller's next message ends the delegation, and what it writes to their file shows.
+  if (keptFile) {
+    console.log("\n(a next message from the seller, which ends the delegation; not an answer): Thanks.\n");
+    const end = await main.turn({ threadId, message: { typed: "Thanks." } });
+    log.turns.push({ said: "Thanks.", ends_delegation: true, result: end });
+    showFile("after");
+    log.file_after = fs.readFileSync(keptFile, "utf8");
   }
 
   // One delegation, several buyers: each request is put on the platform, and the scheduler says it is due.

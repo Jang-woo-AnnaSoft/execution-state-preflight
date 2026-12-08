@@ -48,7 +48,9 @@ function createAgent({ connect = defaultConnect, userId = "user", system = syste
     checkpointer: connect.checkpointer, middleware: [preflightMiddleware({ connect, userId })],
   }))());
   const checklists = new Map();
-  const configOf = threadId => ({ configurable: { thread_id: threadId }, context: { userChecklist: checklists.get(threadId) ?? [] },
+  // Left out, the gate reads the user's conditions from their file for each tool (connect.readUserChecklist).
+  const configOf = threadId => ({ configurable: { thread_id: threadId },
+                                  context: checklists.get(threadId) !== undefined ? { userChecklist: checklists.get(threadId) } : {},
                                   ...(callbacks ? { callbacks } : {}) });
 
   // The calls waiting on the user: one interrupt each, with its own question (middleware.js).
@@ -120,7 +122,7 @@ function createAgent({ connect = defaultConnect, userId = "user", system = syste
   // A new message in a conversation. The same threadId for every turn of one conversation: the gate
   //   reads what it asked in it, and a reply counts only for a question asked there. A message while a
   //   question waits is the answer to it.
-  async function start({ threadId, message, userChecklist = [] }) {
+  async function start({ threadId, message, userChecklist }) {
     checklists.set(threadId, userChecklist);
     const a = await agent(), config = configOf(threadId);
     if (await isWaiting(a, config)) return reply({ threadId, message });

@@ -61,6 +61,18 @@ ok("--no-label-note is refused: there is no note to take out", () => {
   assert.throws(() => firstTurn("gated", ["--no-label-note"]));
 });
 
+// --kept: a line already in the seller's file. The stand-in approves it: [Verify] when the delegation ends.
+for (const via of [[], ["--loop"]]) {
+  ok(`--kept${via.length ? " --loop" : ""}: the gate reads the seller's file, and writes what the delegation settled when it ends`, () => {
+    execFileSync(process.execPath, [path.join(__dirname, "trial-real-model.js"), "--stub", ...via, "--kept", "[Required] Public places only.", "--reply", "yes"],
+      { cwd: __dirname, stdio: "pipe" });
+    const log = JSON.parse(fs.readFileSync(LOG, "utf8"));
+    assert.ok(log.file_before.includes("[Required] Public places only."));
+    assert.ok(/\[Verify\] Public places only\./.test(log.file_after), log.file_after);
+    assert.ok(log.records.some(r => (r.user_checklist ?? []).some(i => /Public places only/.test(i.stated_as ?? i.description ?? ""))));
+  });
+}
+
 // --requests (group 5): one delegation, several buyers. Through the middleware and through the loop.
 for (const via of [[], ["--loop"]]) {
   ok(`--requests${via.length ? " --loop" : ""}: one delegation; each buyer's request an execution, judged against the seller's range`, () => {
