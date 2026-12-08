@@ -2538,8 +2538,16 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   //   [Verify] one is the user's to approve. A standing item without in_words is compared as before: by its
   //   form, or by the adopter's own verifyUserChecklistItem.
   // [KEEP] A kept line the user takes back in their words: asked about, as a condition taken back is.
+  // [ANSWER FIRST] The user's answer to the question about a kept line (approved, declined, or not something
+  //   to ask) is what they said about that line: the same message is not read again as taking it back.
+  //   Words that take it back in a message with no answer to it still do.
+  const answeredIn = it => {
+    const a = checklistAnswers?.[it.id];
+    return a && (a.answer === true || a.answer === false || a.prefer === true) ? a.located_at?.segment_index ?? null : null;
+  };
   checklist = settleWithdrawals(checklist.map(it => {
     const w = it && typeof it === "object" ? extraction.standingWithdrawals?.[it.id] : null;
+    if (w && answeredIn(it) !== null && answeredIn(it) === w.located_at?.segment_index) return it;
     return w && !it.withdrawal ? { ...it, withdrawal: w } : it;
   }), { withdrawals: replies.withdrawals });
   const standingItems = [];
