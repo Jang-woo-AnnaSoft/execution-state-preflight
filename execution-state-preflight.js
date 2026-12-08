@@ -1978,7 +1978,8 @@ function locatedWithdrawal(claim, condAt, instruction) {
 }
 // [KEEP] Where the user's words ask to keep something for next time ("from now on", "save it"): located in
 //   the user's own words, as a taking back is. Nothing is kept from it here: the record says what the user
-//   asked to keep, and the adopting system writes it (4.4: the user's words are the consent).
+//   asked to keep, and the gate writes it, through its connection to the file (4.4: the user's words are
+//   the consent).
 function locatedKeep(k, instruction) {
   if (!k || typeof k !== "object") return null;
   const at = checkC2Claim({ value: k.quote, segment_index: k.segment_index, span: k.span }, instruction);
@@ -3612,8 +3613,9 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
 }
 
 // [KEEP] What the user asked to keep for next time, and what their kept lines should now say (4.4). The
-//   record only says it: the adopting system writes it when the delegation ends. The user's words are the
-//   consent; a change of label to [Verify] is the system's proposal, written only on the user's yes. Each
+//   record only says it: the gate writes it when the delegation ends, through its connection to the file.
+//   The user's words are the consent; a [Required] line no form compares is [Verify] by the user's yes to
+//   approving it (3.3). Each
 //   line is written as it will stand in the user's file for the tool.
 //   proposals  condition  a condition from this request, with its label, the user's words asking to keep it
 //              value      a value the user asked to keep: one a setting may give (pre_set_data), settled

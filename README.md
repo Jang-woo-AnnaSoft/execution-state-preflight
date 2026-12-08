@@ -202,7 +202,7 @@ The same rule under each label:
 
 ## The user's checklist
 
-The user's part sits beside the provider's, one file per tool: `users/<tool id>.md`. It holds what the user calls the tool, the values they keep for it, and their conditions. The gate reads it before every run; a file with nothing in it means nothing is set. The system keeps it, not the user: a line goes in, changes or goes only through the gate, from the user's own words. Notes a user writes for their agent, like a CLAUDE.md, are another thing: the model reads those, the gate does not. The tool id is the tool's `name`; with tools from more than one server, an id your system gives each so that no two are the same.
+The user's part sits beside the provider's, one file per tool: `users/<tool id>.md`. It holds what the user calls the tool, the values they keep for it, and their conditions. The gate reads it before every run; a file with nothing in it means nothing is set. The gate keeps it, not the user: a line goes in, changes or goes only through the gate, from the user's own words. Notes a user writes for their agent, like a CLAUDE.md, are another thing: the model reads those, the gate does not. The tool id is the tool's `name`; with tools from more than one server, an id your system gives each so that no two are the same.
 
 ```text
 # place_call
