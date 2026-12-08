@@ -14,7 +14,9 @@
  *   callTool            the real tool call: your own tool; or the MCP server's
  *   store               where decision records and kept translations go
  *   readPreSet, readUserChecklist, readActionNames   the user's file for each tool (users/<tool id>.md):
- *                       the values they keep, their conditions, what they call the tool
+ *                       the values they keep, their conditions, what they call the tool. The gate reads
+ *                       and writes the file through these (keepInUserFile, removeFromUserFile); here is
+ *                       only where it is kept
  *   checkpointer        where a conversation waits while the user answers
  *
  * Keys and addresses come from the environment, never from this file:
@@ -314,9 +316,9 @@ const steps = recordStore(baseStore, "steps");
 //   has no file.
 // The folder is USERS_DIR, or ./users beside this file. It holds one user's files: keep a folder per
 //   user and return it from usersDirOf.
-// The system keeps the file, not the user: a line goes in, changes or goes only through the gate, on the
-//   user's yes to the line as it will be written (keepInUserFile, removeFromUserFile); neither the model
-//   nor the user edits it by hand. Each line ends with who approved it, when, and where:
+// The gate keeps the file, not the user: a line goes in, changes or goes only through the gate, from the
+//   user's own words (keepInUserFile, removeFromUserFile: the connection it writes through); neither the
+//   model nor the user edits it by hand. Each line ends with who approved it, when, and where:
 //   (approved by seller_1, 2026-11-20, in chat). The user takes a line back by saying so.
 const usersDirOf = userId => process.env.USERS_DIR ?? path.join(__dirname, "users");
 const APPROVED = /\s*\(approved by ([^,()]+),\s*([^,()]+),\s*in ([^()]+)\)\s*$/;
@@ -375,7 +377,7 @@ async function readPreSet(userId, toolId) {
 // What the user's words ask to keep (spec 4.4), or a change of label they said yes to: the line as it
 //   was confirmed, under its heading, with who approved it, when and where. A value line replaces the line
 //   for the same field; a condition already there is not written twice. Taking back removes the line. The
-//   model never calls these: your executing side does, when a delegation ends (endDelegation).
+//   model never calls these: the gate does, when a delegation ends (endDelegation).
 const SECTION_TITLE = { "what i call it": "What I call it", "pre-set values": "Pre-set values", "conditions": "Conditions" };
 function editUserFile(userId, toolId, section, edit) {
   const file = userFileOf(userId, toolId), title = SECTION_TITLE[section];

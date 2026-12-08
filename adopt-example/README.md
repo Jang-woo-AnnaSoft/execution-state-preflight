@@ -172,7 +172,7 @@ be compared by code, the same way every time: no model judges at run time whethe
 | Who wrote what | `labelInput(message)` | Your input path marks what the user typed. Pasted or quoted text, other people's messages and tool output are untrusted |
 | The provider's notices | `notify(lines)` | How your app shows a `[Notice]` line to the user before the tool runs, when no question carried it. As shipped it prints them. With no `notify`, a run that has a notice to show and nothing to show it with does not execute |
 | The tool call | `TOOLS` | Your tool, by name: it takes the arguments in the gate's record and does the thing. For an MCP server, the commented `mcpCallTool` |
-| The user's settings | `readPreSet(userId, toolId)`, `readUserChecklist(userId, toolId)`, `readActionNames(userId)`, `keepInUserFile`, `removeFromUserFile` | Nothing: they read and write the user's file for each tool in `users/` (or `USERS_DIR`), writing only on the user's yes. Keep a folder per user and return it from `usersDirOf` |
+| The user's settings | `readPreSet(userId, toolId)`, `readUserChecklist(userId, toolId)`, `readActionNames(userId)`, `keepInUserFile`, `removeFromUserFile` | Nothing: the gate reads and writes the user's file for each tool through them, in `users/` (or `USERS_DIR`), from the user's own words. Keep a folder per user and return it from `usersDirOf` |
 | Records | `store` | Append-only, somewhere the agent cannot rewrite. A LangGraph `BaseStore` through `records.js`: `InMemoryStore` as shipped, kept only while the process runs. To keep records longer, change that one line in `connect.js` to a persistent store such as `PostgresStore` |
 | Waiting conversations | `checkpointer` | A persistent LangGraph checkpointer, for example Postgres |
 
@@ -562,8 +562,8 @@ party, records the agent cannot rewrite, trust labels set on arrival), decide th
 - **A call deferred for later.** It is recorded with what to run it on (`deferred_input`). When it is
   due, call the gate again with that input; do not execute from the earlier record.
 - **What is stored.** Values are recorded as given. Mask what must not be kept or shown, in the store.
-- **Saved settings.** They are kept in `users/<tool id>.md`, written only on the user's yes to a line
-  shown as it will be written (Keeping for next time, above). Keep the file where only your system
+- **Saved settings.** They are kept in `users/<tool id>.md`, written by the gate from the user's own
+  words (Keeping for next time, above). Keep the file where only your system
   writes it: the agent, its model and the user's own hand never do.
 - **Nested arguments.** A value nested inside an argument is not a slot of its own: its source is
   checked only with the argument it sits in. Keep what must be checked at the top of the input schema.
