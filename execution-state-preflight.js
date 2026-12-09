@@ -121,7 +121,7 @@ const WHEN_CASES = ["immediate", "scheduled", "conditional", "recurring"];
 // The sources of 5.2, in search order. Not a trust ranking. derived_data is last: a value a model made
 //   within a delegation already opened (read by runExecution).
 const SOURCES = ["user_answer", "instruction", "pre_set_data", "measured_data", "prior_state", "derived_data"];
-const SCHEMA_VERSION = "1.52";
+const SCHEMA_VERSION = "1.53";
 
 // [MOMENT] A date-time as RFC 3339 writes it (5.6), the form JSON Schema's "date-time" names: a "T", seconds,
 //   and an offset, "Z" or "+hh:mm" / "-hh:mm". → milliseconds since 1970-01-01T00:00:00Z, or null when the text
