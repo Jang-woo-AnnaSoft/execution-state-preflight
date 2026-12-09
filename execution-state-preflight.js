@@ -427,13 +427,24 @@ async function resolveFixedChecklist(h, instruction, mcpTool) {
   // C2: what the user calls this act, from the user's words in THIS request only (4.1).
   // BREAKS: an extractor that picks a word the user used in another role ("cancel" from "don't cancel")
   //   settles C2, keys the record under it, and gate 1 compares the tool against it.
+  // [ACTION FIELD] Asked what is wanted in a field (ACTION_FIELD), the user's latest answer there is the
+  //   name: the field is where they said it (5.2), and no model picks words out of it.
+  let fieldAt = -1;
+  for (const [i, seg] of (Array.isArray(instruction) ? instruction : []).entries()) {
+    if (seg?.trust === "user" && seg.field === ACTION_FIELD.target && typeof seg.text === "string" &&
+        seg.text.trim() !== "" && !/[\r\n]/.test(seg.text)) fieldAt = i;
+  }
   let c2HookError = null;
-  const claim = await safeHook(h.extractUserActionName, [instruction],
+  const claim = fieldAt >= 0 ? undefined : await safeHook(h.extractUserActionName, [instruction],
     e => { c2HookError = e?.message ?? String(e); return undefined; });
   let c2 = null;
   let c2_source = null;
   let c2_located_at = null;
-  if (c2HookError !== null) {
+  if (fieldAt >= 0) {
+    c2 = instruction[fieldAt].text.trim();
+    c2_source = "instruction";
+    c2_located_at = { segment_index: fieldAt, field: ACTION_FIELD.target };
+  } else if (c2HookError !== null) {
     // The hook failed — it did not report that the user's words name no act.
     issues.push({ slot: "c2_user_action_name", code: "hook_error", detail: c2HookError });
   } else if (claim === undefined || claim === null) {
@@ -1471,6 +1482,9 @@ function sameCallValue(a, b, schema) {
 // [REPLIES] The user's answers, read from their own words. The model asked in conversation; the user's
 //   reply is a later segment of the instruction, and readReplies says where each question was answered.
 const FORM_ONE_LINE = { type: "string", minLength: 1, pattern: "^[^\\r\\n]+$" };
+// The field the gate asks what is wanted in, when it could not tell what is wanted or which tool (4.5).
+//   Not "action": an MCP elicitation answer is { action, content }.
+const ACTION_FIELD = Object.freeze({ kind: "act", target: "act" });
 function formSchema(questions) {
   const properties = {};
   for (const q of Array.isArray(questions) ? questions : []) {
@@ -1489,6 +1503,8 @@ function formSchema(questions) {
       properties[q.target] = { type: "boolean", title: `${q.description ?? q.id}${vals ? ` — for ${vals}` : ""}` };
     } else if (q.kind === "confirm_form") {
       properties[q.target] = { type: "boolean", title: `"${q.wording}" — will be checked like this: ${q.text}` };
+    } else if (q.kind === ACTION_FIELD.kind) {
+      properties[q.target] = { ...FORM_ONE_LINE, title: "What do you want done?", description: "in your own words" };
     } else if (q.kind === "withdraw") {
       properties[q.target] = { type: "boolean", title: `"${q.stated_as}" — remove this condition? (you said: "${q.withdrawn_by}")` };
     }
@@ -1798,6 +1814,16 @@ async function withConfirmedForm(h, item, { declared_by, tool, userId, mcpTool }
                    proposed: { compare: proposal.compare ?? null, constrains: proposal.constrains ?? null } },
     };
   }
+  // [OPEN OFFSET]
+  const open = declared_by === "user" && proposal ? openOffset(proposal, mcpTool) : null;
+  if (open) {
+    return {
+      ...item,
+      compare: null,
+      form_none: { why: `the form proposed does not fit a user's condition (${open}), so the user approves it for the values shown`,
+                   proposed: { compare: proposal.compare ?? null, constrains: proposal.constrains ?? null } },
+    };
+  }
   formRequests.push({
     item_id: item.id ?? null, declared_by, tool, user_id: declared_by === "user" ? (userId ?? null) : null,
     label: keyLabel, wording, key, proposal,
@@ -1830,7 +1856,7 @@ async function withTranslatedForm(h, item, { tool, wording, label, mcpTool }) {
     if (failure !== null) return untranslated(`the translation failed: ${failure}`);
     if (!proposed || typeof proposed !== "object" || Array.isArray(proposed)) return untranslated("no form was proposed for this line");
     const form = { compare: proposed.compare, constrains: proposed.constrains ?? [] };
-    const bad = validateForm({ declared_by: "provider", label }, form);
+    const bad = validateForm({ declared_by: "provider", label }, form) ?? openOffset(form, mcpTool);
     if (bad) return untranslated(bad);
     rec = {
       kind: FORM_TRANSLATION_KIND, key, tool: tool ?? null, label: label ?? "", wording,
@@ -1838,8 +1864,8 @@ async function withTranslatedForm(h, item, { tool, wording, label, mcpTool }) {
       translated_by: typeof proposed.by === "string" && proposed.by !== "" ? proposed.by : null, at: h.now(),
     };
     await h.storage.persist(key, rec);
-  } else if (validateForm({ declared_by: "provider", label }, rec.form)) {
-    return untranslated(`the kept translation does not fit the line: ${validateForm({ declared_by: "provider", label }, rec.form)}`);
+  } else if (validateForm({ declared_by: "provider", label }, rec.form) ?? openOffset(rec.form, mcpTool)) {
+    return untranslated(`the kept translation does not fit the line: ${validateForm({ declared_by: "provider", label }, rec.form) ?? openOffset(rec.form, mcpTool)}`);
   }
   const review = alsoMeasuredReview(label, rec.form, await measurableNames(h, mcpTool));
   return {
@@ -1928,6 +1954,40 @@ async function readTranslatedForms(storage, toolDefinition, { measurements = [] 
 
 // The confirmation itself. CONTRACT: request is an entry of gate.form_approvals (or the same fields); form
 //   is { compare, constrains: string[], description? }; approved_by names who confirmed it.
+// [OPEN OFFSET] A pattern on a date-time is matched in the value's text, so it holds only if it fixes one
+//   offset: one that takes the same time in more than one offset reads 21:00 in Seoul, written as 12:00Z,
+//   as noon. → why, or null. The value a form's schema applies to is a date-time when the field or the
+//   measurement is declared one, or the schema says so.
+const OFFSETS_TRIED = ["Z", "+00:00", "+09:00", "-05:00", "+05:30"];
+const WALL_TIMES_TRIED = ["2026-01-15T00:00:00", "2026-01-15T06:30:00", "2026-01-15T12:00:00", "2026-07-15T18:45:00", "2026-07-15T23:30:00"];
+function patternsIn(schema, out = []) {
+  if (Array.isArray(schema)) { for (const s of schema) patternsIn(s, out); return out; }
+  if (!schema || typeof schema !== "object") return out;
+  if (typeof schema.pattern === "string") out.push(schema.pattern);
+  for (const [k, v] of Object.entries(schema)) if (k !== "pattern" && v && typeof v === "object") patternsIn(v, out);
+  return out;
+}
+function openOffset(form, mcpTool) {
+  const c = form?.compare;
+  if (!c || typeof c !== "object" || Array.isArray(c)) return null;
+  const props = mcpTool?.inputSchema?.properties ?? {};
+  const dateTime = n => typeof n === "string" && props[n]?.format === "date-time";
+  const schema = c.source === "measured_data" ? c.schema : c.kind === undefined && c.source === undefined ? c : null;
+  if (!schema || typeof schema !== "object") return null;
+  const onDateTime = schema.format === "date-time" ||
+    (c.source === "measured_data" ? dateTime(c.measure) : (Array.isArray(form.constrains) ? form.constrains : []).some(dateTime));
+  if (!onDateTime) return null;
+  for (const p of patternsIn(schema)) {
+    let re;
+    try { re = new RegExp(p, "u"); } catch { continue; }
+    for (const w of WALL_TIMES_TRIED) {
+      const takes = OFFSETS_TRIED.filter(o => re.test(w + o));
+      if (takes.length > 1) return `its pattern on a date-time takes ${w} in more than one offset (${takes.join(", ")}): a time is compared in one offset`;
+    }
+  }
+  return null;
+}
+
 function validateForm(request, form) {
   if (!form || typeof form !== "object" || Array.isArray(form)) return "form must be an object";
   if (!form.compare || typeof form.compare !== "object" || Array.isArray(form.compare)) {
@@ -2348,6 +2408,8 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
         // A hold that carries a gate. Distinct from the backstop's gate: null, which has no way back.
         kind: exhausted ? "intent_undetermined_exhausted" : "intent_undetermined",
         user_message: exhausted ? MSG_INTENT_EXHAUSTED : intentMessage(fixedIssues),
+        // Answered in words, or in this field ([ACTION FIELD]).
+        ...(exhausted ? {} : { answer_field: { ...ACTION_FIELD } }),
         // Equal to the next call's → +1. Unequal is NOT permission to reset (rule 2).
         intent_fingerprint: intentFingerprint(instruction),
         // null encodes rule 3: no value to auto-retry with.
@@ -2444,6 +2506,7 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   const formValues = {};
   for (const [i, seg] of (Array.isArray(instruction) ? instruction : []).entries()) {
     if (seg?.trust !== "user" || typeof seg.field !== "string" || typeof seg.text !== "string") continue;
+    if (seg.field === ACTION_FIELD.target) continue;   // what is wanted ([ACTION FIELD]), not a value
     const a = history.available ? history.asked.get(seg.field) : null;
     const isValue = a?.question?.kind === "value" && !Array.isArray(a.question.choices) && seg.field === `value:${a.question.slot}`;
     const ok = isValue && i >= a.asked_through && seg.text.trim() !== "" && !/[\r\n]/.test(seg.text);
@@ -2507,6 +2570,7 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
         // A hold that carries a gate, as in Step 1-a. Distinct from the backstop's gate: null.
         kind: toolExhausted ? "tool_undetermined_exhausted" : "tool_undetermined",
         user_message: toolExhausted ? MSG_TOOL_EXHAUSTED : MSG_TOOL_UNDETERMINED,
+        ...(toolExhausted ? {} : { answer_field: { ...ACTION_FIELD } }),
         // null means there is no value to auto-retry with.
         next_tool_attempt: toolExhausted ? null : toolAttempt + 1,
         // Logs only. A mismatch and a hook exception are operationally different signals.
