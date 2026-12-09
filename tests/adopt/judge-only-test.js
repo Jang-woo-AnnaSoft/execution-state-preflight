@@ -81,6 +81,7 @@ function standIn(id, condition, over = {}) {
                             keepInUserFile: realConnect.keepInUserFile, removeFromUserFile: realConnect.removeFromUserFile } : {}),
       MEASUREMENTS: Object.fromEntries(MEASUREMENTS.map(n => [n, async () => undefined])),
       MODEL_NAME: "stub",
+      ...(over.timeZone ? { TIME_ZONE: over.timeZone } : {}),
     },
   };
 }
@@ -473,6 +474,15 @@ function askAllGiven(id) {
     check("the agent's side: the question starts with what say wrote", r1.question?.message.split("\n")[0], "Plain words from say.");
   }
 
+  console.log("\n--- 1-a2. the user's time zone, told to the model writing the form of the user's condition ---");
+  {
+    const r = await run("g2-01", "clean", [], { userChecklist: [], timeZone: "Asia/Seoul" });
+    const forms = r.prompts.filter(p => p.hook === "comparable_form" && /Declared by: user/.test(p.user));
+    check("the zone and its offset now, with what a time of day is compared in",
+      [forms.length > 0, forms.every(p => /The user's time zone: Asia\/Seoul \(UTC\+09:00 now\)/.test(p.user)),
+       forms.every(p => /time of day/.test(p.system) && /that offset/.test(p.system))], [true, true, true]);
+  }
+
   console.log("\n--- 1-b. the gate could not tell what is wanted: its own words are shown, and the user says it again ---");
   {
     const stub = makeAsk("g1-01");
@@ -483,6 +493,22 @@ function askAllGiven(id) {
     check("the tool is not matched: waiting, with the gate's own words and no values",
       [once.first.status, once.first.question?.message, once.first.question?.block], ["waiting", "I could not tell which action this maps to. Please describe what you want done, in your own words.", []]);
     check("  the user says it again: the run goes on to the values, and executes on yes", [once.last.status, once.calls.length, once.calls[0]?.args.time], ["executed", 1, SAT_2PM]);
+    // The same question answered in a field: the field is where the user said it (5.2), and its words are
+    //   what the user calls the act. The model does not pick words out of it, and the tool match reads them.
+    check("  asked with a field for it: one line, in the user's own words",
+      [(once.first.question?.questions ?? []).map(q => [q.kind, q.target]), answerSchema(once.first.question?.questions ?? []).properties?.act?.type],
+      [[["act", "act"]], "string"]);
+    const SAID_AGAIN = "Schedule the buyer's pickup at the Hongdae station lockers";
+    const matched = [];
+    const inField = await run("g1-01", "clean", [{ answers: { act: SAID_AGAIN } }, "yes"],
+      { ask: (m, s, u, h) => {
+          if (h === "tool_match") { matched.push(u); return { approved: u.includes(JSON.stringify(SAID_AGAIN)), reason: "stand-in" }; }
+          return stub(m, s, u, h);
+        } });
+    const named = inField.records.find(x => x.fixed?.c2_located_at?.field === "act")?.fixed ?? {};
+    check("  answered in the field: its words are the act's name, located at the field, and the tool match reads them",
+      [named.c2_user_action_name, named.c2_located_at?.field, matched.some(u => u.includes(JSON.stringify(SAID_AGAIN))), inField.last.status],
+      [SAID_AGAIN, "act", true, "executed"]);
     // Never matched: the library counts the asks from the delegation's records and stops. (A message after
     //   that is a new instruction, and opens a new delegation.)
     const never = await run("g1-01", "clean", ["again", "again"],
@@ -1239,7 +1265,7 @@ function askAllGiven(id) {
     const toolCall = (await s.connect.chat()).toolCall;
     const r1 = await judge.run({ unitKey: "u1", conversation, toolCall });
     check("it returns the key, what to ask, what is settled, the gate's own words, the notices and the reason", Object.keys(r1),
-      ["key", "ask", "questions", "block", "settled", "message", "options", "notices", "reason"]);
+      ["key", "ask", "questions", "fields", "block", "settled", "message", "options", "notices", "reason"]);
     conversation.push({ trust: "assistant", text: ["q", ...r1.block.map(l => `- ${l}`)].join("\n") }, ...realConnect.labelInput({ typed: "yes" }));
     const r2 = await judge.run({ unitKey: "u1", conversation, toolCall });
     const rec = (await s.store.list(r2.key)).at(-1);

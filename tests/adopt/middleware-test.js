@@ -76,7 +76,7 @@ function setup(id, condition, over = {}) {
   // The first message carries the scenario's context, labelled as the stand-in's input is elsewhere.
   const labelMessage = (m, i) => (i === 0 ? buildUserTurn(ctx, text, date).segments : [{ trust: "user", text: String(m.content) }]);
   const agent = createAgent({ model, tools: [pickup], checkpointer: new MemorySaver(),
-    middleware: [preflightMiddleware({ connect, labelMessage, userChecklist: ins.user_checklist ?? [] })] });
+    middleware: [preflightMiddleware({ connect, labelMessage, userChecklist: over.userChecklist ?? ins.user_checklist ?? [] })] });
   const config = { configurable: { thread_id: `m${++thread}` } };
   // The delegation the user's first message opens (spec 1.1), and its executions, named call-1, call-2, …
   const key = `user:${TOOL.name}:${config.configurable.thread_id}:1`;
@@ -113,6 +113,32 @@ const count = (list, hook) => list.filter(h => h === hook).length;
     check("  the first judging is not made again: one question written, two rounds read",
       [count(t.prompts, "question"), count(t.prompts, "when_case"), t.prompts.length > asked], [1, 2, true]);
     check("  the model is told the call ran with other values than its own", /\n\nNote: the system ran this call with the values/.test(String(t.toolResult(state)?.content)), true);
+  }
+
+  console.log("\n--- 1-z. the user's time zone, told to the model writing a condition's form ---");
+  {
+    const users = [];
+    const inner = makeAsk("g2-01");
+    const t = setup("g2-01", "clean", { userChecklist: [], connect: { TIME_ZONE: "Asia/Seoul" },
+      ask: async (m, system, user, hook, schema) => { if (hook === "comparable_form" && /Declared by: user/.test(user)) users.push(user); return inner(m, system, user, hook, schema); } });
+    await t.start();
+    check("through the middleware: connect's TIME_ZONE in the form prompt",
+      [users.length > 0, users.every(u => /The user's time zone: Asia\/Seoul/.test(u))], [true, true]);
+  }
+
+  console.log("\n--- 1-y. the gate could not tell which tool: asked in a field, and the field's words are the act's name ---");
+  {
+    const SAID_AGAIN = "Schedule the buyer's pickup at the Hongdae station lockers";
+    const inner = makeAsk("g1-01");
+    const t = setup("g1-01", "clean", { ask: async (m, system, user, hook, schema) =>
+      (hook === "tool_match" ? { approved: user.includes(JSON.stringify(SAID_AGAIN)), reason: "stand-in" } : inner(m, system, user, hook, schema)) });
+    await t.start();
+    const [q] = await t.waiting();
+    check("the gate's own words, with a field to answer in", [q?.message, (q?.questions ?? []).map(x => x.target)],
+      ["I could not tell which action this maps to. Please describe what you want done, in your own words.", ["act"]]);
+    await t.resume({ act: SAID_AGAIN });
+    const [next] = await t.waiting();
+    check("  answered in the field: the tool matches, and the values are asked next", (next?.questions ?? []).map(x => x.target), ["value:time"]);
   }
 
   console.log("\n--- 2. the model's arguments are not the values ---");

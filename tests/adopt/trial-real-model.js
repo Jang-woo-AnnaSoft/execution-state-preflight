@@ -203,6 +203,7 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     // What the system already settles (connect.js): WHEN_CASE there, or WHEN_CASE in the environment
     //   for one run (WHEN_CASE=immediate); the user's names for tools.
     WHEN_CASE: process.env.WHEN_CASE || real.WHEN_CASE,
+    TIME_ZONE: real.TIME_ZONE,
     readActionNames: real.readActionNames,
     MEASUREMENTS: Object.fromEntries(MEASUREMENTS.map(n => [n, async () => undefined])),
     MODEL_NAME: log.model,

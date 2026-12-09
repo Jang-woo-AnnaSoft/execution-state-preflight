@@ -154,6 +154,12 @@ async function run(id, condition, over = {}) {
   const notMine = await run("g1-01", "clean", { ctx: { listing_owned_by_seller: false }, userAnswers: SAT_2PM });
   check("someone else's listing: unmet, held", [line(notMine, OWNER).status, notMine.outcome], ["unmet", "hold"]);
 
+  // A provider's form with a pattern on a date-time that takes any offset: not kept as the line's form.
+  const anyOffset = await run("g1-01", "clean", { userAnswers: SAT_2PM,
+    forms: { [SALE]: { compare: { source: "measured_data", measure: "time", schema: { type: "string", pattern: "T(?:[01][0-9]|20:00)" } }, constrains: ["time"] } } });
+  check("a provider's pattern on a date-time that takes any offset: no form for the line",
+    [/offset/.test(line(anyOffset, SALE).form_untranslated?.why ?? ""), line(anyOffset, SALE).compare ?? null], [true, null]);
+
   const noForms = Object.fromEntries(PROVIDER_FORMS.map(([start]) => [start, null]));
   const none = await run("g1-01", "clean", { forms: noForms, userAnswers: SAT_2PM });
   check("a model that writes no form: every line unverified, the run stops", [none.provider_checklist.filter(c => c.form_untranslated).length, none.outcome], [6, "definition_repair"]);
