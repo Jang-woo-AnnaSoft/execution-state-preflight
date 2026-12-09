@@ -1094,6 +1094,10 @@ function askAllGiven(id) {
           ask: asking({ taken: [["Public places only.", "Ask me about that each time."]] }) });
       check("approved, and the same words read as taking the line back: the answer stands, it is [Verify]",
         [r.calls.length, read().split("\n").filter(l => l.startsWith("["))], [1, [`[Verify] Public places only. (approved by user, ${today}, in chat)`]]);
+      // A real model once read "Ask me about that each time." as a new condition to keep, once not.
+      const conds = r.prompts.filter(p => p.hook === "user_conditions").map(p => p.system).join("\n");
+      check("  the model finding conditions is told an answer to a question about a condition is neither a new condition nor a taking back",
+        /answers to that question: not a new condition, and not taking it back/.test(conds), true);
     });
 
     await inFile(["## Conditions", "[Required] Public places only."], async read => {
