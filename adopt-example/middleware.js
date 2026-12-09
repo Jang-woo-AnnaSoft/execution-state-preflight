@@ -149,7 +149,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
   const judge = createJudge({
     ask: connect.ask, measure: connect.measure, readToolDefinition: connect.readToolDefinition,
     measurements: Object.keys(connect.MEASUREMENTS ?? {}), storage: store, userId, model, readPreSet: connect.readPreSet,
-    whenCase: connect.WHEN_CASE, timeZone: connect.TIME_ZONE, readActionNames: connect.readActionNames, readUserChecklist: connect.readUserChecklist, limits,
+    whenCase: connect.WHEN_CASE, timeZone: connect.TIME_ZONE, now: connect.now, readActionNames: connect.readActionNames, readUserChecklist: connect.readUserChecklist, limits,
   });
   // The executions named in each delegation, counted here (calls made side by side are named apart).
   const named = new Map();
@@ -346,16 +346,18 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       // The executing side decides from the record as it was kept, never from what judging returned (spec 3.5).
       const record = await verdictFor(e.key);
       const why = whyNotReady(record, toolCall.name);
-      // A delegation for later ends once it ran, unless it recurs: the system ends it, after the executing
-      //   side's own record is written.
-      const after = async () => {
-        if (!due || (delegation.when ?? "immediate") === "recurring") return opened;
+      // A delegation for later ends once its time came (scheduled), or once it ran (conditional: a time it
+      //   did not run does not use it up; a call made, even one that failed, did); one that recurs does
+      //   not. The system ends it, after the executing side's own record is written.
+      const after = async ran => {
+        const when = delegation.when ?? "immediate";
+        if (!due || when === "recurring" || (when === "conditional" && !ran)) return opened;
         await endDelegation({ judge, connect, userId }, { delegationKey: delegation.key, reason: "system_stop" });
         return { [toolCall.name]: null };
       };
       if (why !== null) {
         const stopped = await notRun(record, why, { stop: { message: record ? stopText(record) : "This was not carried out.", facts: record ? stopFacts(record) : null } });
-        return new Command({ update: { ...stopped.update, preflightDelegations: await after() } });
+        return new Command({ update: { ...stopped.update, preflightDelegations: await after(false) } });
       }
       const args = record.call_arguments;
       let result;
@@ -367,7 +369,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
         await judge.recordResult(record, { ok: false, error, told: delegation.told ?? [] });
         return done(reply(`The call failed: ${error}`, "error"),
           { status: typeof err?.kind === "string" ? err.kind : "call_failed", decision: record.execution_decision, reason: record.reason ?? null,
-            callError: error, ...(err?.serverRequests ? { serverRequests: err.serverRequests } : {}) }, { preflightDelegations: await after() });
+            callError: error, ...(err?.serverRequests ? { serverRequests: err.serverRequests } : {}) }, { preflightDelegations: await after(true) });
       }
       const message = ToolMessage.isInstance(result) ? result
         : (result?.update?.messages ?? []).find(m => ToolMessage.isInstance(m) && m.tool_call_id === toolCall.id);
@@ -379,7 +381,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       const sameArgs = JSON.stringify(args) === JSON.stringify(toolCall.args ?? null);
       const shown = !message || sameArgs ? message
         : new ToolMessage({ ...message, content: `${RAN_WITH} ${toolCall.name} with arguments ${JSON.stringify(args)}.\n\nTool response:\n${textOf(message)}` });
-      const stillOpen = await after();
+      const stillOpen = await after(true);
       if (ToolMessage.isInstance(result)) return done(shown, outcome, { preflightDelegations: stillOpen });
       return new Command({ ...result, update: { ...result.update, ...ended(outcome), preflightDelegations: stillOpen,
         messages: (result.update?.messages ?? []).map(m => (m === message ? withExchange(shown, mine) : m)) } });

@@ -104,7 +104,7 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
     // The user's file for each tool (connect.js, users/<tool id>.md): the values they keep (spec 5.2),
     //   what they call the tool, and their conditions (spec 4.4).
     readPreSet: connect.readPreSet, readUserChecklist: connect.readUserChecklist,
-    whenCase: connect.WHEN_CASE, timeZone: connect.TIME_ZONE, readActionNames: connect.readActionNames,
+    whenCase: connect.WHEN_CASE, timeZone: connect.TIME_ZONE, now: connect.now, readActionNames: connect.readActionNames,
   });
   // Your agent's own state: each conversation, in order, with who wrote each part.
   const conversations = new Map();
@@ -351,8 +351,8 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
 
   // 10. The scheduler's word that the model is about to run a delegation set up for later: its execution,
   //   judged in code (no model), the user not here. toolCall: the call the model makes now; left out, a
-  //   call with no arguments, so what runs is what was settled when it opened. It ends once it ran, unless
-  //   it recurs (the system ends it).
+  //   call with no arguments, so what runs is what was settled when it opened. It ends once its time came
+  //   (scheduled) or once it ran (conditional), unless it recurs (the system ends it).
   async function trigger({ threadId, toolName, toolCall }) {
     const st = stateOf(threadId);
     const name = toolCall?.name ?? toolName;
@@ -362,8 +362,11 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
     // Left out, the call carries no arguments of its own: what runs is what was settled when it opened.
     const call = toolCall ?? { name, arguments: {}, id: `call_${randomUUID()}` };
     const result = await runCall(threadId, conversation, call, undefined, null, true);
-    // It ends once it ran, unless it recurs; and it is let go when its own records say it ended.
-    if ((d.when !== "recurring" && result.status !== "waiting") || await endedByRecord(d.key)) {
+    // It ends once its time came (scheduled), or once a call was made (conditional: a time it did not run
+    //   does not use it up), unless it recurs; and it is let go when its own records say it ended.
+    const used = d.when === "conditional" ? !["waiting", "not_executed", "cancelled"].includes(result.status)
+      : d.when !== "recurring" && result.status !== "waiting";
+    if (used || await endedByRecord(d.key)) {
       const { closed, written } = await endDelegation({ judge, connect, userId }, { delegationKey: d.key, reason: "system_stop" });
       delete st.open[name];
       return { ...result, ended: [{ tool: name, key: d.key, executions: closed?.executions ?? null, written }] };

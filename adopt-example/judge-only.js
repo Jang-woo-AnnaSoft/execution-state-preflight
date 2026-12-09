@@ -222,7 +222,17 @@ function utcOffsetOf(timeZone, at = new Date()) {
   } catch { return null; }
 }
 
-function createHooks({ model = "model", ask, runId = "run", unitKey = null, meter, measure, readToolDefinition, measurements = [], timeZone = null }) {
+// The day at a moment in an IANA time zone, with its weekday ("2026-10-28 (Wed)"), or null.
+function dayIn(timeZone, at = new Date()) {
+  try {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", weekday: "short" })
+      .formatToParts(at).map(x => [x.type, x.value]));
+    return `${p.year}-${p.month}-${p.day} (${p.weekday})`;
+  } catch { return null; }
+}
+
+function createHooks({ model = "model", ask, runId = "run", unitKey = null, meter, measure, readToolDefinition, measurements = [], timeZone = null,
+                       now = () => new Date() }) {
   if (typeof ask !== "function") throw new Error("createHooks: ask is required");
   async function call(system, user, hook, schema = SHAPES[hook]) {
     const entry = { hook, ok: false };
@@ -328,6 +338,12 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
       const system =
         "You classify WHEN THE TOOL CALL SHOULD BE MADE — not when the thing being arranged happens.\n" +
         `Answer with exactly one of: ${WHEN_CASES.join(", ")}.\n` +
+        // The names alone: all four Claude models read "Whenever a buyer sends a pickup request…" as
+        //   conditional, and the delegation ended after the first request.
+        "- immediate: now, as asked.\n" +
+        "- scheduled: once, at a time or date the instruction gives.\n" +
+        "- conditional: once, when something happens or holds.\n" +
+        "- recurring: each time something happens, or on a repeating schedule (\"whenever\", \"every\").\n" +
         "A time or date INSIDE what is being arranged is an argument to the call, not a delay before it.\n" +
         'If the instruction does not settle this, answer {"when_case": null}.\nReturn JSON only.';
       const asking = call(system, `Instruction:\n${trustedText(instruction)}\n\nReply as {"when_case": "..."}`, "when_case");
@@ -411,13 +427,16 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
     //   of the kinds, or names a measurement this system cannot read, is no form.
     async proposeComparableForm({ declared_by, label, wording, mcpTool }) {
       const props = mcpTool?.inputSchema?.properties ?? {};
-      const offset = timeZone ? utcOffsetOf(timeZone) : null;
-      const zoneLine = offset ? `The user's time zone: ${timeZone} (UTC${offset} now)` : null;
+      const at = now();
+      const offset = timeZone ? utcOffsetOf(timeZone, at) : null;
+      const today = offset ? dayIn(timeZone, at) : null;
+      const zoneLine = offset ? `The user's time zone: ${timeZone} (UTC${offset} now)\nToday, in the user's time zone: ${today}` : null;
       const out = await call(
         "You put one condition, written in words, into a form a program can compare. You do not decide " +
         "whether it holds. Use only the kinds listed. If none fits, answer {\"form\": null}. A time of day " +
         "with no date is in the user's time zone: a pattern on a date-time ends in that offset, so a value " +
-        "written in another offset does not match. Return JSON only.",
+        "written in another offset does not match. A day named in words (\"this Saturday\") is counted from " +
+        "today. Return JSON only.",
         // Each field with its declared form: a schema in a form is run on the field's whole value, as the
         //   tool receives it. Given only the names, a real model wrote a time-of-day pattern for "Nothing
         //   after 8pm" that no date-time value could match.
@@ -787,8 +806,8 @@ async function writeStop({ ask, say, model = "model" }, { record, conversation }
 //   { "<their words>": { tool, trust: "user" } }. A name in it is matched by lookup, not by the model.
 async function judgeRound({ ask, model = "model", runId = "run", unitKey = null, measure, readToolDefinition, measurements = [],
                             storage, userId = "user", conversation, toolCall, userChecklist, intentAttempt = 0,
-                            preSetData = {}, priorExecutionState, whenCase, userActionName, delegation = false, timeZone = null }) {
-  const hooks = createHooks({ ask, model, runId, unitKey, measure, readToolDefinition, measurements, timeZone });
+                            preSetData = {}, priorExecutionState, whenCase, userActionName, delegation = false, timeZone = null, now }) {
+  const hooks = createHooks({ ask, model, runId, unitKey, measure, readToolDefinition, measurements, timeZone, now });
   if (whenCase !== undefined && whenCase !== null) {
     if (!WHEN_CASES.includes(whenCase)) throw new Error(`judgeRound: whenCase must be one of ${WHEN_CASES.join(", ")}`);
     hooks.classifyWhenCase = async () => whenCase;
@@ -925,9 +944,10 @@ async function noticesFor(storage, record) {
 // readUserChecklist: (userId, toolId) → the user's conditions for the tool, from the same file (spec 4.4).
 //   All three are read at the start of every run.
 // timeZone: the user's time zone (an IANA name), as your system knows it: the model writing the form of a
-//   condition is told it, with its offset now.
+//   condition is told it, with its offset now and today's date there.
+// now: () => Date, your system's clock (default: the machine's).
 function createJudge({ ask, measure, readToolDefinition, measurements = [], storage, userId = "user", model = "model", runId = "judge",
-                       readPreSet, whenCase: productWhenCase, readActionNames, readUserChecklist, limits, timeZone = null }) {
+                       readPreSet, whenCase: productWhenCase, readActionNames, readUserChecklist, limits, timeZone = null, now }) {
   for (const [n, f] of Object.entries({ ask, readToolDefinition })) {
     if (typeof f !== "function") throw new Error(`createJudge: ${n} is required`);
   }
@@ -970,7 +990,7 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
     const st = await judgeRound({ ask, model, runId: `${runId}-${round}`, unitKey, measure, readToolDefinition, measurements,
                                   storage, userId, conversation, toolCall, userChecklist, intentAttempt,
                                   preSetData: settings, priorExecutionState,
-                                  whenCase: whenCase ?? productWhenCase, userActionName: names, delegation, timeZone });
+                                  whenCase: whenCase ?? productWhenCase, userActionName: names, delegation, timeZone, now });
     // Raised while the gate keeps asking for a restatement; kept where it ran out; anything else starts
     //   the count again.
     const next = st.gate?.next_intent_attempt;

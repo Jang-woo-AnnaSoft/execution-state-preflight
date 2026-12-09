@@ -490,6 +490,8 @@ const WHEN_CASE = null;
 // TIME_ZONE: the user's time zone (an IANA name), as your system knows it (the account's region): the gate
 //   tells the model writing a condition's form, so a time of day is written in the user's offset.
 const TIME_ZONE = "Asia/Seoul";
+// now: your system's clock. Today in TIME_ZONE is counted from it ("this Saturday").
+const now = () => new Date();
 async function readActionNames(userId) {
   const dir = usersDirOf(userId);
   if (!fs.existsSync(dir)) return {};
@@ -511,7 +513,7 @@ const checkpointer = new MemorySaver();
 
 // chatModel: the agent's model itself, for LangChain's createAgent (middleware.js); chat is the same model,
 //   called one turn at a time (judge-only-example.js).
-module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, readChecklist, withChecklist, measure, labelInput, notify, callTool, store, steps, readUserFile, readPreSet, readUserChecklist, readActionNames, keepInUserFile, removeFromUserFile, writeRunLines, removeRunLines, readForRun, WHEN_CASE, TIME_ZONE, checkpointer,
+module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, readChecklist, withChecklist, measure, labelInput, notify, callTool, store, steps, readUserFile, readPreSet, readUserChecklist, readActionNames, keepInUserFile, removeFromUserFile, writeRunLines, removeRunLines, readForRun, WHEN_CASE, TIME_ZONE, now, checkpointer,
                    MEASUREMENTS, TOOLS, MODEL_NAME, readToolFile, askWith, structuredMethod, modelOptions };
 // With the MCP connection above uncommented:
 //   listTools: mcpListTools, readToolDefinition: mcpReadToolDefinition, callTool: mcpCallTool
