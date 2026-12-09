@@ -1027,14 +1027,17 @@ function askAllGiven(id) {
       if (lines) fs.writeFileSync(path.join(dir, `${TOOL.name}.md`), lines.join("\n"));
       const before = process.env.USERS_DIR;
       process.env.USERS_DIR = dir;
-      try { return await f(() => (fs.existsSync(path.join(dir, `${TOOL.name}.md`)) ? fs.readFileSync(path.join(dir, `${TOOL.name}.md`), "utf8") : "")); }
+      // The time a line was approved is a time with its zone, the same instant wherever it is read; shown
+      //   here as <at>, so the lines compare.
+      const raw = () => (fs.existsSync(path.join(dir, `${TOOL.name}.md`)) ? fs.readFileSync(path.join(dir, `${TOOL.name}.md`), "utf8") : "");
+      try { return await f(() => raw().replace(/, \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z, in /g, ", <at>, in "), raw); }
       finally { if (before === undefined) delete process.env.USERS_DIR; else process.env.USERS_DIR = before; }
     };
-    const today = new Date().toISOString().slice(0, 10);
+    const approvedAt = "<at>";
 
     // The seller's next message ends the delegation (here "thanks"): the file is brought up to date then.
     const opened = r => r.records.find(x => x.execution_decision === "deferred") ?? {};
-    await inFile(null, async read => {
+    await inFile(null, async (read, raw) => {
       const r = await run("g1-01", "clean", ["yes", "thanks"],
         { text: `${ALL_GIVEN} Nothing after 8pm, from now on.`, userChecklist: "file", userFile: true, chat: talk(),
           ask: asking({ conds: [["Nothing after 8pm", "condition", ["time"], "from now on"]] }) });
@@ -1043,7 +1046,9 @@ function askAllGiven(id) {
         [opened(r).keep?.proposals?.map(p => [p.kind, p.line, p.because?.quote]), r.calls.length >= 1, asked.includes("keep")],
         [[["condition", "[Required] Nothing after 8pm", "from now on"]], true, false]);
       check("  when the delegation ends: written to their file, with who said so, when and where",
-        read().split("\n").filter(l => l.startsWith("[")), [`[Required] Nothing after 8pm (approved by user, ${today}, in chat)`]);
+        read().split("\n").filter(l => l.startsWith("[")), [`[Required] Nothing after 8pm (approved by user, ${approvedAt}, in chat)`]);
+      check("  when: a time with its zone, not a date that depends on where it is read",
+        /\(approved by user, \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z, in chat\)/.test(raw()), true);
     });
 
     await inFile(null, async read => {
@@ -1055,7 +1060,7 @@ function askAllGiven(id) {
         [k.proposals?.map(p => p.line), k.refused?.map(x => [x.field, /only the system may give/.test(x.why)])],
         [["location: Hongdae station lockers"], [["buyer_contact", true]]]);
       check("  when the delegation ends: the place is a pre-set value in their file, read by the next run",
-        [read().includes(`location: Hongdae station lockers (approved by user, ${today}, in chat)`), (await realConnect.readPreSet("user", TOOL.name)).location?.value],
+        [read().includes(`location: Hongdae station lockers (approved by user, ${approvedAt}, in chat)`), (await realConnect.readPreSet("user", TOOL.name)).location?.value],
         [true, "Hongdae station lockers"]);
     });
 
@@ -1079,7 +1084,7 @@ function askAllGiven(id) {
       check("  one question: the approval. No question of its own about the change",
         [r.first.question?.questions?.map(q => q.kind), r.first.question?.block?.some(l => /Change in your settings/.test(l))], [["approve"], false]);
       check("  the yes: [Verify] in place of the old line when the delegation ends",
-        read().split("\n").filter(l => l.startsWith("[")), [`[Verify] Public places only. (approved by user, ${today}, in chat)`]);
+        read().split("\n").filter(l => l.startsWith("[")), [`[Verify] Public places only. (approved by user, ${approvedAt}, in chat)`]);
       check("  what was written says which line it replaced",
         (await r.store.list(`__keep__:user:${TOOL.name}`)).flatMap(x => x.written ?? []).filter(w => w.replaced).map(w => [w.kept, w.replaced]),
         [["[Verify] Public places only.", "[Required] Public places only."]]);
@@ -1091,7 +1096,7 @@ function askAllGiven(id) {
         { text: ALL_GIVEN, userChecklist: "file", userFile: true, chat: talk(), ask: asking({}) });
       check("  the changed line stays in its place among the others",
         read().split("\n").filter(l => l.startsWith("[")),
-        ["[Prefer] Mornings if possible.", `[Verify] Public places only. (approved by user, ${today}, in chat)`, "[Prefer] Quiet places if possible."]);
+        ["[Prefer] Mornings if possible.", `[Verify] Public places only. (approved by user, ${approvedAt}, in chat)`, "[Prefer] Quiet places if possible."]);
     });
 
     // [ANSWER FIRST] The seller's answer to the question about a kept line is what they said about that
@@ -1102,7 +1107,7 @@ function askAllGiven(id) {
         { text: ALL_GIVEN, userChecklist: "file", userFile: true, chat: talk(),
           ask: asking({ taken: [["Public places only.", "Ask me about that each time."]] }) });
       check("approved, and the same words read as taking the line back: the answer stands, it is [Verify]",
-        [r.calls.length, read().split("\n").filter(l => l.startsWith("["))], [1, [`[Verify] Public places only. (approved by user, ${today}, in chat)`]]);
+        [r.calls.length, read().split("\n").filter(l => l.startsWith("["))], [1, [`[Verify] Public places only. (approved by user, ${approvedAt}, in chat)`]]);
       // A real model once read "Ask me about that each time." as a new condition to keep, once not.
       const conds = r.prompts.filter(p => p.hook === "user_conditions").map(p => p.system).join("\n");
       check("  the model finding conditions is told an answer to a question about a condition is neither a new condition nor a taking back",
@@ -1121,7 +1126,7 @@ function askAllGiven(id) {
             return { replies: qs.filter(q => q.kind === "approve").map(q => ({ ...NO_REPLY, target: q.target, prefer: true, quote: "If it can be, good; if not, don't worry about it.", segment_index: i })) };
           } });
       check("not something to ask, and the same words read as taking the line back: the answer stands, it is [Prefer]",
-        [r.calls.length, read().split("\n").filter(l => l.startsWith("["))], [1, [`[Prefer] Public places only. (approved by user, ${today}, in chat)`]]);
+        [r.calls.length, read().split("\n").filter(l => l.startsWith("["))], [1, [`[Prefer] Public places only. (approved by user, ${approvedAt}, in chat)`]]);
     });
 
     await inFile(["## Conditions", "[Required] Public places only."], async read => {
@@ -1138,7 +1143,7 @@ function askAllGiven(id) {
       check("in a form: the approval is the one field, and its yes is written as [Verify]",
         [Object.keys(answerSchema(r.first.question?.questions ?? []).properties ?? {}).some(k => k.startsWith("relabel:")), r.calls.length,
          read().split("\n").filter(l => l.startsWith("["))],
-        [false, 1, [`[Verify] Public places only. (approved by user, ${today}, in chat)`]]);
+        [false, 1, [`[Verify] Public places only. (approved by user, ${approvedAt}, in chat)`]]);
     });
 
     await inFile(["## Conditions", "[Verify] Public places only."], async read => {
@@ -1155,7 +1160,7 @@ function askAllGiven(id) {
       check("a kept [Verify] line the seller says is not something to ask: nothing more is asked, it runs",
         [r.first.question?.block?.some(l => l.startsWith("Change in your settings")), r.calls.length], [false, 1]);
       check("  their words are the consent: it is [Prefer] in their file when the delegation ends",
-        read().split("\n").filter(l => l.startsWith("[")), [`[Prefer] Public places only. (approved by user, ${today}, in chat)`]);
+        read().split("\n").filter(l => l.startsWith("[")), [`[Prefer] Public places only. (approved by user, ${approvedAt}, in chat)`]);
     });
 
     await inFile(["## Pre-set values", "location: Hongdae station lockers (one-use)"], async read => {
