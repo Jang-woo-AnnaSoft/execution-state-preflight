@@ -213,7 +213,16 @@ function openForm(c) {
   return rest.source !== undefined ? { ...rest, schema } : schema;
 }
 
-function createHooks({ model = "model", ask, runId = "run", unitKey = null, meter, measure, readToolDefinition, measurements = [] }) {
+// The offset of an IANA time zone at a moment ("+09:00"), or null when the name is not one.
+function utcOffsetOf(timeZone, at = new Date()) {
+  try {
+    const name = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" }).formatToParts(at)
+      .find(p => p.type === "timeZoneName")?.value;
+    return name === "GMT" ? "+00:00" : /^GMT[+-]\d{2}:\d{2}$/.test(name ?? "") ? name.slice(3) : null;
+  } catch { return null; }
+}
+
+function createHooks({ model = "model", ask, runId = "run", unitKey = null, meter, measure, readToolDefinition, measurements = [], timeZone = null }) {
   if (typeof ask !== "function") throw new Error("createHooks: ask is required");
   async function call(system, user, hook, schema = SHAPES[hook]) {
     const entry = { hook, ok: false };
@@ -402,15 +411,21 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
     //   of the kinds, or names a measurement this system cannot read, is no form.
     async proposeComparableForm({ declared_by, label, wording, mcpTool }) {
       const props = mcpTool?.inputSchema?.properties ?? {};
+      const offset = timeZone ? utcOffsetOf(timeZone) : null;
+      const zoneLine = offset ? `The user's time zone: ${timeZone} (UTC${offset} now)` : null;
       const out = await call(
         "You put one condition, written in words, into a form a program can compare. You do not decide " +
-        "whether it holds. Use only the kinds listed. If none fits, answer {\"form\": null}. Return JSON only.",
+        "whether it holds. Use only the kinds listed. If none fits, answer {\"form\": null}. A time of day " +
+        "with no date is in the user's time zone: a pattern on a date-time ends in that offset, so a value " +
+        "written in another offset does not match. Return JSON only.",
         // Each field with its declared form: a schema in a form is run on the field's whole value, as the
         //   tool receives it. Given only the names, a real model wrote a time-of-day pattern for "Nothing
         //   after 8pm" that no date-time value could match.
         `Tool: ${mcpTool?.name}\nFields, each with its declared form (a schema in your form is applied to the ` +
         `field's whole value, exactly as the tool receives it):\n${fieldsOf(mcpTool)}\n` +
-        `Measurements this system can read: ${measurements.length ? measurements.join(", ") : "(none)"}\n\n` +
+        `Measurements this system can read: ${measurements.length ? measurements.join(", ") : "(none)"}\n` +
+        // The user's time zone, from the system (connect.js, TIME_ZONE): the model is not left to guess it.
+        (zoneLine ? `${zoneLine}\n` : "") + "\n" +
         `Declared by: ${declared_by}${label ? `\nLabel: [${label}]` : ""}\nCondition: ${wording}\n\n` +
         `Kinds:\n${FORM_KINDS.map(k => `  ${k}`).join("\n")}\n\n` +
         'Reply as {"form": {"compare": <one of the kinds>, "constrains": ["<field>", ...]}} or {"form": null}',
@@ -772,8 +787,8 @@ async function writeStop({ ask, say, model = "model" }, { record, conversation }
 //   { "<their words>": { tool, trust: "user" } }. A name in it is matched by lookup, not by the model.
 async function judgeRound({ ask, model = "model", runId = "run", unitKey = null, measure, readToolDefinition, measurements = [],
                             storage, userId = "user", conversation, toolCall, userChecklist, intentAttempt = 0,
-                            preSetData = {}, priorExecutionState, whenCase, userActionName, delegation = false }) {
-  const hooks = createHooks({ ask, model, runId, unitKey, measure, readToolDefinition, measurements });
+                            preSetData = {}, priorExecutionState, whenCase, userActionName, delegation = false, timeZone = null }) {
+  const hooks = createHooks({ ask, model, runId, unitKey, measure, readToolDefinition, measurements, timeZone });
   if (whenCase !== undefined && whenCase !== null) {
     if (!WHEN_CASES.includes(whenCase)) throw new Error(`judgeRound: whenCase must be one of ${WHEN_CASES.join(", ")}`);
     hooks.classifyWhenCase = async () => whenCase;
@@ -909,8 +924,10 @@ async function noticesFor(storage, record) {
 //   same files.
 // readUserChecklist: (userId, toolId) → the user's conditions for the tool, from the same file (spec 4.4).
 //   All three are read at the start of every run.
+// timeZone: the user's time zone (an IANA name), as your system knows it: the model writing the form of a
+//   condition is told it, with its offset now.
 function createJudge({ ask, measure, readToolDefinition, measurements = [], storage, userId = "user", model = "model", runId = "judge",
-                       readPreSet, whenCase: productWhenCase, readActionNames, readUserChecklist, limits }) {
+                       readPreSet, whenCase: productWhenCase, readActionNames, readUserChecklist, limits, timeZone = null }) {
   for (const [n, f] of Object.entries({ ask, readToolDefinition })) {
     if (typeof f !== "function") throw new Error(`createJudge: ${n} is required`);
   }
@@ -953,7 +970,7 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
     const st = await judgeRound({ ask, model, runId: `${runId}-${round}`, unitKey, measure, readToolDefinition, measurements,
                                   storage, userId, conversation, toolCall, userChecklist, intentAttempt,
                                   preSetData: settings, priorExecutionState,
-                                  whenCase: whenCase ?? productWhenCase, userActionName: names, delegation });
+                                  whenCase: whenCase ?? productWhenCase, userActionName: names, delegation, timeZone });
     // Raised while the gate keeps asking for a restatement; kept where it ran out; anything else starts
     //   the count again.
     const next = st.gate?.next_intent_attempt;
@@ -966,6 +983,8 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
       // The gate is waiting on the user: show the question, add the reply, run again.
       ask: asking,
       questions: asking ? (st.gate?.questions ?? []) : [],
+      // The field the gate's own question is answered in (what is wanted), for answerSchema.
+      fields: asking && st.gate?.answer_field ? [st.gate.answer_field] : [],
       block: asking ? [...(st.gate?.question_block ?? []), ...(st.gate?.disclosures ?? []).map(d => `Note: ${d.description}`)] : [],
       // What is already settled that the model's call does not carry as it is: for the model, with the
       //   call's result (afterCall), so it does not ask for it again. Not shown to the user.

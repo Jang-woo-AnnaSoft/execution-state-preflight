@@ -487,6 +487,9 @@ async function readForRun(userId, toolId, actionKey) {
 //   file in the user's folder, each name with the tool its file is for. A name in it is matched by
 //   lookup. A name two files claim is left out: it does not tell which tool, and the model reads it.
 const WHEN_CASE = null;
+// TIME_ZONE: the user's time zone (an IANA name), as your system knows it (the account's region): the gate
+//   tells the model writing a condition's form, so a time of day is written in the user's offset.
+const TIME_ZONE = "Asia/Seoul";
 async function readActionNames(userId) {
   const dir = usersDirOf(userId);
   if (!fs.existsSync(dir)) return {};
@@ -508,7 +511,7 @@ const checkpointer = new MemorySaver();
 
 // chatModel: the agent's model itself, for LangChain's createAgent (middleware.js); chat is the same model,
 //   called one turn at a time (judge-only-example.js).
-module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, readChecklist, withChecklist, measure, labelInput, notify, callTool, store, steps, readUserFile, readPreSet, readUserChecklist, readActionNames, keepInUserFile, removeFromUserFile, writeRunLines, removeRunLines, readForRun, WHEN_CASE, checkpointer,
+module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, readChecklist, withChecklist, measure, labelInput, notify, callTool, store, steps, readUserFile, readPreSet, readUserChecklist, readActionNames, keepInUserFile, removeFromUserFile, writeRunLines, removeRunLines, readForRun, WHEN_CASE, TIME_ZONE, checkpointer,
                    MEASUREMENTS, TOOLS, MODEL_NAME, readToolFile, askWith, structuredMethod, modelOptions };
 // With the MCP connection above uncommented:
 //   listTools: mcpListTools, readToolDefinition: mcpReadToolDefinition, callTool: mcpCallTool

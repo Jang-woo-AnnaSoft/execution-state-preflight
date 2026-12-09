@@ -104,7 +104,7 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
     // The user's file for each tool (connect.js, users/<tool id>.md): the values they keep (spec 5.2),
     //   what they call the tool, and their conditions (spec 4.4).
     readPreSet: connect.readPreSet, readUserChecklist: connect.readUserChecklist,
-    whenCase: connect.WHEN_CASE, readActionNames: connect.readActionNames,
+    whenCase: connect.WHEN_CASE, timeZone: connect.TIME_ZONE, readActionNames: connect.readActionNames,
   });
   // Your agent's own state: each conversation, in order, with who wrote each part.
   const conversations = new Map();
@@ -168,7 +168,7 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
       //   are, and answered in words.
       if (r.ask && r.message) {
         conversation.push(afterCall(toolCall, "waiting", r.message));
-        return { ...own, status: "waiting", phase: "open", question: { text: r.message, block: [], message: r.message, options: r.options }, notices: r.notices, toolCall, key: r.key };
+        return { ...own, status: "waiting", phase: "open", question: { text: r.message, block: [], message: r.message, options: r.options, questions: r.fields ?? [] }, notices: r.notices, toolCall, key: r.key };
       }
       const opening = await verdictFor(r.key, toolCall.id);
       if (!r.opened) {

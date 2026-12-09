@@ -217,6 +217,10 @@ know (spec 1.2). Hand them over, and the model is not asked:
 
 Each saves one model call per judgment. For "when", the record shows the case, not who settled it.
 
+**The user's time zone.** Set `TIME_ZONE` in `connect.js` to it (an IANA name; `Asia/Seoul` as shipped).
+The model writing the form of a condition is told it, so "nothing after 8pm" is written in the user's
+offset. A pattern on a date-time that takes any offset is not taken as a form.
+
 **Fail-closed.** As shipped, the tool is declared but nothing is connected: no measurement, so the
 `[Required]` lines are unverified, and no tool to call. Nothing runs: the example asks nothing and ends
 by saying it did not run and which lines could not be checked. That is the expected first result.

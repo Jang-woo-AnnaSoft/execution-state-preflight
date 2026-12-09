@@ -149,7 +149,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
   const judge = createJudge({
     ask: connect.ask, measure: connect.measure, readToolDefinition: connect.readToolDefinition,
     measurements: Object.keys(connect.MEASUREMENTS ?? {}), storage: store, userId, model, readPreSet: connect.readPreSet,
-    whenCase: connect.WHEN_CASE, readActionNames: connect.readActionNames, readUserChecklist: connect.readUserChecklist, limits,
+    whenCase: connect.WHEN_CASE, timeZone: connect.TIME_ZONE, readActionNames: connect.readActionNames, readUserChecklist: connect.readUserChecklist, limits,
   });
   // The executions named in each delegation, counted here (calls made side by side are named apart).
   const named = new Map();
@@ -268,7 +268,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
                                               whenCase: request.runtime?.context?.whenCase });
             const question = judged.questions.length > 0 ? await askUser(conversation, judged)
               // The gate could not tell what is wanted, or which tool: its own words, to be answered in words.
-              : judged.ask && judged.message ? { text: judged.message, block: [], message: judged.message, options: judged.options ?? null }
+              : judged.ask && judged.message ? { text: judged.message, block: [], message: judged.message, options: judged.options ?? null, fields: judged.fields ?? [] }
               : null;
             return { phase: "open", r: judged, question };
           });
@@ -278,9 +278,10 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
           mine.push(afterCall(call, "waiting", q.message, r.settled));
           const answer = interrupt({
             type: "preflight_question", tool_call_id: toolCall.id, name: toolCall.name, record_key: r.key,
-            message: q.message, text: q.text, block: q.block, questions: r.questions, notices: r.notices,
+            message: q.message, text: q.text, block: q.block, questions: r.questions.length > 0 ? r.questions : (q.fields ?? []), notices: r.notices,
             ...(q.options ? { options: q.options } : {}),
-          }, r.questions.length > 0 ? { responseSchema: answerSchema(r.questions) } : undefined);
+          }, r.questions.length > 0 ? { responseSchema: answerSchema(r.questions) }
+            : (q.fields ?? []).length > 0 ? { responseSchema: answerSchema(q.fields) } : undefined);
           const segments = answer && typeof answer === "object" && typeof answer.typed === "string"
             ? connect.labelInput({ typed: answer.typed }) : connect.labelInput({ form: answer });
           if (segments.length === 0) return notAnswered(await verdictFor(r.key), answer, q.message);
