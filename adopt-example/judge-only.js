@@ -451,6 +451,11 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
         "Say what kind each is, from the user's own words: \"notice\" when they ask to be told something " +
         "(\"tell me if it is today\"); \"prefer\" when they say to do it if possible, or that it would be " +
         "nice (\"mornings if you can\"); \"condition\" for any other limit. " +
+        // A real model read "Ask me about that each time.", the answer to the question about a kept line,
+        //   once as a new condition to keep and once not.
+        "Words that answer a question the assistant asked about a condition (that it should be asked each " +
+        "time, that it need not be asked, that it is fine either way) are answers to that question: not a new " +
+        "condition, and not taking it back. " +
         "Where the user's own words ask to keep a condition for next time (\"from now on\", \"always\", " +
         "\"remember that\"), quote those words in keep; never add keep without such words. Where they ask to " +
         "keep a value they gave for next time (\"save this place\"), report it in keep_values with the field. " +
