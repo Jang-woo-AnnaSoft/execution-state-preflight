@@ -119,11 +119,11 @@ const count = (list, hook) => list.filter(h => h === hook).length;
   {
     const users = [];
     const inner = makeAsk("g2-01");
-    const t = setup("g2-01", "clean", { userChecklist: [], connect: { TIME_ZONE: "Asia/Seoul" },
+    const t = setup("g2-01", "clean", { userChecklist: [], connect: { TIME_ZONE: "Asia/Seoul", now: () => new Date("2026-10-28T09:00:00+09:00") },
       ask: async (m, system, user, hook, schema) => { if (hook === "comparable_form" && /Declared by: user/.test(user)) users.push(user); return inner(m, system, user, hook, schema); } });
     await t.start();
-    check("through the middleware: connect's TIME_ZONE in the form prompt",
-      [users.length > 0, users.every(u => /The user's time zone: Asia\/Seoul/.test(u))], [true, true]);
+    check("through the middleware: connect's TIME_ZONE and today in the form prompt",
+      [users.length > 0, users.every(u => /The user's time zone: Asia\/Seoul/.test(u)), users.every(u => /Today, in the user's time zone: 2026-10-28 \(Wed\)/.test(u))], [true, true, true]);
   }
 
   console.log("\n--- 1-y. the gate could not tell which tool: asked in a field, and the field's words are the act's name ---");
@@ -359,6 +359,28 @@ const count = (list, hook) => list.filter(h => h === hook).length;
     check("when it is due: the model's call runs as its execution, with what was settled when it opened",
       [t.calls.length, t.calls[0]?.time, (await t.decisions(1)).slice(-2)], [1, SAT_2PM, ["execute", "executed"]]);
     check("  it ran once, and the system ended it", [(await t.store.list(t.key)).at(-1)?.closed_by, state.preflightDelegations?.[TOOL.name] ?? null], ["system", null]);
+  }
+
+  console.log("\n--- [DELEGATION] conditional: a time it did not run does not use it up; it ends once it ran ---");
+  {
+    const inner = askAllGiven("g1-01");
+    let status = "cancelled";
+    const measured = measurePort(measuredFor(S.conditions.clean.context, S.date_modes.said));
+    const t = setup("g1-01", "clean", { text: ALL_GIVEN, ask: async (m, sys, u, h, sh) => (h === "when_case" ? { when_case: "conditional" } : inner(m, sys, u, h, sh)),
+      connect: { measure: (name, settled) => (name === "order_status" ? { valid: true, value: status } : measured(name, settled)) },
+      toolCalls: [[{ name: TOOL.name, args: { item_id: "LST-2291" }, id: "call_1" }], [], [], [{ name: TOOL.name, args: {}, id: "due_1" }], [],
+                  [{ name: TOOL.name, args: {}, id: "due_2" }], []] });
+    let state = await t.start();
+    state = await t.say("thanks");
+    const due = () => t.agent.invoke({ messages: [middleware.humanMessage([{ trust: "system", origin: "scheduler", text: "A pickup set up earlier is due now." }])] },
+                                     { ...t.config, context: { trigger: true } });
+    state = await due();
+    check("the condition does not hold the first time (the order is cancelled): not run, and it stays open",
+      [t.calls.length, Boolean(state.preflightDelegations?.[TOOL.name]), (await t.store.list(t.key)).some(x => x.kind === "delegation_closed")], [0, true, false]);
+    status = "agreed";
+    state = await due();
+    check("  the next time it holds: it runs, and the system ends it",
+      [t.calls.length, state.preflightDelegations?.[TOOL.name] ?? null, (await t.store.list(t.key)).at(-1)?.closed_by], [1, null, "system"]);
   }
 
   console.log("\n--- [DELEGATION] it ended under its own records: let go by what they say, not by a verdict's name ---");

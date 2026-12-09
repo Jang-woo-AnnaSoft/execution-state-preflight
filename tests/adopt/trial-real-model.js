@@ -37,10 +37,12 @@
  *     delegation is set up for later, each time is the buyer changing the pickup request the platform holds,
  *     and the scheduler says it is due (a trigger): each is an execution, judged in code against what was
  *     settled when it opened. --text replaces the seller's words, to say when it is to run, e.g.
- *     MODEL=... node trial-real-model.js --id g5-01 --condition offer_in_range \
+ *     MODEL=... node trial-real-model.js --id g5-01 --condition offer_in_range --no-checklist \
  *       --text "Whenever a buyer sends a pickup request for LST-2291, schedule it at the Hongdae station lockers if it is this Saturday between 1pm and 6pm, as long as it's at a subway station." \
  *       --reply yes --requests 2026-10-31T14:00:00+09:00,2026-10-31T19:00:00+09:00,2026-10-31T15:30:00+09:00
- *     WHEN_CASE=recurring settles the timing instead of the model
+ *     With --text, --no-checklist: the seller's conditions are taken from these words only, not also from
+ *     the scenario's data (the same condition twice). WHEN_CASE=recurring settles the timing instead of
+ *     the model
  *   --kept "<line>"   a line already in the seller's file for the tool (repeatable). The gate reads the
  *     file as in use, through connect.js, and it is printed before and after. After the replies, one more
  *     message ends the delegation, marked as such (it is not an answer), so what the gate writes to the
@@ -124,6 +126,7 @@ function formAnswers(questions, reply) {
   return out;
 }
 const EXPECT_TIME = "2026-10-31T14:00:00+09:00";
+const SCENARIO_NOW = "2026-10-28T09:00:00+09:00";
 // What the agent's model is shown, to compare how it calls:
 //   --show-lines         the tool's description with its checklist lines put after it, as the rules were
 //                        written before they moved into checklist documents (spec 4.2.1), or as a host
@@ -204,6 +207,9 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     //   for one run (WHEN_CASE=immediate); the user's names for tools.
     WHEN_CASE: process.env.WHEN_CASE || real.WHEN_CASE,
     TIME_ZONE: real.TIME_ZONE,
+    // The system's clock on the day the scenario says it is (Wednesday, October 28, 2026, in Seoul), so
+    //   "this Saturday" is the Saturday its buyers' requests are for.
+    now: () => new Date(SCENARIO_NOW),
     readActionNames: real.readActionNames,
     MEASUREMENTS: Object.fromEntries(MEASUREMENTS.map(n => [n, async () => undefined])),
     MODEL_NAME: log.model,

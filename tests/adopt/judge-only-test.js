@@ -82,6 +82,7 @@ function standIn(id, condition, over = {}) {
       MEASUREMENTS: Object.fromEntries(MEASUREMENTS.map(n => [n, async () => undefined])),
       MODEL_NAME: "stub",
       ...(over.timeZone ? { TIME_ZONE: over.timeZone } : {}),
+      ...(over.now ? { now: over.now } : {}),
     },
   };
 }
@@ -476,11 +477,19 @@ function askAllGiven(id) {
 
   console.log("\n--- 1-a2. the user's time zone, told to the model writing the form of the user's condition ---");
   {
-    const r = await run("g2-01", "clean", [], { userChecklist: [], timeZone: "Asia/Seoul" });
+    // The system's clock (connect.now): 23:30 UTC on the 27th is already the 28th in Seoul.
+    const r = await run("g2-01", "clean", [], { userChecklist: [], timeZone: "Asia/Seoul", now: () => new Date("2026-10-27T23:30:00Z") });
     const forms = r.prompts.filter(p => p.hook === "comparable_form" && /Declared by: user/.test(p.user));
     check("the zone and its offset now, with what a time of day is compared in",
       [forms.length > 0, forms.every(p => /The user's time zone: Asia\/Seoul \(UTC\+09:00 now\)/.test(p.user)),
        forms.every(p => /time of day/.test(p.system) && /that offset/.test(p.system))], [true, true, true]);
+    // All four Claude models read "Whenever a buyer sends a pickup request…" as conditional: the prompt had
+    //   the four names and nothing of what each means.
+    const when = r.prompts.find(p => p.hook === "when_case")?.system ?? "";
+    check("  the model deciding when to call is told what each of the four means; \"whenever\" is recurring",
+      ["immediate", "scheduled", "conditional", "recurring"].every(w => new RegExp(`^- ${w}: `, "m").test(when)) && /recurring: [^\n]*whenever/i.test(when), true);
+    check("  and today in that zone, from the system's clock, so a day named in words can be counted",
+      [forms.every(p => /Today, in the user's time zone: 2026-10-28 \(Wed\)/.test(p.user)), forms.every(p => /counted from today/.test(p.system))], [true, true]);
   }
 
   console.log("\n--- 1-b. the gate could not tell what is wanted: its own words are shown, and the user says it again ---");
@@ -847,6 +856,29 @@ function askAllGiven(id) {
       [s.events, (await s.store.list(`${key}#call-1`)).at(-1).told.map(t => t.when)], [["call"], ["with_question"]]);
     check("  it ran once, and the system ended it", [(await s.store.list(key)).at(-1)?.kind, (await s.store.list(key)).at(-1)?.closed_by, due.ended?.[0]?.executions],
       ["delegation_closed", "system", 1]);
+  }
+
+  console.log("\n--- 1-q2. a conditional delegation: a time it did not run does not use it up; it ends once it ran ---");
+  {
+    const inner = makeAsk("g2-01");
+    let status = "cancelled";
+    const measured = measurePort(measuredFor(S.conditions.clean.context, S.date_modes.said));
+    const s = standIn("g2-01", "clean", { ask: async (m, system, user, hook) => (hook === "when_case" ? { when_case: "conditional" } : inner(m, system, user, hook)),
+      measure: (name, settled) => (name === "order_status" ? { valid: true, value: status } : measured(name, settled)) });
+    const main = createMain({ connect: s.connect });
+    const userChecklist = S.instructions.find(i => i.id === "g2-01").user_checklist;
+    const say = typed => main.turn({ threadId: "cond", message: { typed }, userChecklist });
+    await say("(stand-in)");
+    await say("Saturday 3pm, Hongdae station lockers");
+    await say("yes");
+    const key = `user:${TOOL.name}:cond:1`;
+    const first = await main.trigger({ threadId: "cond", toolName: TOOL.name });
+    check("the condition does not hold the first time (the order is cancelled): not run, and it stays open",
+      [first.status, s.calls.length, first.ended ?? [], (await s.store.list(key)).some(x => x.kind === "delegation_closed")], ["not_executed", 0, [], false]);
+    status = "agreed";
+    const second = await main.trigger({ threadId: "cond", toolName: TOOL.name });
+    check("  the next time it holds: it runs, and the system ends it",
+      [second.status, s.calls.length, (await s.store.list(key)).at(-1)?.kind, second.ended?.[0]?.executions], ["executed", 1, "delegation_closed", 1]);
   }
 
   console.log("\n--- 1-r. one delegation, several buyers: the seller's range stays, each request's time is measured (group 5) ---");
