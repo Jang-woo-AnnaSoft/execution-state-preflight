@@ -156,7 +156,7 @@ execute. A reworded line is translated again. If an audit finds a form wrong, dr
 the definition it read, so a change to the declaration shows in the record.
 
 The conditions a user states ("nothing after 8pm") are different: they are the user's words, so the
-user confirms the form, in the conversation, before anything is compared in it (spec 4.4).
+user confirms the form, in the conversation, before anything is compared in it (spec 3.3).
 
 **JSON Schema is this example's choice, not a requirement.** What is required is that the form can
 be compared by code, the same way every time: no model judges at run time whether a rule held
@@ -343,7 +343,7 @@ last makes it `[Prefer]`, and the run goes on. Your model writes that question i
 lines under it are shown as they are. The record keeps the user's words for each. A `userChecklist`
 handed to `judge.run`, or in the run's context, is judged by instead of the file.
 
-**Keeping for next time** (spec 4.4). What goes into the file comes from the user's own words, and is
+**Keeping for next time** (spec 7.2). What goes into the file comes from the user's own words, and is
 written when the delegation ends:
 
 - **Asked to keep.** Where the user's words ask to keep a condition or a value ("from now on", "save this
@@ -358,7 +358,8 @@ written when the delegation ends:
   pass as `[Required]` (spec 3.3). The user is asked to approve it, as for a condition stated now, and
   their yes makes it `[Verify]`: in their file it is `[Verify]` when the delegation ends, and nothing more
   is asked. With no yes, what it applies to does not run, and the line stays. A kept line they said is not
-  something to ask becomes `[Prefer]`: their words are the consent.
+  something to ask becomes `[Prefer]`: their words are the consent. The changed line is written in the old
+  line's place (`connect.keepInUserFile` with `replaces`).
 - **One-use.** A value line ending in `(one-use)` is used up by the delegation that took it: taken out
   when that delegation ends.
 - **The delegation's lines.** Before anything runs in a delegation, the user's conditions and `[Prefer]`

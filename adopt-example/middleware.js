@@ -135,7 +135,7 @@ function mergeDelegations(kept, update) {
 //   of that tool until the user's next message is an execution in it, judged in code against what was
 //   settled when it opened (no model is called). The user's next message ends it (replaced): the lines
 //   written for it are taken out, a one-use value it used is taken out, and what the user's words asked to
-//   keep or take back is written to their file (spec 4.4: the words are the consent).
+//   keep or take back is written to their file (spec 7.2: the words are the consent).
 //   Each execution is named by a count of this middleware's own (call-1, call-2, …). In your system, name
 //   it by an id your system already holds (the buyer's, the turn of a call), never by the model.
 function preflightMiddleware({ connect = defaultConnect, userId = "user", gated = () => true, userChecklist,

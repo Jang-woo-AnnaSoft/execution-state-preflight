@@ -842,7 +842,7 @@ async function beforeRun({ judge, connect, userId = "user" }, { record }) {
   return { ok: true, lines };
 }
 
-// [KEEP] When a delegation ends (spec 4.4, 6.4): the end is recorded, and the user's file for the tool is
+// [KEEP] When a delegation ends (spec 6.4, 7.2): the end is recorded, and the user's file for the tool is
 //   brought up to date. The lines written for the delegation are taken out; a one-use value it used is
 //   taken out; what the user's words asked to keep is written, and what they took back is removed. The
 //   user's words are the consent: nothing is asked. → { closed, written }
@@ -876,12 +876,10 @@ async function endDelegation({ judge, connect, userId = "user" }, { delegationKe
     // [RELABEL] A kept line changed by the user's own answer: to [Prefer] by their words that it is not
     //   something to ask; to [Verify] by their yes to approving a [Required] line no form compares (spec 3.3).
     //   The answer is the consent: nothing more is asked.
-    if (typeof connect.removeFromUserFile === "function") {
-      for (const k of (opening.keep?.proposals ?? []).filter(x => x.kind === "relabel")) {
-        if (!(await connect.removeFromUserFile(userId, toolId, { section: k.section, line: k.from }))) continue;
-        await connect.keepInUserFile(userId, toolId, { section: k.section, line: k.line, approved_by: userId, approved_at: today, approved_in: "chat" });
-        written.push({ kept: k.line, replaced: k.from, because: k.because ?? k.why ?? null });
-      }
+    //   Written in the old line's place (replaces): the order of the file is the user's.
+    for (const k of (opening.keep?.proposals ?? []).filter(x => x.kind === "relabel")) {
+      if (!(await connect.keepInUserFile(userId, toolId, { section: k.section, line: k.line, replaces: k.from, approved_by: userId, approved_at: today, approved_in: "chat" }))) continue;
+      written.push({ kept: k.line, replaced: k.from, because: k.because ?? k.why ?? null });
     }
   }
   if (written.length) await judge.recordKeep(opening, { written, ended: reason });

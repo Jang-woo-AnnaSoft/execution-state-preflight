@@ -374,10 +374,11 @@ async function readPreSet(userId, toolId) {
 }
 
 // ── keepInUserFile, removeFromUserFile: writing the user's file, from the user's words ──────────
-// What the user's words ask to keep (spec 4.4), or a change of label they said yes to: the line as it
+// What the user's words ask to keep (spec 7.2), or a change of label they said yes to: the line as it
 //   was confirmed, under its heading, with who approved it, when and where. A value line replaces the line
-//   for the same field; a condition already there is not written twice. Taking back removes the line. The
-//   model never calls these: the gate does, when a delegation ends (endDelegation).
+//   for the same field; a condition already there is not written twice; a changed label (replaces) is
+//   written in the old line's place. Taking back removes the line. The model never calls these: the gate
+//   does, when a delegation ends (endDelegation).
 const SECTION_TITLE = { "what i call it": "What I call it", "pre-set values": "Pre-set values", "conditions": "Conditions" };
 function editUserFile(userId, toolId, section, edit) {
   const file = userFileOf(userId, toolId), title = SECTION_TITLE[section];
@@ -396,9 +397,16 @@ function editUserFile(userId, toolId, section, edit) {
   return true;
 }
 const fieldOf = body => { const i = body.indexOf(":"); return i > 0 ? body.slice(0, i).trim() : null; };
-async function keepInUserFile(userId, toolId, { section, line, approved_by, approved_at, approved_in }) {
+async function keepInUserFile(userId, toolId, { section, line, approved_by, approved_at, approved_in, replaces }) {
   const full = `${line}${approved_by ? ` (approved by ${approved_by}, ${approved_at ?? ""}, in ${approved_in ?? ""})` : ""}`;
   return editUserFile(userId, toolId, section, (lines, h, end) => {
+    // A changed label: in the old line's place, so the user's order stays. Not there: nothing is written.
+    if (replaces) {
+      const at = lines.findIndex((l, i) => i > h && i < end && l.trim() !== "" && lineBody(l) === replaces);
+      if (at < 0) return false;
+      lines[at] = full;
+      return true;
+    }
     const same = i => i > h && i < end && lines[i].trim() !== "" && (section === "pre-set values"
       ? fieldOf(lineBody(lines[i])) === fieldOf(line) : lineBody(lines[i]) === line);
     const at = lines.findIndex((_, i) => same(i));
