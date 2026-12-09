@@ -35,6 +35,19 @@ function check(label, got, want) {
   const got = (await many.list("k")).map(r => r.n);
   check("250 records written at once: all of them, in the order written", [got.length, got.every((n, i) => n === i)], [250, true]);
 
+  // The server's clock set back between two writes (as a time sync does): the order is still the order written.
+  const back = recordStore(new InMemoryStore());
+  const toISO = Date.prototype.toISOString;
+  try {
+    await back.persist("k", { n: 1 });
+    Date.prototype.toISOString = function () { return toISO.call(new Date(this.getTime() - 3600000)); };
+    await back.persist("k", { n: 2 });
+  } finally { Date.prototype.toISOString = toISO; }
+  check("the clock set back between two writes: still in the order written", (await back.list("k")).map(r => r.n), [1, 2]);
+  const shared = new InMemoryStore(), one = recordStore(shared), two = recordStore(shared);
+  await Promise.all([one.persist("k", { n: "a" }), two.persist("k", { n: "b" }), one.persist("k", { n: "c" })]);
+  check("  two writers on one store, at once: none overwritten", (await one.list("k")).map(r => r.n).sort(), ["a", "b", "c"]);
+
   const steps = recordStore(base, "steps");
   await steps.persist(key, { k: 0 });
   check("another area of the same store: kept apart from the records", [(await steps.list(key)).length, (await s.list(key)).length], [1, 3]);

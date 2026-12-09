@@ -639,7 +639,14 @@ function askAllGiven(id) {
       ["2026-10-31T14:00:00+09:00", "2026-10-31T05:00:00Z", "2026-10-31T14:00:00", "2026-10-31T14:00:00+0900",
        "2026-10-31 14:00:00+09:00", "2026-10-31T14:00+09:00", "2026-02-29T14:00:00Z"].map(v => checkAgainst(DT, v).ok),
       [true, true, false, false, false, false, false]);
-    const tuple = { type: "array", prefixItems: [{ type: "string" }], items: false, minItems: 1 };
+    // A bound is compared as a moment. A value read as a moment is compared; one that cannot be read does not pass.
+    const AFTER_1PM = { ...DT, formatMinimum: "2026-10-31T13:00:00+09:00" }, BY_6PM = { ...DT, formatMaximum: "2026-10-31T18:00:00+09:00" };
+    check("a range of moments: the epoch is before 1pm, a leap second at the end of the day is after 6pm",
+      [checkAgainst(AFTER_1PM, "1970-01-01T00:00:00Z").ok, checkAgainst(BY_6PM, "2026-12-31T23:59:60Z").ok, checkAgainst(BY_6PM, "2026-10-31T09:00:00Z").ok],
+      [false, false, true]);
+    const unread = checkAgainst({ ...DT, formatMaximum: "6pm" }, "2026-10-31T09:00:00Z");
+    check("  a bound that cannot be read as a moment: not passed", [unread.ok === true, typeof unread.error], [false, "string"]);
+    const tuple ={ type: "array", prefixItems: [{ type: "string" }], items: false, minItems: 1 };
     check("no $schema: 2020-12, so its keywords are run, not refused",
       [checkAgainst(tuple, ["a"]).ok, checkAgainst(tuple, ["a", "b"]).ok], [true, false]);
     check("  draft-07 when the schema says so; another dialect is not run (unverified, not passed)",

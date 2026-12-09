@@ -280,7 +280,7 @@ async function run(id, condition, over = {}) {
   check("no measurement name appears in judge-only.js or middleware.js code", ["order_status", "listing_owned_by_seller"].filter(n => src.includes(n)), []);
   const requires = text => [...text.matchAll(/require\("([^"]+)"\)/g)].map(m => m[1]);
   check("judge-only.js loads the library and a validator, nothing else", requires(judgeSrc),
-    ["./execution-state-preflight", "../execution-state-preflight", "ajv", "ajv/dist/2020", "ajv-formats", "ajv-formats/dist/formats"]);
+    ["./execution-state-preflight", "../execution-state-preflight", "ajv", "ajv/dist/2020", "ajv-formats"]);
   check("middleware.js loads LangChain, LangGraph, zod and this folder's files, nothing else", requires(gateSrc),
     ["langchain", "@langchain/langgraph", "@langchain/langgraph/zod", "zod", "./judge-only", "./judge-only-example", "./connect"]);
   // pattern and format appear only as keys passed through from the schema to the question form.
