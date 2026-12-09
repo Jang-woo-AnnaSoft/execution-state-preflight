@@ -73,6 +73,17 @@ for (const via of [[], ["--loop"]]) {
   });
 }
 
+// The seller's conditions approved, with no file given (no --kept): written for the delegation before it
+//   runs, as in use. Without a place for them, nothing runs.
+for (const via of [[], ["--loop"]]) {
+  ok(`conditions approved${via.length ? " --loop" : ""}, no --kept: written for the delegation, and it runs`, () => {
+    execFileSync(process.execPath, [path.join(__dirname, "trial-real-model.js"), "--stub", ...via, "--id", "g2-01", "--no-checklist",
+      "--reply", "Saturday 3pm, Hongdae station lockers", "--reply", "yes", "--reply", "yes"], { cwd: __dirname, stdio: "pipe" });
+    const log = JSON.parse(fs.readFileSync(LOG, "utf8"));
+    assert.strictEqual(log.turns.at(-1).result.status, "executed", JSON.stringify(log.turns.at(-1).result));
+  });
+}
+
 // --requests (group 5): one delegation, several buyers. Through the middleware and through the loop.
 for (const via of [[], ["--loop"]]) {
   ok(`--requests${via.length ? " --loop" : ""}: one delegation; each buyer's request an execution, judged against the seller's range`, () => {
