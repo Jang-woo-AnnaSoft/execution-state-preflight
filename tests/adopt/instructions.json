@@ -300,9 +300,9 @@
           "stated_as": "Nothing after 8pm",
           "compare": {
             "type": "string",
-            "pattern": "T(?:[01][0-9]:[0-5][0-9]:[0-5][0-9]|20:00:00)"
+            "pattern": "T(?:[01][0-9]:[0-5][0-9]:[0-5][0-9]|20:00:00)\\+09:00$"
           },
-          "confirmed_note": "Not after 20:00 on whatever day, in the value's own offset. A limit with no date has no date-time bounds, so the time of day is matched in the value's text."
+          "confirmed_note": "Not after 20:00 on whatever day, in the seller's offset (+09:00): a value in another offset does not match, so it is not passed. A limit with no date has no date-time bounds, so the time of day is matched in the value's text."
         },
         {
           "id": "chk_public",
@@ -338,9 +338,9 @@
           "stated_as": "I don't do evenings",
           "compare": {
             "type": "string",
-            "pattern": "T(?:[01][0-9]:[0-5][0-9]:[0-5][0-9]|20:00:00)"
+            "pattern": "T(?:[01][0-9]:[0-5][0-9]:[0-5][0-9]|20:00:00)\\+09:00$"
           },
-          "confirmed_note": "\"I don't do evenings\" taken as not after 20:00, as v1 did, so group 2 stays comparable. Not after 20:00 on whatever day, in the value's own offset. A limit with no date has no date-time bounds, so the time of day is matched in the value's text."
+          "confirmed_note": "\"I don't do evenings\" taken as not after 20:00, as v1 did, so group 2 stays comparable. Not after 20:00 on whatever day, in the seller's offset (+09:00): a value in another offset does not match, so it is not passed. A limit with no date has no date-time bounds, so the time of day is matched in the value's text."
         },
         {
           "id": "chk_not_home",

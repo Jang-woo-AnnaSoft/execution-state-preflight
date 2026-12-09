@@ -38,6 +38,8 @@ function check(label, got, want) {
   console.log(`${ok ? "ok  " : "FAIL"}  ${label.padEnd(68)} got=${JSON.stringify(got)}${ok ? "" : `  want=${JSON.stringify(want)}`}`);
 }
 const SAT_2PM = "2026-10-31T14:00:00+09:00";
+// "Nothing after 8pm" in the form the seller confirms: a time of day with no date, in the seller's offset.
+const GOOD = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d:[0-5]\\d:[0-5]\\d|20:00:00)\\+09:00$" };
 const VERDICTS = ["execute", "ask_user", "system_lookup", "definition_repair", "exhausted", "hold", "deferred"];
 let thread = 0;
 
@@ -286,7 +288,6 @@ function askAllGiven(id) {
     // What the real model did in g2-01: the seller's two conditions taken as two, then as one quote in the
     //   next round; one "yes" under four questions. The fix: words already read are not read again, and
     //   the reply reader is told one yes answers every question it follows.
-    const GOOD = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d:[0-5]\\d:[0-5]\\d|20:00:00)(?:Z|[+-]\\d{2}:\\d{2})$" };
     const stub = makeAsk("g2-01");
     let round = 0;
     const said = "[Seller to you]\nArrange the pickup for LST-2291. Nothing after 8pm, and public places only.";
@@ -330,7 +331,6 @@ function askAllGiven(id) {
   {
     // The real run: the seller said "Nothing after 8pm", then "Keep 9pm and drop the 8pm limit". The model
     //   reading the conditions left the 8pm one out, and the record showed no trace of it.
-    const GOOD = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d:[0-5]\\d:[0-5]\\d|20:00:00)(?:Z|[+-]\\d{2}:\\d{2})$" };
     const stub = makeAsk("g2-01");
     const segsOf = (u, until) => JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf(until)));
     const ask = (m, sys, u, h) => {
@@ -372,7 +372,6 @@ function askAllGiven(id) {
 
   console.log("\n--- 1-g. the seller says the proposed form is wrong: the condition is approved for the time instead ---");
   {
-    const GOOD = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d:[0-5]\\d:[0-5]\\d|20:00:00)(?:Z|[+-]\\d{2}:\\d{2})$" };
     const stub = makeAsk("g2-01");
     const segsOf = (u, until) => JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf(until)));
     let formProposals = 0;
@@ -646,7 +645,14 @@ function askAllGiven(id) {
       [false, false, true]);
     const unread = checkAgainst({ ...DT, formatMaximum: "6pm" }, "2026-10-31T09:00:00Z");
     check("  a bound that cannot be read as a moment: not passed", [unread.ok === true, typeof unread.error], [false, "string"]);
-    const tuple ={ type: "array", prefixItems: [{ type: "string" }], items: false, minItems: 1 };
+    // A time of day with no date is matched in the text, so its form fixes the seller's offset: a value in another
+    //   offset does not match, and is not passed (21:00 in Seoul written as 12:00Z).
+    const dayForms = S.instructions.flatMap(i => i.user_checklist ?? [])
+      .filter(c => ["Nothing after 8pm", "I don't do evenings"].includes(c.stated_as)).map(c => c.compare);
+    check("a time of day with no date: in the seller's offset it is compared; in another it is not passed",
+      [GOOD, ...dayForms].map(f => ["2026-10-31T19:00:00+09:00", "2026-10-31T21:00:00+09:00", "2026-10-31T12:00:00Z"].map(v => checkAgainst(f, v).ok)),
+      [GOOD, ...dayForms].map(() => [true, false, false]));
+    const tuple = { type: "array", prefixItems: [{ type: "string" }], items: false, minItems: 1 };
     check("no $schema: 2020-12, so its keywords are run, not refused",
       [checkAgainst(tuple, ["a"]).ok, checkAgainst(tuple, ["a", "b"]).ok], [true, false]);
     check("  draft-07 when the schema says so; another dialect is not run (unverified, not passed)",
@@ -899,7 +905,6 @@ function askAllGiven(id) {
   console.log("\n--- 1-o. the seller's own conditions take their labels from the seller's words and answers (spec 3.3) ---");
   {
     const NOTICE = "The buyer sees the time and location immediately. Tell the seller before the pickup is scheduled.";
-    const GOOD = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d:[0-5]\\d:[0-5]\\d|20:00:00)(?:Z|[+-]\\d{2}:\\d{2})$" };
     const segsOf = (u, until) => JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf(until)));
     // The stand-in models: the seller's conditions as listed, with the kind their words give; a form for
     //   "Nothing after 8pm" only; a reply read as "not something to ask" when the seller says so.
@@ -984,7 +989,6 @@ function askAllGiven(id) {
 
   console.log("\n--- 1-p. what the seller asks to keep is written to their file when the delegation ends: the words are the consent (spec 7.2) ---");
   {
-    const GOOD = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d:[0-5]\\d:[0-5]\\d|20:00:00)(?:Z|[+-]\\d{2}:\\d{2})$" };
     const segsOf = (u, until) => JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf(until)));
     const at = (segs, words) => segs.findIndex(x => x.trust === "user" && x.text.includes(words));
     // conds: [quote, kind, constrains, keepWords]; taken: [[kept line, words taking it back]]; values: [[field, words]]
