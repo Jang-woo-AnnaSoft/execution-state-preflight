@@ -733,6 +733,21 @@ const cond = (r, i = 0) => (r.provider_checklist ?? [])[i] ?? {};
         [(rt.r.gate?.questions ?? []).map(q => q.kind), /cannot be run/.test(((rt.r.user_checklist ?? []).find(i => i.extracted) ?? {}).form_none?.why ?? "")], [["approve"], true]);
     }
 
+    // [OPEN OFFSET] A pattern on a date-time is matched in the text, so it fixes one offset: one that takes
+    //   the same time in more than one offset reads 21:00 in Seoul, written as 12:00Z, as noon. Not put to
+    //   the user to confirm: no form, the user approves it for the values shown.
+    {
+      const ANY = { compare: { type: "string", pattern: "T(?:[01][0-9]:[0-5][0-9]:[0-5][0-9]|20:00:00)(?:Z|[+-][0-9]{2}:[0-9]{2})$" }, constrains: ["time"] };
+      const SEOUL = { compare: { type: "string", pattern: "T(?:[01][0-9]:[0-5][0-9]:[0-5][0-9]|20:00:00)\\+09:00$" }, constrains: ["time"] };
+      const with_ = form => run({ storage: memStorage(), text: said, extract: ex, measured: ALL_MEASURED,
+        over: { extractUserConditions: extract([claim]), proposeComparableForm: req => (req.declared_by === "user" ? form : undefined) } });
+      const open = await with_(ANY);
+      const oi = (open.r.user_checklist ?? []).find(i => i.extracted) ?? {};
+      check("a pattern on a date-time that takes any offset: not asked to confirm, approved for the values shown",
+        [(open.r.gate?.questions ?? []).map(q => q.kind), /offset/.test(oi.form_none?.why ?? "")], [["approve"], true]);
+      check("  one that fixes the offset: asked to confirm, as before", ((await with_(SEOUL)).r.gate?.questions ?? []).map(q => q.kind), ["confirm_form"]);
+    }
+
     // [FORM FIELDS] A field is the user's only when the input path hands it over as the user's (5.2): a
     //   segment shaped like a field that is not the user's answers nothing.
     {
