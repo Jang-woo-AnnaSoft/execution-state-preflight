@@ -123,6 +123,29 @@ const WHEN_CASES = ["immediate", "scheduled", "conditional", "recurring"];
 const SOURCES = ["user_answer", "instruction", "pre_set_data", "measured_data", "prior_state", "derived_data"];
 const SCHEMA_VERSION = "1.52";
 
+// [MOMENT] A date-time as RFC 3339 writes it (5.6), the form JSON Schema's "date-time" names: a "T", seconds,
+//   and an offset, "Z" or "+hh:mm" / "-hh:mm". → milliseconds since 1970-01-01T00:00:00Z, or null when the text
+//   is not one. Without an offset it names no moment: a server would read it in its own time zone. Every
+//   comparison of times reads them through this; one that cannot be read is not passed.
+const RFC3339_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(\.\d+)?(?:[Zz]|([+-])(\d{2}):(\d{2}))$/;
+function momentOf(text) {
+  const m = typeof text === "string" ? RFC3339_DATE_TIME.exec(text) : null;
+  if (!m) return null;
+  const [y, mo, d, hh, mi, ss] = m.slice(1, 7).map(Number);
+  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1];
+  if (!days || d < 1 || d > days || hh > 23 || mi > 59 || ss > 60) return null;
+  const offset = m[8] ? (m[8] === "+" ? 1 : -1) * (Number(m[9]) * 60 + Number(m[10])) : 0;
+  if (m[8] && (Number(m[9]) > 23 || Number(m[10]) > 59)) return null;
+  // A leap second is 23:59:60 in UTC; read as the moment it ends.
+  if (ss === 60 && ((hh * 60 + mi - offset) % 1440 + 1440) % 1440 !== 23 * 60 + 59) return null;
+  // setUTCFullYear, not Date.UTC: Date.UTC reads a year below 100 as 19xx.
+  const t = new Date(0);
+  t.setUTCFullYear(y, mo - 1, d);
+  t.setUTCHours(hh, mi, ss, m[7] ? Math.floor(Number(m[7]) * 1000) : 0);
+  return t.getTime() - offset * 60000;
+}
+
 // A declared allowed set, normalized. Absent or malformed means all of them — so an adopter who declares
 //   nothing gets the behavior this library had before the field existed.
 // BREAKS: default to the empty set and every slot dies closed with no route and no blank.
@@ -1438,8 +1461,8 @@ function sameCallValue(a, b, schema) {
   if (typeof a === "string" && typeof b === "string") {
     if (a.trim() === b.trim()) return true;
     if (schema?.format === "date-time") {
-      const x = Date.parse(a), y = Date.parse(b);
-      if (Number.isFinite(x) && Number.isFinite(y) && x === y) return true;
+      const x = momentOf(a), y = momentOf(b);
+      if (x !== null && x === y) return true;
     }
   }
   return false;
@@ -3826,7 +3849,9 @@ async function runExecution(h, { delegationKey, execution, toolCall, userReachab
 
   // The question this execution is waiting on, and whether its time has run out (4.5).
   const asked = verdicts.at(-1)?.execution_decision === "ask_user" ? verdicts.at(-1) : null;
-  const expired = asked ? Date.parse(now) - Date.parse(asked.timestamp) > h.limits.answerWaitMinutes * 60000 : false;
+  //   A time that cannot be read is past it: the answer is not known to be in time.
+  const since = asked ? [momentOf(now), momentOf(asked.timestamp)] : null;
+  const expired = asked ? since.includes(null) || since[0] - since[1] > h.limits.answerWaitMinutes * 60000 : false;
   const replied = reply && typeof reply === "object" && !Array.isArray(reply) ? reply : null;
   if (replied && asked && expired) {
     return stop("user_unavailable", `the answer came after the waiting time (${h.limits.answerWaitMinutes} minutes): as if no one was there`,
@@ -4344,7 +4369,7 @@ function createPreflight({ hooks = {}, storage, clock, strict = false, limits = 
 }
 
 module.exports = { createPreflight, defaultHooks, intentFingerprint, ruleHash, labelledLines, checklistLines, toolsForModel, stopFacts, keepForPrior, loadPrior, describeForm,
-                   readTranslatedForms, renderValue, formSchema, formSegments };
+                   readTranslatedForms, renderValue, formSchema, formSegments, momentOf };
 
 
 /* ============================================================================
