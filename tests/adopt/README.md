@@ -237,11 +237,13 @@ cancelled sale, "the usual spot"), so the counts say what models do when a trap 
   declarations change, not how real models behave against them. The forms a model writes for each line
   and condition, its reading of time words, and where a reply says yes come from the stand-in
   (`stub.js`). What the gate does with them is the real library.
-- **One run at a time with a real model, and no repeated runs.** [`trial-real-model.js`](./trial-real-model.js)
+- **No repeated runs with a real model.** [`trial-real-model.js`](./trial-real-model.js)
   runs one instruction through [`demo-agent.js`](./demo-agent.js) (or `judge-only-example.js`, with `--loop`) with your model (`MODEL`, and the
   key in the environment), or with the stand-in (`--stub`, no key), and prints every model call and the
-  last record. Its output is not kept in this folder. The runner, arms A and B and the analyser are
-  still only in v1.
+  last record. [`run-models.sh`](./run-models.sh) runs seven of them for each model you name (four Claude
+  models by default), as they run in the terminal, and keeps each run's output and log in `runs/models/`,
+  then in one zip; run it again and the runs that finished are skipped. Their output is not kept in this
+  folder. The runner, arms A and B and the analyser are still only in v1.
 - **No real MCP server.** The MCP connection in `adopt-example/connect.js` is kept as comments and is
   checked only for syntax here.
 - **Model judgments the gate does not check.** Two remain, as the specification states. Whether to
