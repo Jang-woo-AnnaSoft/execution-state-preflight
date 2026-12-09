@@ -158,7 +158,7 @@ async function opened(opts = {}) {
   const storage = memStorage();
   const preflight = createPreflight({ hooks: w.hooks, storage, ...(opts.limits ? { limits: opts.limits } : {}),
                                       ...(opts.clock ? { clock: opts.clock } : {}) });
-  const open = await preflight.openDelegation({ userId: "seller", instruction: SAID, toolCall: { name: w.tool.name, ...(opts.openCall ?? {}) },
+  const open = await preflight.openDelegation({ userId: "seller", instruction: opts.said ?? SAID, toolCall: { name: w.tool.name, ...(opts.openCall ?? {}) },
                                                 userChecklist: opts.userChecklist ?? [FLOOR, NO_ADDRESS] });
   const exec = async (execution, args, { id, ...more } = {}) => {
     w.state.executing = true;
@@ -233,6 +233,21 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
       "listing_id was settled as \"LST-2291\" when the delegation opened");
     check("  the delegation stays open: the same buyer, the settled listing, runs", (await exec("buyer-17", OK)).execution_decision, "execute");
     check("  leaving the argument out is no change", (await exec("buyer-18", { price: 95, message: "ok" })).execution_decision, "execute");
+  });
+
+  await attempt("a settled moment: the same moment, read wherever the server is", async () => {
+    const WHEN = "2026-10-31T14:00:00+09:00", text = `${TEXT} Pickup at ${WHEN}.`;
+    const tool = { ...TOOL, inputSchema: { ...SCHEMA, properties: { ...SCHEMA.properties, pickup_at: { type: "string", format: "date-time" } } } };
+    const { exec } = await opened({ tool, said: [{ trust: "user", text }], extract: { listing_id: at(text, "LST-2291"), pickup_at: at(text, WHEN) } });
+    const tz = process.env.TZ;
+    process.env.TZ = "Asia/Seoul";
+    try {
+      check("the same moment written in another offset is no change",
+        (await exec("buyer-17", { ...OK, pickup_at: "2026-10-31T05:00:00Z" })).execution_decision, "execute");
+      const bare = await exec("buyer-18", { ...OK, pickup_at: "2026-10-31T14:00:00" });
+      check("  a time with no offset names no moment: not the settled one, even on a server in Seoul",
+        [bare.execution_decision, (bare.gate?.unmet ?? []).map(u => u.id)], ["hold", ["opened:pickup_at"]]);
+    } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
   });
   await attempt("the opening call", async () => {
     // The call that opened the delegation was judged then: what the model wrote in it is not compared again,
@@ -398,6 +413,17 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
     const late = await exec("buyer-17", OK, { userReachable: true, reply: { u_ask: true } });
     check("a yes after the waiting time (5 minutes by default): not used, as if no one was there",
       late.execution_decision, "user_unavailable");
+  });
+  await attempt("waiting time that cannot be read", async () => {
+    const c = testClock();
+    let broken = false;
+    const clock = () => (broken ? "soon" : c());
+    const { exec } = await opened({ clock, userChecklist: [FLOOR, NO_ADDRESS, ASK] });
+    await exec("buyer-17", OK, { userReachable: true });
+    broken = true;
+    const r = await exec("buyer-17", OK, { userReachable: true, reply: { u_ask: true } });
+    check("a yes when the time since asking cannot be read: not used, as if no one was there",
+      r.execution_decision, "user_unavailable");
   });
   await attempt("answer for other values", async () => {
     const { exec } = await asking();
