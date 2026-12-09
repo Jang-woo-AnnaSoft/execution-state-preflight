@@ -975,7 +975,7 @@ function askAllGiven(id) {
     }
   }
 
-  console.log("\n--- 1-p. what the seller asks to keep is written to their file when the delegation ends: the words are the consent (spec 4.4) ---");
+  console.log("\n--- 1-p. what the seller asks to keep is written to their file when the delegation ends: the words are the consent (spec 7.2) ---");
   {
     const GOOD = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d:[0-5]\\d:[0-5]\\d|20:00:00)(?:Z|[+-]\\d{2}:\\d{2})$" };
     const segsOf = (u, until) => JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf(until)));
@@ -1083,6 +1083,15 @@ function askAllGiven(id) {
       check("  what was written says which line it replaced",
         (await r.store.list(`__keep__:user:${TOOL.name}`)).flatMap(x => x.written ?? []).filter(w => w.replaced).map(w => [w.kept, w.replaced]),
         [["[Verify] Public places only.", "[Required] Public places only."]]);
+    });
+
+    // The changed line stays where the seller put it: the file is theirs, and its order is theirs.
+    await inFile(["## Conditions", "[Prefer] Mornings if possible.", "[Required] Public places only.", "[Prefer] Quiet places if possible."], async read => {
+      await run("g1-01", "clean", ["yes", "thanks"],
+        { text: ALL_GIVEN, userChecklist: "file", userFile: true, chat: talk(), ask: asking({}) });
+      check("  the changed line stays in its place among the others",
+        read().split("\n").filter(l => l.startsWith("[")),
+        ["[Prefer] Mornings if possible.", `[Verify] Public places only. (approved by user, ${today}, in chat)`, "[Prefer] Quiet places if possible."]);
     });
 
     // [ANSWER FIRST] The seller's answer to the question about a kept line is what they said about that
