@@ -122,7 +122,7 @@ It looks like a prompt, but it is written more strictly. A prompt leans toward r
 - **It needs a label.** A line without one is a sentence the model reads; the gate does not check it.
 - **Write a `[Required]` line, the provider's or the user's, so that it can be compared, and the system must be able to measure what it names.** A line that cannot be compared, or whose measurement is not connected, stays unverified and **nothing runs.** What a text says is not something the system measures: not "the summary predicts no outcome," but "the summary's review status is `approved`," set by the attorney who read it. The attorney judges the wording; the gate checks that the attorney did.
 - **A changed line is translated again, and approvals given before the change are not used in the next verdict.**
-- **Test it like the rest of the tool.** Before you ship a line, run your tool through the trial in [`tests/adopt`](./tests/adopt/) with a real model, and read each record: what was asked, which line was compared against which value, and whether it ran or held.
+- **Test it like the rest of the tool.** Before you ship a line, run your tool through the trial in [`tests/adopt`](./tests/adopt/) with a real model, and read each record: what was asked, which line was compared against which value, and whether it ran or held. [`run-models.sh`](./tests/adopt/run-models.sh) runs it with several models at once: a line one model translates well, another may not.
 
 ## Limits every agent shares
 
