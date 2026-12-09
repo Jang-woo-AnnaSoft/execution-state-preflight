@@ -334,7 +334,7 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
     check("a delegation that ran nothing is recorded as ended too", [closed.reason, closed.executions], ["replaced", 0]);
     let refused = null;
     try { await preflight.closeDelegation({ delegationKey: open.action_key, reason: "whatever" }); } catch (e) { refused = e.message; }
-    check("  an end that is none of the four is refused", typeof refused, "string");
+    check("  an end that is not one of the named reasons is refused", typeof refused, "string");
   });
   await attempt("not opened", async () => {
     const w = world();
