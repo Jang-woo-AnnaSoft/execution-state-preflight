@@ -40,7 +40,7 @@
 
 // The library: one file, copied beside this folder (the repository layout) or into it.
 const { createPreflight, labelledLines, toolsForModel, stopFacts, keepForPrior, loadPrior, readTranslatedForms, renderValue,
-        formSchema, formSegments } = (() => {
+        formSchema, formSegments, momentOf } = (() => {
   try { return require("./execution-state-preflight"); }
   catch (e) { if (e.code !== "MODULE_NOT_FOUND") throw e; return require("../execution-state-preflight"); }
 })();
@@ -49,29 +49,19 @@ const Ajv07 = require("ajv");
 const Ajv2020 = require("ajv/dist/2020");
 const addFormats = require("ajv-formats");
 
-// "date-time" as RFC 3339 writes it (section 5.6), which JSON Schema's format names: "T" between the
-//   date and the time, seconds, and an offset, "Z" or "+hh:mm" / "-hh:mm". ajv-formats also takes
-//   "2026-10-31 14:00:00+09:00" and "+0900"; a value in the tool's declared form is the form the
-//   standard writes. The offset is the value's own time standard: a date-time without one is not one.
-const RFC3339_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(\.\d+)?([Zz]|([+-])(\d{2}):(\d{2}))$/;
-function isRfc3339DateTime(text) {
-  const m = RFC3339_DATE_TIME.exec(text);
-  if (!m) return false;
-  const [y, mo, d, h, mi, sec] = [m[1], m[2], m[3], m[4], m[5], m[6]].map(Number);
-  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
-  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1];
-  if (!days || d < 1 || d > days || h > 23 || mi > 59 || sec > 60) return false;
-  if (m[9] && (Number(m[10]) > 23 || Number(m[11]) > 59)) return false;
-  if (sec === 60) {
-    // A leap second is 23:59:60 in UTC.
-    const off = m[9] ? (m[9] === "+" ? 1 : -1) * (Number(m[10]) * 60 + Number(m[11])) : 0;
-    const utc = ((h * 60 + mi - off) % 1440 + 1440) % 1440;
-    if (utc !== 23 * 60 + 59) return false;
-  }
-  return true;
+// "date-time" as RFC 3339 writes it (section 5.6), which JSON Schema's format names: read as a moment by the
+//   library (momentOf). ajv-formats also takes "2026-10-31 14:00:00+09:00" and "+0900"; a value in the tool's
+//   declared form is the form the standard writes. The offset is the value's own time standard: a date-time
+//   without one is not one.
+const isRfc3339DateTime = text => momentOf(text) !== null;
+// Compared as moments (formatMinimum, formatMaximum). ajv-formats' own comparison answers "unknown" for a
+//   moment it cannot read (the epoch, a leap second), and ajv reads unknown as passed: here a value or a
+//   bound that cannot be read is an error, so the check is not passed.
+function compareMoments(a, b) {
+  const x = momentOf(a), y = momentOf(b);
+  if (x === null || y === null) throw new Error(`not a date-time that can be read as a moment: ${JSON.stringify(x === null ? a : b)}`);
+  return x - y;
 }
-
-const DATE_TIME_COMPARE = require("ajv-formats/dist/formats").fullFormats["date-time"].compare;
 
 // The validators. A tool's schema is read in the dialect MCP gives it: JSON Schema 2020-12 when it
 //   names none, draft-07 when its $schema says so (MCP specification 2025-11-25, Basic: JSON Schema
@@ -81,8 +71,7 @@ const DATE_TIME_COMPARE = require("ajv-formats/dist/formats").fullFormats["date-
 function makeValidator(Ajv) {
   const v = new Ajv({ strict: true, allErrors: true });
   addFormats(v);
-  // Compared as moments, as ajv-formats compares them (formatMinimum, formatMaximum).
-  v.addFormat("date-time", { type: "string", validate: isRfc3339DateTime, compare: DATE_TIME_COMPARE });
+  v.addFormat("date-time", { type: "string", validate: isRfc3339DateTime, compare: compareMoments });
   return v;
 }
 const VALIDATORS = { "2020-12": makeValidator(Ajv2020), "draft-07": makeValidator(Ajv07) };
@@ -97,7 +86,8 @@ function dialectOf(declared) {
 }
 const compiled = { "2020-12": new WeakMap(), "draft-07": new WeakMap() };
 
-// { ok: true|false, errors } when the value was checked; { error } when the schema cannot be compiled.
+// { ok: true|false, errors } when the value was checked; { error } when the schema cannot be compiled, or a
+//   time in the check cannot be read as a moment.
 //   dialect: the $schema of the schema the value is checked against, or of the tool's input schema when
 //   that is a property's schema inside it.
 function checkAgainst(schema, value, declared = schema?.$schema) {
@@ -110,7 +100,8 @@ function checkAgainst(schema, value, declared = schema?.$schema) {
     try { validate = ajv.compile(schema); } catch (e) { return { error: e.message }; }
     compiled[dialect].set(schema, validate);
   }
-  const ok = validate(value);
+  let ok;
+  try { ok = validate(value); } catch (e) { return { error: e.message }; }
   return { ok, errors: ok ? null : ajv.errorsText(validate.errors) };
 }
 
