@@ -121,7 +121,7 @@ const WHEN_CASES = ["immediate", "scheduled", "conditional", "recurring"];
 // The sources of 5.2, in search order. Not a trust ranking. derived_data is last: a value a model made
 //   within a delegation already opened (read by runExecution).
 const SOURCES = ["user_answer", "instruction", "pre_set_data", "measured_data", "prior_state", "derived_data"];
-const SCHEMA_VERSION = "1.51";
+const SCHEMA_VERSION = "1.52";
 
 // A declared allowed set, normalized. Absent or malformed means all of them — so an adopter who declares
 //   nothing gets the behavior this library had before the field existed.
@@ -1978,7 +1978,7 @@ function locatedWithdrawal(claim, condAt, instruction) {
 }
 // [KEEP] Where the user's words ask to keep something for next time ("from now on", "save it"): located in
 //   the user's own words, as a taking back is. Nothing is kept from it here: the record says what the user
-//   asked to keep, and the gate writes it, through its connection to the file (4.4: the user's words are
+//   asked to keep, and the gate writes it, through its connection to the file (7.2: the user's words are
 //   the consent).
 function locatedKeep(k, instruction) {
   if (!k || typeof k !== "object") return null;
@@ -3620,7 +3620,7 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   };
 }
 
-// [KEEP] What the user asked to keep for next time, and what their kept lines should now say (4.4). The
+// [KEEP] What the user asked to keep for next time, and what their kept lines should now say (7.2). The
 //   record only says it: the gate writes it when the delegation ends, through its connection to the file.
 //   The user's words are the consent; a [Required] line no form compares is [Verify] by the user's yes to
 //   approving it (3.3). Each
@@ -3678,7 +3678,7 @@ function keepFacts(items, values, keepValues) {
     const f = (values ?? []).find(v => v?.name === k.field);
     if (!f || f.status !== "known") { refused.push({ field: k.field, because: k, why: "no value of it was settled in this run" }); continue; }
     if (!(f.allowed_sources ?? []).includes("pre_set_data")) {
-      refused.push({ field: k.field, because: k, why: "only the system may give this value: it is not a setting the user can keep (4.4)" });
+      refused.push({ field: k.field, because: k, why: "only the system may give this value: it is not a setting the user can keep (7.2)" });
       continue;
     }
     const text = typeof f.value === "string" ? f.value : JSON.stringify(f.value);
