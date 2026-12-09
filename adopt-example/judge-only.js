@@ -868,9 +868,11 @@ async function endDelegation({ judge, connect, userId = "user" }, { delegationKe
     }
   }
   if (typeof connect.keepInUserFile === "function") {
-    const today = new Date().toISOString().slice(0, 10);
+    // When the user approved: a time with its zone (UTC), the same instant wherever the file is read. A date
+    //   alone would be the server's day, not the user's.
+    const approvedAt = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
     for (const k of (opening.keep?.proposals ?? []).filter(x => x.kind !== "relabel")) {
-      await connect.keepInUserFile(userId, toolId, { section: k.section, line: k.line, approved_by: userId, approved_at: today, approved_in: "chat" });
+      await connect.keepInUserFile(userId, toolId, { section: k.section, line: k.line, approved_by: userId, approved_at: approvedAt, approved_in: "chat" });
       written.push({ kept: k.line, because: k.because ?? null });
     }
     // [RELABEL] A kept line changed by the user's own answer: to [Prefer] by their words that it is not
@@ -878,7 +880,7 @@ async function endDelegation({ judge, connect, userId = "user" }, { delegationKe
     //   The answer is the consent: nothing more is asked.
     //   Written in the old line's place (replaces): the order of the file is the user's.
     for (const k of (opening.keep?.proposals ?? []).filter(x => x.kind === "relabel")) {
-      if (!(await connect.keepInUserFile(userId, toolId, { section: k.section, line: k.line, replaces: k.from, approved_by: userId, approved_at: today, approved_in: "chat" }))) continue;
+      if (!(await connect.keepInUserFile(userId, toolId, { section: k.section, line: k.line, replaces: k.from, approved_by: userId, approved_at: approvedAt, approved_in: "chat" }))) continue;
       written.push({ kept: k.line, replaced: k.from, because: k.because ?? k.why ?? null });
     }
   }

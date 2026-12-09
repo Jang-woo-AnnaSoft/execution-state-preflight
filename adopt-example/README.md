@@ -320,7 +320,7 @@ reading it: `readPreSet(userId, toolId)` and `readActionNames(userId)` in `conne
 `createJudge` and the middleware are given. A missing file, or one with nothing under its headings,
 means nothing is set. A pre-set value is one `field: value` line, and it is the user's (`trust:
 "user"`); a line kept from a conversation ends with who approved it, when and where — `(approved by
-seller_1, 2026-11-20, in chat)` — and the record keeps them. A value a model remembered is not written
+seller_1, 2026-11-20T05:12:40Z, in chat)`, the time with its zone — and the record keeps them. A value a model remembered is not written
 here: it is shown to the user and counts only once approved. When a call executes, `recordResult`
 keeps the record for this user and tool, and the next run offers its values when nothing else gives
 them ("same place as last time"), again only once approved. When the user's words give a field one
