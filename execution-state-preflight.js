@@ -108,7 +108,7 @@
  *                                      // The last three at trigger time only: no one to ask; the delegation
  *                                      //   ended; the call is not part of an open delegation.
  * @property {Object} [deferred_input]  // Present only on deferred records — the input for re-running at trigger time
- * @property {{proposals: Object[], removals: Object[], refused: Object[], this_run: Object[]}} [keep]
+ * @property {{proposals: Object[], removals: Object[], refused: Object[]}} [keep]
  *                                      // What the user asked to keep, what cannot be, kept lines taken back,
  *                                      //   and this request's lines written for the execution before it runs
  * @property {string} reason            // A derived rendering. gate is authoritative.
@@ -3169,13 +3169,14 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
             //   delegation (4.4): written by the adopting system, the lines for the delegation when it opens,
             //   the rest when it closes. The words are the consent.
             ...(() => {
-              const k = keepFacts(withApprovalNow(checklist).map(it => {
+              const judged = withApprovalNow(checklist).map(it => {
                 if (!it || typeof it !== "object") return it;
                 if (it.withdrawal?.status === "confirmed") return { ...it, status: "withdrawn" };
                 const l = it.label === "prefer" ? "prefer" : userLabelOf(it);
                 return l === "prefer" ? { ...it, status: "prefer" } : l === "notice" ? { ...it, status: "disclosure_required" } : it;
-              }), [...fields, ...extra_fields], extraction.keepValues);
-              return k ? { keep: k } : {};
+              });
+              const k = keepFacts(judged, [...fields, ...extra_fields], extraction.keepValues);
+              return { ...(k ? { keep: k } : {}), delegation_lines: linesForDelegation(withApprovalNow(providerConditions), judged) };
             })() }
         // The digest it was scheduled under goes with it, written by the gate after the hook, so the trigger
         //   run can tell whether the rules changed in between (6.1).
@@ -3720,9 +3721,6 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
 //   removals   a kept line the user took back and confirmed: already the user's answer, written without
 //              asking again
 //   refused    what the user asked to keep that cannot be: why
-//   this_run   the user's conditions and [Prefer] lines from this request, with the labels they were judged
-//              by: written for this delegation only, before anything runs in it, so a tool's own model can
-//              read them (3.3); taken out when it ends.
 const LABEL_WORD = { required: "Required", verify: "Verify", notice: "Notice", prefer: "Prefer" };
 function judgedLabel(it) {
   if (it.status === "prefer") return "prefer";
@@ -3732,7 +3730,7 @@ function judgedLabel(it) {
   return null;
 }
 function keepFacts(items, values, keepValues) {
-  const proposals = [], removals = [], refused = [], this_run = [];
+  const proposals = [], removals = [], refused = [];
   const line = (label, words) => `[${LABEL_WORD[label]}] ${words}`;
   const id = (kind, text) => `keep:${ruleHash(`${kind}\u0000${text}`)}`;
   for (const it of items ?? []) {
@@ -3755,7 +3753,6 @@ function keepFacts(items, values, keepValues) {
     }
     if (it.extracted !== true || it.status === "withdrawn") continue;
     const label = judgedLabel(it);
-    if (label) this_run.push({ section: "conditions", item_id: it.id, line: line(label, it.stated_as) });
     if (!it.keep_request) continue;
     if (!label) { refused.push({ item_id: it.id, words: it.stated_as, because: it.keep_request, why: "its label is not settled yet: its form is not confirmed, or it was not approved" }); continue; }
     proposals.push({ id: id("condition", line(label, it.stated_as)), kind: "condition", section: "conditions", item_id: it.id,
@@ -3772,7 +3769,7 @@ function keepFacts(items, values, keepValues) {
     proposals.push({ id: id("value", `${k.field}: ${text}`), kind: "value", section: "pre-set values", field: k.field,
       line: `${k.field}: ${text}`, because: { quote: k.quote, located_at: k.located_at } });
   }
-  return proposals.length || removals.length || refused.length || this_run.length ? { proposals, removals, refused, this_run } : null;
+  return proposals.length || removals.length || refused.length ? { proposals, removals, refused } : null;
 }
 
 // [OPTIONAL] Rendering only; not part of the decision.
@@ -3840,6 +3837,28 @@ function linesOn(name, userItems, providerItems) {
   ];
 }
 
+// [DELEGATION LINES] The labeled lines handed to the model making values within a delegation (4.2.1, 5.2),
+//   fixed in the record that opened it: the provider's [Required], [Verify] and [Notice] lines (not its
+//   [Prefer], nor a label the specification does not have), and the user's lines with the labels they are
+//   judged by in it, all four, not one taken back. The hash goes on each execution's record.
+const PROVIDER_LINE_LABELS = new Set(["required", "verify", "notice"]);
+const LINE_WORD = { required: "Required", verify: "Verify", notice: "Notice", prefer: "Prefer" };
+function linesForDelegation(providerItems, userItems) {
+  const provider = [];
+  for (const c of providerItems ?? []) {
+    const l = c && typeof c === "object" ? normalizeProviderLabel(c.label) : null;
+    if (PROVIDER_LINE_LABELS.has(l) && typeof c.description === "string") provider.push({ label: LINE_WORD[l], text: c.description });
+  }
+  const user = [];
+  for (const it of userItems ?? []) {
+    if (!it || typeof it !== "object" || it.status === "withdrawn") continue;
+    const text = typeof it.stated_as === "string" ? it.stated_as : typeof it.description === "string" ? it.description : null;
+    const l = judgedLabel(it) ?? userLabelOf(it) ?? (it.compare && it.compare.kind !== "user_approval" ? "required" : "verify");
+    if (text) user.push({ label: LINE_WORD[l], text });
+  }
+  return { provider, user, hash: ruleHash(stableJson({ provider, user })) };
+}
+
 async function openDelegation(h, input) {
   return runPreflightAndRecord(h, { ...(input ?? {}), delegation: true });
 }
@@ -3861,9 +3880,10 @@ async function runExecution(h, { delegationKey, execution, toolCall, userReachab
   const now = h.now();
   const tool_call = toolCall && typeof toolCall === "object"
     ? { name: toolCall.name ?? null, arguments: toolCall.arguments ?? null, id: toolCall.id ?? null } : null;
+  let linesHash = null;   // the lines handed while it was made ([DELEGATION LINES])
   const write = async state => {
     const rec = await recordExecutionState(h, { action_key: key, delegation_key: delegationKey, execution, phase: "at_trigger",
-      tool_call, fields: [], user_checklist: [], unknown_count: null, timestamp: now, ...state });
+      tool_call, fields: [], user_checklist: [], unknown_count: null, timestamp: now, delegation_lines_hash: linesHash, ...state });
     await h.storage.persist(delegationLogKey(delegationKey),
       { kind: "delegation_execution", execution, execution_decision: rec.execution_decision, timestamp: now });
     return rec;
@@ -3876,6 +3896,7 @@ async function runExecution(h, { delegationKey, execution, toolCall, userReachab
   const { opening, closed, unavailable } = await delegationState(h, delegationKey);
   if (unavailable) return stop("hold", "the delegation's records cannot be listed: nothing to judge against");
   if (!opening) return stop("not_in_delegation", "no delegation was opened under this key");
+  linesHash = opening.delegation_lines?.hash ?? null;
   const fixed = opening.fixed ?? null;
   if (closed) return stop("delegation_closed", `the delegation ended (${closed.reason})`, { fixed });
   const toolName = fixed?.c3_provider_action_name ?? opening.tool_call?.name ?? null;
@@ -4200,6 +4221,23 @@ async function runExecution(h, { delegationKey, execution, toolCall, userReachab
   });
 }
 
+// The lines to hand the model making values in an open delegation ([DELEGATION LINES]): from the record
+//   that opened it, never from the user's file read again. null when none was opened, it ended, or its
+//   basis changed (the provider's lines or the schema, read now): that delegation ends at its next
+//   execution (basis_changed).
+async function delegationLines(h, delegationKey) {
+  if (typeof delegationKey !== "string" || delegationKey === "") return null;
+  const { opening, closed, unavailable } = await delegationState(h, delegationKey);
+  if (unavailable || !opening || closed || !opening.delegation_lines) return null;
+  const toolName = opening.fixed?.c3_provider_action_name ?? opening.tool_call?.name ?? null;
+  const mcpTool = await safeHook(h.readToolDefinition, [toolName], () => null);
+  if (!mcpTool || typeof mcpTool !== "object") return null;
+  const raw = await safeHook(h.getProviderConditions, [mcpTool], () => null);
+  const was = opening.delegation_basis ?? {};
+  if (providerRawHash(raw) !== was.provider_raw_hash || ruleHash(stableJson(mcpTool.inputSchema ?? null)) !== was.schema_hash) return null;
+  return opening.delegation_lines;
+}
+
 async function closeDelegation(h, { delegationKey, reason } = {}) {
   if (typeof delegationKey !== "string" || delegationKey === "") throw new Error("closeDelegation: delegationKey must be a non-empty string");
   if (!Object.prototype.hasOwnProperty.call(DELEGATION_END_REASONS, reason)) {
@@ -4264,9 +4302,12 @@ async function recordExecutionState(h, executionState) {
     ...(executionState.deferred_input !== undefined ? { deferred_input: executionState.deferred_input } : {}),
     // [DELEGATION] An opening says so, with its basis and the notices told; an execution names its delegation
     //   and its own name.
-    ...(executionState.delegation === true ? { delegation: true, delegation_basis: executionState.delegation_basis ?? null } : {}),
+    ...(executionState.delegation === true ? { delegation: true, delegation_basis: executionState.delegation_basis ?? null,
+                                               delegation_lines: executionState.delegation_lines ?? null } : {}),
+    // An execution: the hash of the lines handed while it was made ([DELEGATION LINES]).
     ...(typeof executionState.delegation_key === "string"
-      ? { delegation_key: executionState.delegation_key, execution: executionState.execution ?? null } : {}),
+      ? { delegation_key: executionState.delegation_key, execution: executionState.execution ?? null,
+          delegation_lines_hash: executionState.delegation_lines_hash ?? null } : {}),
     ...(Array.isArray(executionState.disclosures) ? { disclosures: executionState.disclosures } : {}),
     // What the user asked to keep for next time, and what their kept lines should now say ([KEEP]).
     ...(executionState.keep ? { keep: executionState.keep } : {}),
@@ -4423,6 +4464,7 @@ function createPreflight({ hooks = {}, storage, clock, strict = false, limits = 
     openDelegation: input => openDelegation(h, input),
     runExecution: input => runExecution(h, input),
     closeDelegation: input => closeDelegation(h, input),
+    delegationLines: delegationKey => delegationLines(h, delegationKey),
     // [CONFIRMED FORMS] The user's confirmation of the form of their own condition, outside a run (a
     //   standing setting); inside a run the user confirms in conversation ([REPLIES]). request is an entry of
     //   gate.form_approvals.
