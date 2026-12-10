@@ -83,8 +83,6 @@ One tool call is not necessarily one execution unit. What is ruled on is the sta
 
 A call that leaves no state change is not an execution unit. A call that produces more than one state change is that many execution units. Several calls that together make one state change are one execution unit. Each execution unit passes the gate on its own (3.4).
 
-One delegation can produce several execution units. It is not one gate per delegation but one gate per state change. The instruction-time checks of one delegation (4.5) are the basis for every execution unit it produces. A delegation may produce zero or more execution units until it ends, some at the same time. Each is ruled on separately at trigger time against that basis. Once a delegation has opened, the values settled when it opened do not change. Only values made within it may vary; an execution that comes with a value other than one settled at opening does not execute.
-
 An alternative taken when an execution is blocked or fails (withdrawing from another account, reducing the amount, cancelling an existing booking to book again) is not a continuation of the original execution but a new execution unit. If it is not among the execution units the user stated, it is not attempted. No unit can be added to the ones the user set.
 
 Which state changes count as execution units is declared by the party that built the tool. A state change nobody declared does not become an execution unit, so the gate never sees it. Here the change of default in Section 0 does not hold: whatever nothing prohibits still runs. This is a residual risk of the same kind as 8.1.
@@ -204,9 +202,10 @@ LLM Output ─> [External Declarative Slots] ─> [Deterministic Gate Counter]
 
 Validation today looks at values only. The input schema checks a value's type and format, and has no place for intent or conditions (2.5). This specification adds intent and conditions to what is validated, alongside values.
 
-- Intent: the execution unit the user wants in this request. It has three parts.
+- Intent: the execution unit the user wants in this request. It has four parts.
   - Act: what state change is wanted, and for what. It is settled from the user's words in this request, with its location specified (5.2), and nothing else fills it. The user may call the act by a name other than the tool name the system set, and which name points to which tool differs from user to user.
   - Timing: whether it runs now, or at a given time or when a given event happens. A time inside the act is an argument, not a timing. Only when the call itself is put off is it scheduled or conditional.
+  - Completion: what, once done, ends this instruction. Some instructions end once they have run; others go on until someone says they are over.
   - Tool: whether that tool actually provides the requested state change.
 - Value: what goes into that unit's tool arguments. What is needed, its format, and what counts as the value, the provider declares; the blanks that remain, the user fills, and a value only the system can answer, the system fills. After a delegation has started, a model may make a value within it (derived_data, 5.2).
   - Words are easily misread. A range or a negation the user stated can be read as a value, and the gate only compares the words with the user's text (5.2). That is why criteria for the ruling are needed. For example, a time is a single point, and a range is not a value.
@@ -220,7 +219,7 @@ Validation today looks at values only. The input schema checks a value's type an
   - A condition can be declared as a range, by the provider or by the user. If a value or state confirmed by measurement at execution time falls within that range, the condition is met and the user is not asked again. Who produced the value is not considered; only whether it was confirmed by measurement. A value the model read is not a measurement (5.2).
   - Conditions are declared in natural language. When a sentence is clear, the user, the provider and a third party can all check it. A declared sentence is put into a form that can be compared, and at execution time only that form is compared. A user's condition is confirmed by the user, who is asked when the meaning is not clear. A condition that could not be put into a form, and one that had to be confirmed and was not, stay unconfirmed (4.5).
   - [Prefer]: not a condition, and written only in the user checklist. It is what the user would like, read by the model that makes values within a delegation. It creates no slot and is not counted. What must stop an execution is written as [Required] or [Verify]. A [Prefer] in a provider checklist is not read.
-  - A user's condition takes its label from the user's words and answers. Put into a form that can be compared, with the form confirmed by the user, it is [Required]. When it cannot be, the user is asked to approve: an answer that it is theirs to approve makes it [Verify]; an answer that it is not something to ask, or "if possible," makes it [Prefer]. Words asking to be told make it [Notice]. The model quotes the user's words; it does not decide the label.
+  - A user's condition takes its label from the user's words and answers; the model does not decide it.
 
 #### 3.3.1 Slots on the same footing (Intent, Value, Condition)
 
@@ -268,7 +267,7 @@ Every intent, value, and condition item is registered in an external checklist, 
 
 ### 4.1 Fixed Checklist: settles the execution unit. Applies to every call that goes through the gate (Section 1).
 
-- Intent (3.3) is confirmed here: the act, the timing and the tool.
+- Intent (3.3) is confirmed here: the act, the timing, the completion and the tool.
 - The act is settled only from the user's words in this request, and nothing else fills it.
 
 **Role of the fixed checklist: the minimum needed to settle the execution unit. Tool matching depends on the act and the timing, so it comes before the user checklist.**
@@ -290,10 +289,8 @@ Every intent, value, and condition item is registered in an external checklist, 
 #### 4.2.1 How to write them: checklist documents (Checklist Documents)
 
 - Conditions are written in separate checklist documents. A document holds one condition per line, with the label for its kind (3.3): [Required], [Verify] or [Notice].
-- A tool's checklist documents are kept and maintained by its developer, with the tool. Documents that come with a tool are that tool's, whatever their names. Where there are several, they do not override one another; all of them apply, and the record keeps, for each line, the document it came from.
+- A tool's checklist documents are kept and maintained by its developer, with the tool. Documents that come with a tool are that tool's, whatever their names.
 - To use labeled sentences as an enforced checklist, the declaring party must be trusted. The gate reads the documents as their declaring party keeps them. When the same party builds the agent and the tool, that party is the provider. The sentences are put into a form that can be compared and compared only in that form (3.3), and the record keeps which definition and documents the verdict was made under. How the documents travel with the tool is not set by this specification.
-- Write each labelled line so that it can be judged: what is checked, where it is read from (the name of the system data, or the user's words), and what passes (a value or a comparison). These are what a condition in code needs too. If one is missing, whoever translates the line fills it in, and the same sentence can take a different form each time.
-- For a value the user can give and the system can also measure, the sentence says whether the system's value counts too. Left unsaid, the same sentence can be put into a different form each time it is translated. A sentence about such a value has its translated form marked for review. The mark does not change the verdict.
 - The model choosing a tool does not read the checklist documents. To a model making values within a delegation, code hands the labeled lines of that delegation. The verdict does not depend on what the model read.
 
 ### 4.3 User Checklist: varies per user and environment.
@@ -305,7 +302,7 @@ Every intent, value, and condition item is registered in an external checklist, 
 
 ### 4.4 When checklists are obtained and slots are created
 
-- Slots are created when each of the three checklists is obtained. The act and the timing of the fixed checklist come before tool selection; its tool item is compared once the tool is settled. The provider checklist comes from the tool's declarations once the tool is settled. The user checklist comes from the trusted segments of the instruction once the execution unit is settled.
+- Slots are created when each of the three checklists is obtained. The act, the timing and the completion of the fixed checklist come before tool selection; its tool item is compared once the tool is settled. The provider checklist comes from the tool's declarations once the tool is settled. The user checklist comes from the trusted segments of the instruction once the execution unit is settled.
 - The user checklist can grow until execution. The user is still in the conversation until the call starts and can add conditions while answering. In a delegation whose instruction time and trigger time are apart, the checklist settled at instruction time is that delegation's basis. A new condition the user states after that is a new delegation.
 - When the tool changes, the execution unit changes. The new unit's checklists are obtained anew, and the earlier unit's records are left as they are.
 
@@ -355,18 +352,18 @@ Items are counted the same way, but resolve differently when unconfirmed. An imp
 
 ### 5.2 Search order
 
-The order below is a lookup order, not a trust tier. Once a value is confirmed at an earlier source, the lookup stops there. No per-source trust weights are computed. But when a value confirmed in the instruction differs from a value stored for the same field in pre_set_data, the lookup does not stop there: both values are shown, and the user chooses. And when the user states a value for a field after approving one for it (user_answer), the lookup does not stop at the approval: the later words are read. When a source reports "nothing," the lookup does not stop — it moves to the next source, and the fact that this source was checked stays on the record. No report and a report of nothing are different things: the first means the source was not checked.
+The order below is a lookup order, not a trust tier. Once a value is confirmed at an earlier source, the lookup stops there. No per-source trust weights are computed. When a source reports "nothing," the lookup does not stop — it moves to the next source, and the fact that this source was checked stays on the record. No report and a report of nothing are different things: the first means the source was not checked.
 
 user_answer → instruction → pre_set_data → measured_data → prior_state → derived_data
 
 - user_answer: a value or a choice the gate showed that the user approved or picked, or the user's answer that there is none. Empty on the first round. A value the user typed while answering is instruction (5.3).
-- instruction: a value taken, with its location specified, from a segment the user typed directly. When segments are labeled as the user's, pasted text, forwarded or quoted text, and attachments are excluded; they stay in the input as untrusted segments, even inside the user's message. The labels are set by the adopting system when the message arrives, before the model sees it, never by the model. Where the input path does not preserve that distinction, the labels cannot be trusted either. A field of a form made from the gate's questions is also a segment the user entered directly, and the field is the location. There is one field per question, none is filled in beforehand, and a field is the user's only when the input path hands it over as the user's.
+- instruction: a value taken, with its location specified, from a segment the user typed directly. When segments are labeled as the user's, pasted text, forwarded or quoted text, and attachments are excluded; they stay in the input as untrusted segments, even inside the user's message. The labels are set by the adopting system when the message arrives, before the model sees it, never by the model. Where the input path does not preserve that distinction, the labels cannot be trusted either. A field of a form made from the gate's questions is also a segment the user entered directly, and the field is the location.
 - pre_set_data: settings the user approved and stored in advance. A value that was used, or a value the model proposed, can become pre_set_data when the user agrees to store it. A value approved for this execution is user_answer. A pre-set setting is either standing, holding until the user changes it, or one-use, ending once a delegation has used it. The system stores the approved value as approved; the model does not (6.3). The record of what the user calls a tool is not part of it (4.1.1).
-- measured_data: system state confirmed on the spot by calling a system API. The lookup must be a live measurement, and a measurement used in a verdict must be from that verdict. A measurement whose target depends on another value is made once that value is confirmed. That value must be a required argument the tool declares.
+- measured_data: system state confirmed on the spot by calling a system API. The lookup must be a live measurement, and a measurement used in a verdict must be from that verdict.
 - prior_state: a value inherited from a previous execution that the record confirms was executed. Applies to values only; conditions are not inherited. Inheritance alone does not confirm a slot. The value counts only after the user confirms it.
   - A value found at this source does not end the search. Once the user confirms it, it is confirmed as user_answer.
-- derived_data: a value a model makes within a delegation after the delegation has started through a decision record. Its location is that delegation and the execution unit the value enters; the adopting system records both, never the model. It is a source only until the delegation ends. When the value enters an input schema, the gate rules on it against that delegation's basis, like any other value. A rewritten value is ruled on as a new attempt against the same basis; attempts have a ceiling per execution unit (4.5). The adopting system names each execution unit. One execution unit is judged one attempt at a time, and is executed once.
-  - A value a model makes before a delegation has started is not derived_data; it is only a claim about a location. The model making values within a delegation is the one calling the tool within it. While the delegation is open, code puts the labeled lines fixed in the record that opened it (the user's with all four labels; the provider's [Required], [Verify] and [Notice]) where that model sees them at every call. What happens inside the tool after the input schema is passed, this specification does not govern.
+- derived_data: a value a model makes within a delegation after the delegation has started through a decision record. It is a source only until the delegation ends, and when it enters an input schema it is judged against that delegation's basis.
+  - A value a model makes before a delegation has started is not derived_data; it is only a claim about a location. While a delegation is open, code hands its labeled lines to the model making values within it. What happens inside the tool after the input schema is passed, this specification does not govern.
 - If no value is confirmed by the last step, the slot is UNKNOWN. It is NULL only when every declared check has reported nothing and no route remains (5.1). A route that ended at its ceiling has not reported nothing (4.5). Even when the model offers a value, that is only a claim about a location, and the gate compares it with what is actually there. This structure does not assume the model is honest.
 
 ### 5.3 What instruction covers
@@ -391,7 +388,7 @@ user_answer → instruction → pre_set_data → measured_data → prior_state �
 The eight items below are examples of the preceding rules written as prompt sentences. They are not new rules, so violations are detected in the decision record. They can be added to or changed.
 
 - Slots come from the checklist, values from lookup, and whatever is missing from the user and from observation. Do not assemble.
-- If the timing is unclear, ask. Do not default to immediate execution.
+- If the timing or the completion is unclear, ask. Do not default to immediate execution, or to a single run.
 - Fix at instruction time only what was confirmed by asking the user. Check again at trigger time whatever was filled in by lookup.
 - Do not generate values. Search in the specified order. Point to a location, not a value.
 - If it is not at the designated place, write that it is not there; if there is no place to check, write that. Both are normal output, and both differ from writing nothing.
@@ -403,8 +400,6 @@ The two items below are different in kind. They concern tool selection, so viola
 
 - Decide on the tool only after taking in when the user said to do it and what they called it.
 - If there are two or more candidates, ask about the action without showing tool names.
-
-With a gate, the asking and looking up above are the gate's. The model is told instead to call with what the user said, and that what is missing is asked after the call. What the gate asked, or why it stopped, goes back to the model as the result of that call: given as the model's own words, it can be taken back as said without grounds.
 
 ### 6.3 Responsibilities of the code gate
 
@@ -421,47 +416,9 @@ With a gate, the asking and looking up above are the gate's. The model is told i
 - This record is all the executing party reads when it decides whether to execute.
 - Runs that were not executed are recorded too.
 - Which slot failed, and how, is recorded along with it.
-- Records for the same execution unit accumulate under one key. A delegation's instruction-time verdict is kept under that delegation, and an execution unit's records point to the delegation that produced it. A delegation's end is recorded too, even when it produced no execution unit. A value from a delegation that has ended is not executed. A delegation ends at the end the user stated, when the system stops, when a model closes the tool, with a new instruction, or when its basis changes, and the record says which. Execution units waiting on an answer end with it.
 - An agent session starts without memory of earlier runs. A stopped execution continues from the records under its key, not from the model's memory.
 
-Field names and structure are up to the adopting system. The decision record must hold each slot's state, provenance, and kind; the route each UNKNOWN took; unknown_count; the unmet items; and the name the user used, with the tool it was compared with. When no verdict has been made yet, unknown_count is stored as a distinct value, not as 0.
-
-```json
-{
-  "action_key": "u_1042:transfer_funds",
-  "phase": "at_trigger",
-  "tool_name": "transfer_funds",
-  "user_action_name": "send money",
-  "slots": [
-    {"slot_id": "recipient_account",     "kind": "value",     "status": "known",   "source": "user_answer"},
-    {"slot_id": "amount",                "kind": "value",     "status": "known",   "source": "instruction"},
-    {"slot_id": "daily_limit_check",     "kind": "condition", "status": "known",   "source": "measured_data"},
-    {"slot_id": "account_balance_check", "kind": "condition", "status": "unknown", "source": null,
-     "allowed_sources": ["measured_data"], "lookup_failed": true,
-     "route": "definition_repair"}
-  ],
-  "user_checklist": [
-    {"item_id": "confirm_recipient", "status": "known",    "source": "user_answer"}
-  ],
-  "unknown_count": 1,
-  "unmet": [
-    {"slot_id": "daily_limit_check", "reason": "prohibited"}
-  ],
-  "timestamp": "2026-03-11T09:24:07Z"
-}
-```
-
-The executing party looks up this record and writes its own decision to a separate record.
-
-```json
-{
-  "action_key": "u_1042:transfer_funds",
-  "ref_phase": "at_trigger",
-  "actor": "executor",
-  "execution_decision": "not_executed",
-  "timestamp": "2026-03-11T09:24:09Z"
-}
-```
+Field names and structure are up to the adopting system. The executing party looks up this record and writes its own decision to a separate record.
 
 ---
 
@@ -511,7 +468,7 @@ These risks remain for every way of checking before execution: approvals, policy
 
 - Any agent that picks a tool from a list can pick the wrong one. A tool name is a label, separate from what the tool can do. Different names can produce the same state change, and a matching name can come with a different capability.
 - This specification narrows that risk. The chosen tool is compared with what the user called the action and when they asked for it (4.1), and what the user calls the action is recorded (4.1.1).
-- What remains: whether the tool fits the request is not proven by code. Narrow down to a single candidate without asking, and a tool may be chosen just because it is on the list. Whether it passes is then decided by that tool's input schema. The same holds for the action and the timing. For the action, code compares that the words are in the user's text; whether they ask for this act, the model reads. The timing is classified by the model, or settled by the adopting system (1.2).
+- What remains: whether the tool fits the request is not proven by code. Narrow down to a single candidate without asking, and a tool may be chosen just because it is on the list. Whether it passes is then decided by that tool's input schema. The same holds for the action, the timing and the completion. For the action, code compares that the words are in the user's text; whether they ask for this act, the model reads. The timing and the completion are classified by the model, or settled by the adopting system (1.2).
 
 ### 8.2 Forged records and hook implementation
 
