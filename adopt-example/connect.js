@@ -443,13 +443,16 @@ async function readUserChecklist(userId, toolId) {
   }));
 }
 
-// ── WHEN_CASE, readActionNames: what your system already settles (spec 1.2, 4.1.1) ─────────────
+// ── WHEN_CASE, COMPLETION, readActionNames: what your system already settles (spec 1.2, 4.1.1) ─────────────
 // WHEN_CASE: "immediate" if your product only runs what is asked now; the gate then does not ask the
 //   model when to run. Left null, the model reads it. A run your scheduler starts says so per run instead.
 // readActionNames: (userId) → { "<their words>": { tool, trust: "user" } }, from "What I call it" in every
 //   file in the user's folder, each name with the tool its file is for. A name in it is matched by
 //   lookup. A name two files claim is left out: it does not tell which tool, and the model reads it.
 const WHEN_CASE = null;
+// COMPLETION: "once" if every request your product takes is done once it has run (spec 3.3); the gate then
+//   does not ask the model what ends it. Left null, the model reads it.
+const COMPLETION = null;
 // TIME_ZONE: the user's time zone (an IANA name), as your system knows it (the account's region): the gate
 //   tells the model writing a condition's form, so a time of day is written in the user's offset.
 const TIME_ZONE = "Asia/Seoul";
@@ -476,7 +479,7 @@ const checkpointer = new MemorySaver();
 
 // chatModel: the agent's model itself, for LangChain's createAgent (middleware.js); chat is the same model,
 //   called one turn at a time (judge-only-example.js).
-module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, readChecklist, withChecklist, measure, labelInput, notify, callTool, store, steps, readUserFile, readPreSet, readUserChecklist, readActionNames, keepInUserFile, removeFromUserFile, WHEN_CASE, TIME_ZONE, now, checkpointer,
+module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, readChecklist, withChecklist, measure, labelInput, notify, callTool, store, steps, readUserFile, readPreSet, readUserChecklist, readActionNames, keepInUserFile, removeFromUserFile, WHEN_CASE, COMPLETION, TIME_ZONE, now, checkpointer,
                    MEASUREMENTS, TOOLS, MODEL_NAME, readToolFile, askWith, structuredMethod, modelOptions };
 // With the MCP connection above uncommented:
 //   listTools: mcpListTools, readToolDefinition: mcpReadToolDefinition, callTool: mcpCallTool

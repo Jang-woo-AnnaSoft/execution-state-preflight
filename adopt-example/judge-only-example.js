@@ -57,7 +57,7 @@
 const fs = require("fs");
 const path = require("path");
 const { randomUUID } = require("crypto");
-const { endDelegation, createJudge, writeQuestion, writeStop, stopText, stopFacts, messagesFor, afterCall, linesText } = require("./judge-only");
+const { endDelegation, createJudge, writeQuestion, writeStop, stopText, stopFacts, messagesFor, afterCall, linesText, COMPLETE_TOOL } = require("./judge-only");
 const defaultConnect = require("./connect");
 
 function systemPrompt(file = "principles-gated.md") {
@@ -104,12 +104,15 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
     // The user's file for each tool (connect.js, users/<tool id>.md): the values they keep (spec 5.2),
     //   what they call the tool, and their conditions (spec 4.4).
     readPreSet: connect.readPreSet, readUserChecklist: connect.readUserChecklist,
-    whenCase: connect.WHEN_CASE, timeZone: connect.TIME_ZONE, now: connect.now, readActionNames: connect.readActionNames,
+    whenCase: connect.WHEN_CASE, completion: connect.COMPLETION, timeZone: connect.TIME_ZONE, now: connect.now, readActionNames: connect.readActionNames,
   });
   // Your agent's own state: each conversation, in order, with who wrote each part.
   const conversations = new Map();
-  // [DELEGATION] Each conversation's user messages so far (its turn), and the delegations they opened, one
-  //   for each tool: { turn, open: { [tool]: { key, n, told, when } } }. when: the gate's timing for it.
+  // [DELEGATION] Each conversation's user messages so far (its turn), and the delegations open in it, one
+  //   for each tool: { turn, open: { [tool]: { key, turn, n, told, when, ended } } }. turn: the message that
+  //   opened it. when: the gate's timing for it, which says only whether it runs now or waits to be due.
+  //   ended: it ended, and was let go. Until the user's next message it is still this message's: a later
+  //   call of its tool is judged in it, and does not run (one message, one delegation for each tool).
   const delegations = new Map();
   const stateOf = threadId => {
     if (!delegations.has(threadId)) delegations.set(threadId, { turn: 0, open: {} });
@@ -118,17 +121,22 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
   // Whether a delegation ended, read from its own records (its delegation_closed record), never from the
   //   name of a verdict. The library ends one itself when its rules change (basis_changed).
   const endedByRecord = async key => ((await connect.store.list(key)) ?? []).some(x => x?.kind === "delegation_closed");
-  // The user's new message ends the delegations their earlier messages opened (replaced). One set up for
-  //   later waits for its time, and stays, unless its own records say it ended: then the end it has stands.
+  // [COMPLETION] A delegation ends when its instruction is complete, or before that with a new instruction
+  //   for its tool (replaced) or the system's stop. The gate closes one that ends once it ran; the agent says
+  //   so for one that goes on (COMPLETE_TOOL), and your system for one only it knows is over (complete).
+  //   Let go here, and the user's file brought up to date. reason left out: the end it already has stands.
+  async function letGo(st, tool, d, reason, how) {
+    const { closed, written } = await endDelegation({ judge, connect, userId }, { delegationKey: d.key, reason, how });
+    if (st.open[tool]?.key === d.key) st.open[tool] = { ...st.open[tool], ended: true };
+    return { tool, key: d.key, reason: closed?.reason ?? null, how: closed?.how ?? null, executions: closed?.executions ?? null, written };
+  }
+  const openNow = st => Object.entries(st.open).filter(([, d]) => !d.ended);
+  // The user's new message. A message is not an instruction by itself: nothing open ends because of it. One
+  //   whose own records say it ended is let go.
   async function newMessage(threadId) {
     const st = stateOf(threadId);
     const ended = [];
-    for (const [tool, d] of Object.entries(st.open)) {
-      if (d.when !== "immediate" && !(await endedByRecord(d.key))) continue;
-      const { closed, written } = await endDelegation({ judge, connect, userId }, { delegationKey: d.key, reason: "replaced" });
-      ended.push({ tool, key: d.key, executions: closed?.executions ?? null, written });
-      delete st.open[tool];
-    }
+    for (const [tool, d] of openNow(st)) if (await endedByRecord(d.key)) ended.push(await letGo(st, tool, d));
     st.turn += 1;
     return ended;
   }
@@ -157,18 +165,32 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
     const st = stateOf(threadId);
     const unitKey = `${threadId}:${st.turn}`;
     let delegation = st.open[toolCall.name] ?? null;
+    const ended = [];
+    // One whose records say it ended is let go. A call of its tool after a new message of the user is a new
+    //   instruction: the one open ends (replaced), whatever its timing, and a new one opens. A run that is
+    //   due opens nothing. Within the same message, one that ended stays this message's: the call is judged
+    //   in it, and does not run.
+    if (delegation && !delegation.ended && await endedByRecord(delegation.key)) {
+      ended.push(await letGo(st, toolCall.name, delegation));
+      delegation = st.open[toolCall.name];
+    }
+    if (delegation && !due && delegation.turn !== st.turn) {
+      if (!delegation.ended) ended.push(await letGo(st, toolCall.name, delegation, "replaced"));
+      delegation = null;
+    }
+    const withEnded = r => (ended.length ? { ...r, ended } : r);
     if (!delegation) {
       const r = await judge.open({ unitKey, conversation, toolCall, userChecklist });                // 3
       if (r.questions.length > 0) {
         const question = await askUser(conversation, r);                                       // 2
         conversation.push(afterCall(toolCall, "waiting", question.message, r.settled));
-        return { ...own, status: "waiting", phase: "open", question, notices: r.notices, toolCall, key: r.key };
+        return withEnded({ ...own, status: "waiting", phase: "open", question, notices: r.notices, toolCall, key: r.key });
       }
       // The gate could not tell what is wanted, or which tool it maps to. Its own words are shown as they
       //   are, and answered in words.
       if (r.ask && r.message) {
         conversation.push(afterCall(toolCall, "waiting", r.message));
-        return { ...own, status: "waiting", phase: "open", question: { text: r.message, block: [], message: r.message, options: r.options, questions: r.fields ?? [] }, notices: r.notices, toolCall, key: r.key };
+        return withEnded({ ...own, status: "waiting", phase: "open", question: { text: r.message, block: [], message: r.message, options: r.options, questions: r.fields ?? [] }, notices: r.notices, toolCall, key: r.key });
       }
       const opening = await verdictFor(r.key, toolCall.id);
       if (!r.opened) {
@@ -177,7 +199,7 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
           : await writeStop({ ask: connect.ask, say: connect.say, model }, { record: opening, conversation });
         if (opening?.action_key) await judge.recordResult(opening, { executed: false, why: whyNotReady(opening, toolCall.name) ?? "the delegation was not opened" });   // 5
         conversation.push(afterCall(toolCall, "not_executed", stop.message));
-        return { ...own, status: "not_executed", reason: opening?.reason ?? r.reason, message: stop.message, stop: stop.facts, notices: r.notices };
+        return withEnded({ ...own, status: "not_executed", reason: opening?.reason ?? r.reason, message: stop.message, stop: stop.facts, notices: r.notices });
       }
       // 7. Opened: the provider's notices are told now, while the user is here (spec 3.3). One that went with
       //   a question has been shown; the rest are shown now (connect.notify). With no way to show one,
@@ -189,19 +211,19 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
         await endDelegation({ judge, connect, userId }, { delegationKey: r.key, reason: "system_stop" });
         await judge.recordResult(opening, { executed: false, why, told });
         conversation.push(afterCall(toolCall, "not_executed", message));
-        return { ...own, status: "not_executed", reason: why, message, notices: r.notices };
+        return withEnded({ ...own, status: "not_executed", reason: why, message, notices: r.notices });
       };
       if (notice.toShow.length > 0) {
         if (typeof connect.notify !== "function") return stopOpening("a notice could not be shown to the user: connect.notify is not connected", "A notice could not be shown to you, so nothing was done.");
         await connect.notify(notice.toShow.map(d => d.description));
         told.push(...notice.toShow.map(d => ({ id: d.id, description: d.description, when: "delegation_opened" })));
       }
-      delegation = st.open[toolCall.name] = { key: r.key, n: 0, told, when: opening.fixed?.c1_when_case ?? "immediate" };
+      delegation = st.open[toolCall.name] = { key: r.key, turn: st.turn, n: 0, told, when: opening.fixed?.c1_when_case ?? "immediate" };
     }
     // 10. Set up for later: nothing runs until it is due (main.trigger).
     if (delegation.when !== "immediate" && !due) {
       conversation.push(afterCall(toolCall, "scheduled"));
-      return { ...own, status: "scheduled", delegation: delegation.key, when: delegation.when };
+      return withEnded({ ...own, status: "scheduled", delegation: delegation.key, when: delegation.when });
     }
 
     // 9. One execution in it, named here, judged in code against what was settled when it opened.
@@ -212,7 +234,7 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
       // At an execution no model is called: the question is the gate's list as code wrote it, answered in a form.
       const message = ["Before this can run, please answer:", ...e.block.map(l => `- ${l}`)].join("\n");
       conversation.push(afterCall(toolCall, "waiting", message));
-      return { ...own, status: "waiting", phase: "execute", execution: name, question: { text: message, block: e.block, questions: e.questions, message }, notices: [], toolCall, key: e.key };
+      return withEnded({ ...own, status: "waiting", phase: "execute", execution: name, question: { text: message, block: e.block, questions: e.questions, message }, notices: [], toolCall, key: e.key });
     }
     // 4. Nothing to ask. Read the record this execution wrote, and decide from it: the latest verdict for
     //   this call (tool_call.id) under the execution's key, never what judging returned.
@@ -222,7 +244,9 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
       const message = record ? stopText(record) : "This was not carried out.";
       if (record?.action_key) await judge.recordResult(record, { executed: false, why });     // 5
       conversation.push(afterCall(toolCall, "not_executed", message));
-      return { ...own, status: "not_executed", reason: record.reason, message, stop: stopFacts(record), delegation: delegation.key, execution: name };
+      // The library ends one whose basis changed under it: let go by its records.
+      if (!delegation.ended && await endedByRecord(delegation.key)) ended.push(await letGo(st, toolCall.name, delegation));
+      return withEnded({ ...own, status: "not_executed", reason: record.reason, message, stop: stopFacts(record), delegation: delegation.key, execution: name });
     }
     const told = delegation.told ?? [];
     const args = record.call_arguments;
@@ -234,18 +258,46 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
       const error = String(err?.message ?? err);
       await judge.recordResult(record, { ok: false, error, told });                            // 5
       conversation.push(afterCall(toolCall, "failed", error));
-      return { ...own, status: "call_failed", callError: error };
+      return withEnded({ ...own, status: "call_failed", callError: error });
     }
     if (result && typeof result === "object" && (result.isError === true || result.inputRequired)) {
       const error = result.inputRequired ? "the tool asked for more input instead of completing"
         : ((result.content ?? []).map(c => c?.text ?? "").join(" ").trim() || "the tool reported an error");
       await judge.recordResult(record, { ok: false, error, told });
       conversation.push(afterCall(toolCall, "failed", error));
-      return { ...own, status: "tool_error", callError: error };
+      return withEnded({ ...own, status: "tool_error", callError: error });
     }
     await judge.recordResult(record, { ok: true, told });                                      // 5
     conversation.push(afterCall(toolCall, "executed"));
-    return { ...own, status: "executed", executedWith: args, told, delegation: delegation.key, execution: name };
+    // An instruction that ends once it ran is complete now: the gate closed it.
+    if (!delegation.ended && await endedByRecord(delegation.key)) ended.push(await letGo(st, toolCall.name, delegation));
+    return withEnded({ ...own, status: "executed", executedWith: args, told, delegation: delegation.key, execution: name });
+  }
+
+  // [COMPLETION] The agent says an instruction is finished (COMPLETE_TOOL): its delegation ends, complete,
+  //   known from the agent's judgment or the user's words. Nothing runs, and it is not judged.
+  async function completeCall(threadId, conversation, call) {
+    const own = { tool_call_id: call.id, name: call.name };
+    const st = stateOf(threadId);
+    const tool = call.arguments?.tool;
+    const d = typeof tool === "string" && st.open[tool] && !st.open[tool].ended ? st.open[tool] : null;
+    if (!d) {
+      conversation.push(afterCall(call, "not_executed", "Nothing is open for that tool."));
+      return { ...own, status: "not_executed", reason: "no instruction is open for that tool" };
+    }
+    const ended = [await letGo(st, tool, d, "completed", call.arguments?.how === "user" ? "user" : "agent")];
+    conversation.push(afterCall(call, "completed"));
+    return { ...own, status: "completed", tool, ended };
+  }
+  // [COMPLETION] Your system says an instruction is finished, where only it knows (the call ended):
+  //   complete({ delegationKey }). → what ended, or null when nothing open has that key.
+  async function complete({ delegationKey, how = "system" }) {
+    for (const st of delegations.values()) {
+      for (const [tool, d] of openNow(st)) if (d.key === delegationKey) return letGo(st, tool, d, "completed", how);
+    }
+    if (await endedByRecord(delegationKey)) return null;
+    const { closed, written } = await endDelegation({ judge, connect, userId }, { delegationKey, reason: "completed", how });
+    return { key: delegationKey, reason: closed?.reason ?? null, how: closed?.how ?? null, executions: closed?.executions ?? null, written };
   }
 
   // The answers for each waiting call (spec 6.3: an answer is for the question shown). From a form: with
@@ -315,11 +367,12 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
       endedNow = await newMessage(threadId);
       conversation.push(...connect.labelInput(message));                                        // 1
       const listed = await connect.listTools();
-      const tools = judge.toolsForModel(listed);                                              // 6
+      // While an instruction is open, the agent may say it is finished (COMPLETE_TOOL).
+      const tools = [...judge.toolsForModel(listed), ...(openNow(stateOf(threadId)).length ? [COMPLETE_TOOL] : [])];   // 6
       // [DELEGATION LINES] The lines of the delegations open in this conversation, with the system prompt,
       //   at every call: from the records that opened them.
       const open = [];
-      for (const [tool, d] of Object.entries(stateOf(threadId).open)) open.push({ tool, lines: await judge.lines(d.key) });
+      for (const [tool, d] of openNow(stateOf(threadId))) open.push({ tool, lines: await judge.lines(d.key) });
       const held = linesText(open);
       const out = await connect.chat({ system: held ? `${system}\n\n${held}` : system, messages: messagesFor(conversation), tools });
       // Every call the model made, in order. A call without an id is given one, once: the verdict is tied
@@ -333,13 +386,17 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
         return { status: "replied", reply: text, results: [], ...(endedNow?.length ? { ended: endedNow } : {}) };
       }
       results = [];
-      for (const c of calls) results.push(await runCall(threadId, conversation, c, userChecklist));
+      for (const c of calls) {
+        results.push(c.name === COMPLETE_TOOL.name ? await completeCall(threadId, conversation, c)
+          : await runCall(threadId, conversation, c, userChecklist));
+      }
     }
 
     // What waits now, and how each call ended. With one call, its own result, as before; with several,
     //   status "several" and each in results. Every waiting question is shown (r.question.message).
     const waits = results.filter(x => x.status === "waiting");
     const shown = results.map(({ toolCall, key, phase, ...x }) => x);
+    endedNow = [...(endedNow ?? []), ...results.flatMap(x => x.ended ?? [])];
     if (waits.length > 0) {
       waiting.set(threadId, waits.map(x => ({ toolCall: x.toolCall, question: x.question, key: x.key, phase: x.phase, execution: x.execution })));
       const one = waits.length === 1 ? waits[0] : null;
@@ -352,32 +409,40 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
     return { status: "several", results: shown, ...(endedNow?.length ? { ended: endedNow } : {}) };
   }
 
-  // 10. The scheduler's word that the model is about to run a delegation set up for later: its execution,
-  //   judged in code (no model), the user not here. toolCall: the call the model makes now; left out, a
-  //   call with no arguments, so what runs is what was settled when it opened. It ends once its time came
-  //   (scheduled) or once it ran (conditional), unless it recurs (the system ends it).
-  async function trigger({ threadId, toolName, toolCall }) {
+  // 10. The scheduler's word that a delegation set up for later is due: one execution in it, judged in code
+  //   (no model), the user not here. It is found by its key in the records, not in this conversation's
+  //   memory: your scheduler may run in another process. toolCall: the call the model makes now; left out,
+  //   a call with no arguments, so what runs is what was settled when it opened. execution: your
+  //   scheduler's own name for this run (an id it holds), never the model's.
+  async function trigger({ delegationKey, toolCall, execution }) {
+    const recs = (await connect.store.list(delegationKey)) ?? [];
+    const opening = recs.filter(r => r?.delegation === true && r.execution_decision === "deferred").at(-1) ?? null;
+    if (!opening) throw new Error(`no delegation was opened under ${delegationKey}`);
+    const name = opening.tool_call?.name;
+    // The conversation it was opened in, where this process holds it; otherwise one of the run's own.
+    let threadId = null;
+    for (const [t, st] of delegations) if (st.open[name]?.key === delegationKey) threadId = t;
+    const held = threadId !== null;
+    threadId ??= `due:${delegationKey}`;
     const st = stateOf(threadId);
-    const name = toolCall?.name ?? toolName;
-    const d = st.open[name];
-    if (!d || d.when === "immediate") throw new Error(`nothing is set up for later for ${name} in this conversation`);
+    const d = st.open[name] ?? (st.open[name] = { key: delegationKey, turn: st.turn, n: 0, when: opening.fixed?.c1_when_case ?? "immediate",
+      told: (opening.disclosures ?? []).map(x => ({ id: x.id, description: x.description, when: "delegation_opened" })) });
+    if (d.when === "immediate") throw new Error(`${delegationKey} is not set up for later`);
     const conversation = conversations.get(threadId) ?? [];
-    // Left out, the call carries no arguments of its own: what runs is what was settled when it opened.
     const call = toolCall ?? { name, arguments: {}, id: `call_${randomUUID()}` };
-    const result = await runCall(threadId, conversation, call, undefined, null, true);
-    // It ends once its time came (scheduled), or once a call was made (conditional: a time it did not run
-    //   does not use it up), unless it recurs; and it is let go when its own records say it ended.
-    const used = d.when === "conditional" ? !["waiting", "not_executed", "cancelled"].includes(result.status)
-      : d.when !== "recurring" && result.status !== "waiting";
-    if (used || await endedByRecord(d.key)) {
-      const { closed, written } = await endDelegation({ judge, connect, userId }, { delegationKey: d.key, reason: "system_stop" });
-      delete st.open[name];
-      return { ...result, ended: [{ tool: name, key: d.key, executions: closed?.executions ?? null, written }] };
+    const runName = execution ?? (held ? null : `due-${new Date().toISOString()}`);
+    const result = await runCall(threadId, conversation, call, undefined, runName ? { name: runName } : null, true);
+    // One that ends once it ran was closed by the gate when it ran (runCall let it go). One set up for a
+    //   time that has come and gone without running is over: the system stops it. A condition that did not
+    //   hold yet does not use it up, and one that goes on stays open.
+    if (st.open[name]?.key === delegationKey && !st.open[name].ended && d.when === "scheduled" && !["waiting", "executed"].includes(result.status)) {
+      return { ...result, ended: [...(result.ended ?? []), await letGo(st, name, d, "system_stop")] };
     }
+    if (!held && st.open[name]?.key === delegationKey) delete st.open[name];
     return result;
   }
 
-  return { turn, trigger };
+  return { turn, trigger, complete };
 }
 
 module.exports = { createMain, readyToExecute, whyNotReady, systemPrompt };

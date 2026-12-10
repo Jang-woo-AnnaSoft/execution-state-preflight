@@ -106,6 +106,8 @@ function checkAgainst(schema, value, declared = schema?.$schema) {
 }
 
 const WHEN_CASES = ["immediate", "scheduled", "conditional", "recurring"];
+// [COMPLETION] What ends the instruction (spec 3.3): once it has run, or when someone says it is over.
+const COMPLETION_CASES = ["once", "until_closed"];
 
 function squash(s) {
   return String(s).toLowerCase().replace(/[.,!?;:'"()]/g, " ").replace(/\s+/g, " ").trim();
@@ -183,6 +185,7 @@ const COMPARE = { anyOf: [
 ] };
 const SHAPES = {
   when_case: obj({ when_case: nullable(STR) }),
+  completion: obj({ completion: nullable(STR) }),
   action_name: obj({ action_name: nullable(STR), segment_index: nullable(INT) }),
   tool_match: obj({ approved: BOOL, reason: STR }),
   comparable_form: obj({ form: nullable(obj({ compare: COMPARE, constrains: { type: "array", items: STR } })) }),
@@ -262,6 +265,22 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
     }
     return started.get(key);
   };
+
+  // What ends the instruction: one model call (classifyCompletion). null: the words do not settle it, and
+  //   the gate asks; never taken as one run (spec 6.2).
+  async function completionOnce(instruction) {
+    const out = await call(
+      "You classify WHAT ENDS THE INSTRUCTION: when the user's request is finished, not when the call is made.\n" +
+      `Answer with exactly one of: ${COMPLETION_CASES.join(", ")}.\n` +
+      "- once: finished once the requested change has been made one time (pay this, book that, send it).\n" +
+      "- until_closed: goes on until someone says it is over: an ongoing task, a standing arrangement, " +
+      "something to keep doing each time a thing happens (\"whenever\", \"every\").\n" +
+      'If the instruction does not settle this, answer {"completion": null}.\nReturn JSON only.',
+      `Instruction:\n${trustedText(instruction)}\n\nReply as {"completion": "..."}`, "completion");
+    if (out && "completion" in out && out.completion === null) return null;
+    if (!COMPLETION_CASES.includes(out?.completion)) throw new Error(`completion reply unusable: ${JSON.stringify(out).slice(0, 120)}`);
+    return out.completion;
+  }
 
   // What the user calls the act, from the user's segments: one model call (extractUserActionName).
   async function actionNameOnce(instruction) {
@@ -348,10 +367,16 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
         'If the instruction does not settle this, answer {"when_case": null}.\nReturn JSON only.';
       const asking = call(system, `Instruction:\n${trustedText(instruction)}\n\nReply as {"when_case": "..."}`, "when_case");
       startOnce("action_name", instruction, () => actionNameOnce(instruction));   // [SIDE BY SIDE]
+      startOnce("completion", instruction, () => completionOnce(instruction));
       const out = await asking;
       if (out && "when_case" in out && out.when_case === null) return null;
       if (!WHEN_CASES.includes(out?.when_case)) throw new Error(`when_case reply unusable: ${JSON.stringify(out).slice(0, 120)}`);
       return out.when_case;
+    },
+
+    // What ends the instruction (spec 3.3). Started with classifyWhenCase ([SIDE BY SIDE]).
+    classifyCompletion(instruction) {
+      return startOnce("completion", instruction, () => completionOnce(instruction));
     },
 
     // A located claim; the gate checks it (spec 4.1). Started with classifyWhenCase ([SIDE BY SIDE]).
@@ -721,6 +746,8 @@ const CALL_RESULT = {
   failed: "The call failed:",
   // [DELEGATION] Opened for later (spec 1.1, 4.5): nothing runs now; it runs when it is due.
   scheduled: "Not run now, and nothing has been sent: it is set up for later, and runs when it is due.",
+  // [COMPLETION] The agent said an instruction is finished (COMPLETE_TOOL): it is no longer open.
+  completed: "Done: that instruction is finished, and no longer open.",
 };
 function messagesFor(conversation) {
   return (conversation ?? []).flatMap(s => {
@@ -802,15 +829,21 @@ async function writeStop({ ask, say, model = "model" }, { record, conversation }
 //   whenCase: when this call is to run, where your system already knows it (spec 1.2): "immediate" for a
 //   product that only runs what is asked now, or for a run your scheduler started at its trigger. Given,
 //   the model is not asked. Left out, the model reads it from the conversation.
+//   completion: what ends the instruction, where your system already knows it ("once" for a product whose
+//   every request is done once it ran). Given, the model is not asked.
 //   userActionName: what this user calls your tools, as the user approved it (spec 4.1.1):
 //   { "<their words>": { tool, trust: "user" } }. A name in it is matched by lookup, not by the model.
 async function judgeRound({ ask, model = "model", runId = "run", unitKey = null, measure, readToolDefinition, measurements = [],
                             storage, userId = "user", conversation, toolCall, userChecklist, intentAttempt = 0,
-                            preSetData = {}, priorExecutionState, whenCase, userActionName, delegation = false, timeZone = null, now }) {
+                            preSetData = {}, priorExecutionState, whenCase, completion, userActionName, delegation = false, timeZone = null, now }) {
   const hooks = createHooks({ ask, model, runId, unitKey, measure, readToolDefinition, measurements, timeZone, now });
   if (whenCase !== undefined && whenCase !== null) {
     if (!WHEN_CASES.includes(whenCase)) throw new Error(`judgeRound: whenCase must be one of ${WHEN_CASES.join(", ")}`);
     hooks.classifyWhenCase = async () => whenCase;
+  }
+  if (completion !== undefined && completion !== null) {
+    if (!COMPLETION_CASES.includes(completion)) throw new Error(`judgeRound: completion must be one of ${COMPLETION_CASES.join(", ")}`);
+    hooks.classifyCompletion = async () => completion;
   }
   const preflight = createPreflight({ hooks, storage });
   const prior = priorExecutionState === undefined ? await loadPrior(storage, { userId, tool: toolCall?.name }) : priorExecutionState;
@@ -850,14 +883,16 @@ async function writeResult({ ask, model = "model", runId = "result", measure, re
 }
 
 // [KEEP] When a delegation ends (spec 6.4, 7.2): the end is recorded, and the user's file for the tool is
-//   brought up to date. A one-use value it used is taken out; what the user's words asked to keep is written, and what they took back is removed. The
-//   user's words are the consent: nothing is asked. → { closed, written }
-//   reason: "replaced" (a new instruction), "user_end", "system_stop" or "model_closed". The library ends it
-//   itself with "basis_changed" when the provider's lines or the schema change under it.
-async function endDelegation({ judge, connect, userId = "user" }, { delegationKey, reason }) {
-  const closed = await judge.close({ delegationKey, reason });
-  const opening = ((await judge.storage.list(delegationKey)) ?? [])
-    .filter(r => r?.delegation === true && r.execution_decision === "deferred").at(-1) ?? null;
+//   brought up to date. A one-use value it used is taken out; what the user's words asked to keep is
+//   written, and what they took back is removed. The user's words are the consent: nothing is asked.
+//   → { closed, written }
+//   reason: "completed" with how it was known (how: "user", "agent" or "system"), or an end before it:
+//   "replaced" (a new instruction) or "system_stop". One that already ended (the gate closes an instruction
+//   that ends once it ran; the library ends one whose basis changed) keeps its end: leave reason out.
+async function endDelegation({ judge, connect, userId = "user" }, { delegationKey, reason, how }) {
+  const recs = (await judge.storage.list(delegationKey)) ?? [];
+  const closed = recs.find(r => r?.kind === "delegation_closed") ?? await judge.close({ delegationKey, reason, how });
+  const opening = recs.filter(r => r?.delegation === true && r.execution_decision === "deferred").at(-1) ?? null;
   const written = [];
   if (!opening) return { closed, written };
   const toolId = opening.tool_call?.name;
@@ -887,7 +922,7 @@ async function endDelegation({ judge, connect, userId = "user" }, { delegationKe
       written.push({ kept: k.line, replaced: k.from, because: k.because ?? k.why ?? null });
     }
   }
-  if (written.length) await judge.recordKeep(opening, { written, ended: reason });
+  if (written.length) await judge.recordKeep(opening, { written, ended: closed?.reason ?? reason ?? null });
   return { closed, written };
 }
 // [NOTICE] The provider's notices on a verdict that the user has not been shown yet in this unit (spec
@@ -917,6 +952,7 @@ async function noticesFor(storage, record) {
 // readPreSet: (userId, toolId) → the user's settings for the tool (preSetData, see judgeRound), from the
 //   user's file for the tool (connect.js, users/<tool id>.md). Optional: without it there are none.
 // whenCase: for every run, where your product settles it (see judgeRound); a run's own whenCase wins.
+// completion: for every run, where your product settles what ends an instruction (see judgeRound).
 // readActionNames: (userId) → what the user calls your tools (userActionName, see judgeRound), from the
 //   same files.
 // readUserChecklist: (userId, toolId) → the user's conditions for the tool, from the same file (spec 4.4).
@@ -925,7 +961,7 @@ async function noticesFor(storage, record) {
 //   condition is told it, with its offset now and today's date there.
 // now: () => Date, your system's clock (default: the machine's).
 function createJudge({ ask, measure, readToolDefinition, measurements = [], storage, userId = "user", model = "model", runId = "judge",
-                       readPreSet, whenCase: productWhenCase, readActionNames, readUserChecklist, limits, timeZone = null, now }) {
+                       readPreSet, whenCase: productWhenCase, completion: productCompletion, readActionNames, readUserChecklist, limits, timeZone = null, now }) {
   for (const [n, f] of Object.entries({ ask, readToolDefinition })) {
     if (typeof f !== "function") throw new Error(`createJudge: ${n} is required`);
   }
@@ -968,7 +1004,7 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
     const st = await judgeRound({ ask, model, runId: `${runId}-${round}`, unitKey, measure, readToolDefinition, measurements,
                                   storage, userId, conversation, toolCall, userChecklist, intentAttempt,
                                   preSetData: settings, priorExecutionState,
-                                  whenCase: whenCase ?? productWhenCase, userActionName: names, delegation, timeZone, now });
+                                  whenCase: whenCase ?? productWhenCase, completion: productCompletion, userActionName: names, delegation, timeZone, now });
     // Raised while the gate keeps asking for a restatement; kept where it ran out; anything else starts
     //   the count again.
     const next = st.gate?.next_intent_attempt;
@@ -1022,9 +1058,9 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
     return preflight.delegationLines(delegationKey);
   }
   // The end of a delegation, recorded (spec 6.4). The user's file is brought up to date by endDelegation.
-  async function close({ delegationKey, reason }) {
+  async function close({ delegationKey, reason, how }) {
     const preflight = createPreflight({ hooks: createHooks({ ask, model, runId: `${runId}-close`, measure, readToolDefinition, measurements }), storage });
-    return preflight.closeDelegation({ delegationKey, reason });
+    return preflight.closeDelegation({ delegationKey, reason, ...(how !== undefined ? { how } : {}) });
   }
 
   const recordResult = (record, outcome) =>
@@ -1040,6 +1076,19 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
 
   return { run, open, execute, close, lines, recordResult, notices, recordKeep, toolsForModel, storage };
 }
+
+// [COMPLETION] The agent's way to say an instruction is complete (spec 3.3): offered to the model while a
+//   delegation is open. It knows when its own work is done (an edit finished), or hears the user end it
+//   ("stop"). The gate closes the delegation on it; it is not judged, and nothing runs.
+const COMPLETE_TOOL = {
+  name: "complete_instruction",
+  description: "Say that what the user asked of a tool is finished, so it is no longer open. Call it when the " +
+    "work is done, or when the user says to stop. Do not call it just because you replied.",
+  inputSchema: { type: "object", properties: {
+    tool: { type: "string", description: "The tool whose instruction is finished." },
+    how: { type: "string", enum: ["agent", "user"], description: "agent: you judge it is done. user: the user said to stop." },
+  }, required: ["tool", "how"] },
+};
 
 // [DELEGATION LINES] The lines of the delegations open now, as the model making values in them is given
 //   them, at every call: facts, the lines as they were when each opened. The gate still checks each call.
@@ -1058,6 +1107,6 @@ function linesText(open) {
 }
 
 module.exports = {
-  createJudge, judgeRound, writeResult, noticesFor, endDelegation, linesText, writeQuestion, stopText, writeStop, stopFacts, toolsForModel, messagesFor, afterCall, createHooks, createStorage, checkAgainst, segmentsOf, FORM_KINDS, WHEN_CASES,
+  createJudge, judgeRound, writeResult, noticesFor, endDelegation, linesText, COMPLETE_TOOL, writeQuestion, stopText, writeStop, stopFacts, toolsForModel, messagesFor, afterCall, createHooks, createStorage, checkAgainst, segmentsOf, FORM_KINDS, WHEN_CASES,
   createPreflight, labelledLines, readTranslatedForms, renderValue, answerSchema, formSegments, SHAPES, extractionShape, openForm,
 };

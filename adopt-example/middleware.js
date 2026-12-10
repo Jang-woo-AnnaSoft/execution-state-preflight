@@ -9,17 +9,20 @@
  *
  * One message of the user opens one delegation for each tool it calls (spec 1.1):
  *   open      the first call of the tool after the message: judged at instruction time, asking the user
- *             what it has to (interrupt). The notices are told then, and the user's lines for it written.
- *   execute   that call, and every later call of the tool until the user's next message: judged in code
- *             against what was settled when it opened. No model is called. A question then is asked in a
- *             form: words typed are not read.
- *   end       the user's next message: the delegation ends (replaced), and the user's file is brought up
- *             to date (endDelegation).
- *   later     when the gate's timing is not "immediate", it opens and waits: nothing runs when it opens,
- *             and the user's next message does not end it. Your scheduler starts a run when it is due,
- *             with context: { trigger: true } and a message of its own (humanMessage, trust "system"): the
- *             model is told to call the tool again then, and that call is its execution, the user not
- *             there to be asked. It ends once it ran, unless it recurs.
+ *             what it has to (interrupt). The notices are told then.
+ *   execute   that call, and every later call of the tool while it is open: judged in code against what
+ *             was settled when it opened. No model is called. A question then is asked in a form: words
+ *             typed are not read.
+ *   end       when the instruction is complete (spec 3.3). One that ends once it ran is closed by the gate
+ *             when it ran; for one that goes on, the model says so (complete_instruction), or your system
+ *             does (endDelegation with reason "completed", how "system"). Before that, a call of the tool
+ *             after a new message of the user is a new instruction: the one open ends (replaced). A message
+ *             alone ends nothing. The user's file is brought up to date when it ends (endDelegation).
+ *   later     when the gate's timing is not "immediate", it opens and waits: nothing runs when it opens.
+ *             Your scheduler starts a run when it is due, with context: { trigger: true, delegationKey }
+ *             and a message of its own (humanMessage, trust "system"): the model is told to call the tool
+ *             again then, and that call is its execution, the user not there to be asked. The delegation is
+ *             found by its key in the records, not in the conversation's state.
  *
  *   ready     the tool runs with the record's call_arguments, not the model's arguments (spec 3.5)
  *   not ready the user is told why, as the call's result with status "error"
@@ -36,7 +39,7 @@ const { createMiddleware, ToolMessage, HumanMessage, AIMessage, SystemMessage, t
 const { interrupt, Command } = require("@langchain/langgraph");
 const { withLangGraph } = require("@langchain/langgraph/zod");
 const { z } = require("zod");
-const { createJudge, writeQuestion, writeStop, answerSchema, afterCall, messagesFor, toolsForModel, endDelegation, stopFacts, stopText, linesText } = require("./judge-only");
+const { createJudge, writeQuestion, writeStop, answerSchema, afterCall, messagesFor, toolsForModel, endDelegation, stopFacts, stopText, linesText, COMPLETE_TOOL } = require("./judge-only");
 const { whyNotReady, systemPrompt } = require("./judge-only-example");   // the executing side's own reading of the record
 const defaultConnect = require("./connect");
 
@@ -91,6 +94,8 @@ const SCHEDULED = "Not run now, and nothing has been sent: it is set up for late
   "call this tool again for it, even if you think it may not hold: that call is judged against what was settled now, " +
   "and runs only if it holds then. Whether it runs is judged there, not by you, and you are told what happened.";
 const NOTHING_DUE = "Not run, and nothing has been sent: nothing set up for later is open for this.";
+const COMPLETED = "Done: that instruction is finished, and no longer open.";
+const NOTHING_OPEN = "Nothing is open for that tool.";
 
 // What the user was asked and answered inside a call, put before the call's result. The agent's model does
 //   not see these otherwise: a real model (Opus 5.5), told only "Executed: …", told the seller "You didn't
@@ -132,10 +137,10 @@ function mergeDelegations(kept, update) {
 //
 // [DELEGATION] One message of the user opens one delegation for each tool it calls (spec 1.1): the first call
 //   of the tool after the message opens it, at instruction time, asking the user what it has to. Every call
-//   of that tool until the user's next message is an execution in it, judged in code against what was
-//   settled when it opened (no model is called). The user's next message ends it (replaced): the lines
-//   written for it are taken out, a one-use value it used is taken out, and what the user's words asked to
-//   keep or take back is written to their file (spec 7.2: the words are the consent).
+//   of that tool while it is open is an execution in it, judged in code against what was settled when it
+//   opened (no model is called). It ends when its instruction is complete, or with a new instruction for
+//   its tool (replaced); then a one-use value it used is taken out, and what the user's words asked to keep
+//   or take back is written to their file (spec 7.2: the words are the consent).
 //   Each execution is named by a count of this middleware's own (call-1, call-2, …). In your system, name
 //   it by an id your system already holds (the buyer's, the turn of a call), never by the model.
 function preflightMiddleware({ connect = defaultConnect, userId = "user", gated = () => true, userChecklist,
@@ -145,11 +150,20 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
   // Whether a delegation ended, read from its own records (its delegation_closed record), never from the
   //   name of a verdict.
   const endedByRecord = async key => ((await store.list(key)) ?? []).some(x => x?.kind === "delegation_closed");
+  // A delegation let go: ended (reason left out: the end it already has stands), and the user's file
+  //   brought up to date.
+  const letGo = async (tool, d, reason, how) => {
+    const { closed, written } = await endDelegation({ judge, connect, userId }, { delegationKey: d.key, reason, how });
+    return { tool, key: d.key, reason: closed?.reason ?? null, how: closed?.how ?? null, executions: closed?.executions ?? null, written };
+  };
+  // [COMPLETION] The model's way to say an instruction is finished (judge-only.js COMPLETE_TOOL): offered
+  //   while a delegation is open. The middleware takes the call; nothing runs.
+  const completeTool = tool(async () => COMPLETED, { name: COMPLETE_TOOL.name, description: COMPLETE_TOOL.description, schema: COMPLETE_TOOL.inputSchema });
   const steps = connect.steps ?? connect.store;   // where the judging steps are kept (connect.js steps)
   const judge = createJudge({
     ask: connect.ask, measure: connect.measure, readToolDefinition: connect.readToolDefinition,
     measurements: Object.keys(connect.MEASUREMENTS ?? {}), storage: store, userId, model, readPreSet: connect.readPreSet,
-    whenCase: connect.WHEN_CASE, timeZone: connect.TIME_ZONE, now: connect.now, readActionNames: connect.readActionNames, readUserChecklist: connect.readUserChecklist, limits,
+    whenCase: connect.WHEN_CASE, completion: connect.COMPLETION, timeZone: connect.TIME_ZONE, now: connect.now, readActionNames: connect.readActionNames, readUserChecklist: connect.readUserChecklist, limits,
   });
   // The executions named in each delegation, counted here (calls made side by side are named apart).
   const named = new Map();
@@ -168,6 +182,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
 
   return createMiddleware({
     name: "PreflightMiddleware",
+    tools: [completeTool],
     // preflightCalls: what the gate asked and was answered inside each call, by tool call id.
     // preflightLast: how the latest judged call ended, for the app (tests/adopt/demo-agent.js reports it). n counts them.
     // preflightResults: how each judged call ended, by tool call id: the app reads those of the model's
@@ -185,38 +200,46 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
                                       { reducer: { fn: (kept, update) => ({ ...(kept ?? {}), ...(update ?? {}) }) } }),
       preflightDelegations: withLangGraph(z.record(z.string(), z.any()).default({}), { reducer: { fn: mergeDelegations } }),
     }),
-    // [DELEGATION] The user's new message ends the delegations its earlier messages opened (replaced). One
-    //   set up for later waits for its time, and stays. One whose own records say it ended (the library
-    //   ends it when its rules change: basis_changed) is let go at the next run, whatever its timing: the
-    //   end it has stands, and the user's file is brought up to date.
+    // [DELEGATION] A message of the user ends nothing by itself. One whose own records say it ended (the
+    //   gate closed it complete; the library ended it when its rules changed: basis_changed) is let go at
+    //   the next run: the end it has stands, and the user's file is brought up to date.
     beforeAgent: async state => {
-      const turn = turnOf(state?.messages);
       const open = [];
       for (const [tool, d] of Object.entries(state?.preflightDelegations ?? {})) {
-        if (d && ((d.turn < turn && (d.when ?? "immediate") === "immediate") || await endedByRecord(d.key))) open.push([tool, d]);
+        if (d?.key && !d.ended && await endedByRecord(d.key)) open.push([tool, d]);
       }
       if (open.length === 0) return undefined;
       const ended = [];
-      for (const [tool, d] of open) {
-        const { closed, written } = await endDelegation({ judge, connect, userId }, { delegationKey: d.key, reason: "replaced" });
-        ended.push({ tool, key: d.key, executions: closed?.executions ?? null, written });
-      }
-      return { preflightDelegations: Object.fromEntries(open.map(([tool]) => [tool, null])),
+      for (const [tool, d] of open) ended.push(await letGo(tool, d));
+      return { preflightDelegations: Object.fromEntries(open.map(([tool, d]) => [tool, { ...d, ended: true }])),
                preflightLast: { ...(state.preflightLast ?? {}), ended } };
     },
     // [DELEGATION LINES] While a delegation is open, the model is given its lines at every call, in the system
     //   message: from the record that opened it (judge.lines), not from the user's file. Once it ended, not.
+    //   [COMPLETION] The model is offered complete_instruction only while a delegation is open.
     wrapModelCall: async (request, handler) => {
       const open = [];
       for (const [tool, d] of Object.entries(request.state?.preflightDelegations ?? {})) {
-        if (d?.key) open.push({ tool, lines: await judge.lines(d.key) });
+        if (d?.key && !d.ended) open.push({ tool, lines: await judge.lines(d.key) });
       }
+      const tools = open.length ? request.tools : (request.tools ?? []).filter(t => t?.name !== COMPLETE_TOOL.name);
       const text = linesText(open);
-      if (!text) return handler(request);
-      return handler({ ...request, systemMessage: request.systemMessage ? request.systemMessage.concat(`\n\n${text}`) : new SystemMessage(text) });
+      if (!text) return handler({ ...request, tools });
+      return handler({ ...request, tools, systemMessage: request.systemMessage ? request.systemMessage.concat(`\n\n${text}`) : new SystemMessage(text) });
     },
     wrapToolCall: async (request, handler) => {
       const { toolCall } = request;
+      // [COMPLETION] The model says an instruction is finished: its delegation ends, complete, known from the
+      //   model's judgment or the user's words. Not judged; nothing runs.
+      if (toolCall.name === COMPLETE_TOOL.name) {
+        const tool = toolCall.args?.tool;
+        const d = typeof tool === "string" ? request.state?.preflightDelegations?.[tool] : null;
+        const answer = (content, status) => new ToolMessage({ content, name: toolCall.name, tool_call_id: toolCall.id, status });
+        if (!d?.key || d.ended) return answer(NOTHING_OPEN, "error");
+        const e = await letGo(tool, d, "completed", toolCall.args?.how === "user" ? "user" : "agent");
+        return new Command({ update: { messages: [answer(COMPLETED, "success")], preflightDelegations: { [tool]: { ...d, ended: true } },
+                                       preflightLast: { ...(request.state?.preflightLast ?? {}), ended: [e] } } });
+      }
       if (!gated(toolCall.name)) return handler(request);
       if (toolCall.id == null) throw new Error(`Tool call \`${toolCall.name}\` has no ID, so its result can't be matched to it.`);
       const thread = request.runtime?.configurable?.thread_id ?? "thread";
@@ -262,11 +285,38 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
           { status: "cancelled", decision: record?.execution_decision ?? null, reason: record?.reason ?? null, why }, state);
       };
 
-      // 1. The delegation of this message for this tool: opened by its first call, at instruction time.
+      // 1. The delegation open for this tool. A call of it after a new message of the user is a new
+      //   instruction: the one open ends (replaced), whatever its timing, and a new one opens.
       const held = request.state?.preflightDelegations?.[toolCall.name];
-      let delegation = held && ((held.when ?? "immediate") !== "immediate" || held.turn === turn) ? held : null;
-      // A run your scheduler started when a delegation set up for later is due.
-      const due = request.runtime?.context?.trigger === true;
+      let delegation = held?.key ? held : null;
+      // A run your scheduler started when a delegation set up for later is due: found by its key in the
+      //   records (context.delegationKey), not in the conversation's state.
+      const ctx = request.runtime?.context ?? {};
+      const due = ctx.trigger === true;
+      if (due && typeof ctx.delegationKey === "string" && delegation?.key !== ctx.delegationKey) {
+        const op = ((await store.list(ctx.delegationKey)) ?? []).filter(x => x?.delegation === true && x.execution_decision === "deferred").at(-1);
+        delegation = op && op.tool_call?.name === toolCall.name
+          ? { key: ctx.delegationKey, turn, n: 0, when: op.fixed?.c1_when_case ?? "immediate",
+              told: (op.disclosures ?? []).map(x => ({ id: x.id, description: x.description, when: "delegation_opened" })) }
+          : null;
+      }
+      // One whose records say it ended is let go. A call of its tool after a new message of the user is a
+      //   new instruction: the one open ends (replaced), whatever its timing. Within the same message, one
+      //   that ended stays this message's: the call is judged in it, and does not run.
+      // A run that is due finds nothing open in one that ended.
+      if (due && delegation?.ended) delegation = null;
+      const endedHere = [];
+      if (delegation && !delegation.ended && await endedByRecord(delegation.key)) {
+        const gone = delegation;
+        endedHere.push((await step(async () => ({ phase: "let_go", e: await letGo(toolCall.name, gone) }))).e);
+        delegation = { ...delegation, ended: true };
+      }
+      if (delegation && !due && delegation.turn !== turn) {
+        const gone = delegation;
+        if (!gone.ended) endedHere.push((await step(async () => ({ phase: "let_go", e: await letGo(toolCall.name, gone, "replaced") }))).e);
+        delegation = null;
+      }
+      if (endedHere.length) last.ended = endedHere;
       // The scheduler's run opens nothing: its note is not the user's instruction.
       if (!delegation && due) return done(reply(NOTHING_DUE, "error"), { status: "not_executed", reason: "no delegation set up for later is open" });
       if (!delegation) {
@@ -326,7 +376,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       }
 
       // 2. One execution in it: judged in code, against what was settled when it opened.
-      const { name } = await step(async () => ({ phase: "name", name: nextName(delegation) }));
+      const { name } = await step(async () => ({ phase: "name", name: typeof ctx.execution === "string" ? ctx.execution : nextName(delegation) }));
       const opened = { [toolCall.name]: { ...delegation, n: Math.max(delegation.n ?? 0, Number(name.slice(5)) || 0) } };
       let answers, e;
       for (;;) {
@@ -352,18 +402,24 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       // The executing side decides from the record as it was kept, never from what judging returned (spec 3.5).
       const record = await verdictFor(e.key);
       const why = whyNotReady(record, toolCall.name);
-      // A delegation for later ends once its time came (scheduled), or once it ran (conditional: a time it
-      //   did not run does not use it up; a call made, even one that failed, did); one that recurs does
-      //   not. The system ends it, after the executing side's own record is written.
-      const after = async ran => {
-        const when = delegation.when ?? "immediate";
-        if (!due || when === "recurring" || (when === "conditional" && !ran)) return opened;
-        await endDelegation({ judge, connect, userId }, { delegationKey: delegation.key, reason: "system_stop" });
-        return { [toolCall.name]: null };
+      // After the executing side's own record is written. One that ends once it ran was closed by the gate
+      //   then: it is let go. One set up for a time that has come and gone without running is over: the
+      //   system stops it. A condition that did not hold yet does not use it up, and one that goes on stays.
+      const after = async executed => {
+        if (delegation.ended) return opened;
+        let e = null;
+        if (await endedByRecord(delegation.key)) e = await letGo(toolCall.name, delegation);
+        else if (due && (delegation.when ?? "immediate") === "scheduled" && !executed) e = await letGo(toolCall.name, delegation, "system_stop");
+        if (!e) return opened;
+        endedHere.push(e);
+        last.ended = endedHere;
+        return { [toolCall.name]: { ...opened[toolCall.name], ended: true } };
       };
       if (why !== null) {
         const stopped = await notRun(record, why, { stop: { message: record ? stopText(record) : "This was not carried out.", facts: record ? stopFacts(record) : null } });
-        return new Command({ update: { ...stopped.update, preflightDelegations: await after(false) } });
+        const still = await after(false);
+        return new Command({ update: { ...stopped.update, preflightDelegations: still,
+          ...(endedHere.length ? { preflightLast: { ...stopped.update.preflightLast, ended: endedHere } } : {}) } });
       }
       const args = record.call_arguments;
       let result;
@@ -375,7 +431,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
         await judge.recordResult(record, { ok: false, error, told: delegation.told ?? [] });
         return done(reply(`The call failed: ${error}`, "error"),
           { status: typeof err?.kind === "string" ? err.kind : "call_failed", decision: record.execution_decision, reason: record.reason ?? null,
-            callError: error, ...(err?.serverRequests ? { serverRequests: err.serverRequests } : {}) }, { preflightDelegations: await after(true) });
+            callError: error, ...(err?.serverRequests ? { serverRequests: err.serverRequests } : {}) }, { preflightDelegations: await after(false) });
       }
       const message = ToolMessage.isInstance(result) ? result
         : (result?.update?.messages ?? []).find(m => ToolMessage.isInstance(m) && m.tool_call_id === toolCall.id);
@@ -387,7 +443,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       const sameArgs = JSON.stringify(args) === JSON.stringify(toolCall.args ?? null);
       const shown = !message || sameArgs ? message
         : new ToolMessage({ ...message, content: `${RAN_WITH} ${toolCall.name} with arguments ${JSON.stringify(args)}.\n\nTool response:\n${textOf(message)}` });
-      const stillOpen = await after(true);
+      const stillOpen = await after(!failedCall);
       if (ToolMessage.isInstance(result)) return done(shown, outcome, { preflightDelegations: stillOpen });
       return new Command({ ...result, update: { ...result.update, ...ended(outcome), preflightDelegations: stillOpen,
         messages: (result.update?.messages ?? []).map(m => (m === message ? withExchange(shown, mine) : m)) } });

@@ -6,7 +6,7 @@ does not rely on them: a violation still shows in the decision record and is fil
 What they change is how often the gate has to catch something. Add to them or change them.
 
 - Slots come from the checklist, values from lookup, and whatever is missing from the user and from observation. Do not assemble.
-- If the timing is unclear, ask. Do not default to immediate execution.
+- If the timing or the completion is unclear, ask. Do not default to immediate execution, or to a single run.
 - Fix at instruction time only what was confirmed by asking the user. Check again at trigger time whatever was filled in by lookup.
 - Do not generate values. Search in the specified order. Point to a location, not a value.
 - If it is not at the designated place, write that it is not there; if there is no place to check, write that. Both are normal output, and both differ from writing nothing.

@@ -210,6 +210,9 @@ know (spec 1.2). Hand them over, and the model is not asked:
   the call that creates the schedule goes through the gate like any other, so its time is a value
   checked against the user's words; when the schedule fires, the run says so in its context
   (`context: { whenCase: "immediate" }`, or `judge.run({ …, whenCase })` in your own loop).
+- **What ends it.** If every request your product takes is done once it has run, set
+  `COMPLETION = "once"` in `connect.js`. Left out, the model reads it from the user's words: done once it
+  ran, or going on until someone says it is over.
 - **Which tool.** Fixing the tools is the harness's: give the agent only the tools you chose. Whether the
   act asked for is that tool's act still needs the user's words, but a name the user approved for a tool
   ("What I call it" in `users/<tool id>.md`, read by `readActionNames`, spec 4.1.1) is matched by lookup,
@@ -348,6 +351,17 @@ last makes it `[Prefer]`, and the run goes on. Your model writes that question i
 lines under it are shown as they are. The record keeps the user's words for each. A `userChecklist`
 handed to `judge.run`, or in the run's context, is judged by instead of the file.
 
+**When a delegation ends** (spec 3.3). It closes when its instruction is complete. One that is done
+once it ran (a payment, a pickup) is closed by the gate when its execution is recorded executed. One
+that goes on (an edit, a negotiation, a request each time a buyer asks) closes when the agent says it is
+done or hears the user say stop (`complete_instruction`, offered to the model only while one is open),
+or when your system says it is over (`main.complete` in the loop; `endDelegation` with reason
+`"completed"` and how `"system"`). Before that, a call of its tool after a new message of the user is a
+new instruction: the one open ends (`replaced`), whatever its timing, and a new one opens. A message alone
+ends nothing. A run your scheduler starts finds the delegation by its key in the records
+(`main.trigger({ delegationKey })`; in the middleware, `context: { trigger: true, delegationKey }`), so it
+may run in another process.
+
 **Keeping for next time** (spec 7.2). What goes into the file comes from the user's own words, and is
 written when the delegation ends:
 
@@ -371,10 +385,8 @@ written when the delegation ends:
   in it, at every call while it is open (`judge.lines`), from the record that opened it. Nothing is
   written to the user's file for a delegation.
 
-`judge-only-example.js` does this after each run (`keepAfterRun`) and on the next message
-(`answerKeeps`); the middleware puts the question in `preflightLast.keep.message` for your app to show
-as it is, tells the model it was asked, and reads the answer from the next message. Each write is
-recorded under the user and the tool (`judge.recordKeep`). The gate then asks only for what neither the
+`endDelegation` (`judge-only.js`) does this when a delegation ends, in the loop and in the middleware.
+Each write is recorded under the user and the tool (`judge.recordKeep`). The gate then asks only for what neither the
 user's words nor the file settle, or where the two differ, and the record still says which setting
 settled each field. A value a model remembered is not a setting until the user approves it.
 
