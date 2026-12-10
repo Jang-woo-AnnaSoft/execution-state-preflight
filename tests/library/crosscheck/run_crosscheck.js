@@ -71,6 +71,8 @@ function hooksFor(c, unitKey) {
     // An adopter's getCandidateSlots override, as case data. Absent → the library's own reference body.
     ...(has(H, "candidate_slots") ? { getCandidateSlots: () => clone(val(H.candidate_slots)) } : {}),
     classifyWhenCase: () => val(H.c1),
+    // The case authors' data predates completion (spec 3.3): each case is one run, so "once" unless given.
+    classifyCompletion: () => (has(H, "c4") ? val(H.c4) : "once"),
     extractUserActionName: () => (has(H, "c2_claim") ? val(H.c2_claim) : undefined),
     confirmToolNameMatchesIntent: () => val(H.tool_match),
     extractFromInstruction: f => (has(H.extract ?? {}, f) ? val(H.extract[f]) : undefined),

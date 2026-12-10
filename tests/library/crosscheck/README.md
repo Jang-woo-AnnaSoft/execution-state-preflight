@@ -28,7 +28,7 @@ Before comparing, it checks each located claim: the text at the claim's span mus
 These follow the case authors' runner.
 
 - Each transaction case has `esp_base` (`input`, `measured_data`, `hooks`) and named `variants`; a run is `esp_base` composed with one variant (`provider_conditions`, `provider_verdicts`, `provider_verifier`, `measured`, `ask_attempt`).
-- In `hooks`: `c1` is what `classifyWhenCase` returns, `c2_claim` what `extractUserActionName` returns, `tool_match` what `confirmToolNameMatchesIntent` returns, and `extract[field]` what `extractFromInstruction` returns for that field.
+- In `hooks`: `c1` is what `classifyWhenCase` returns, `c4` what `classifyCompletion` returns ("once" when absent: the cases predate it), `c2_claim` what `extractUserActionName` returns, `tool_match` what `confirmToolNameMatchesIntent` returns, and `extract[field]` what `extractFromInstruction` returns for that field.
 - A missing key is `undefined` (no report). `{"__throw__": "message"}` means the hook threw.
 - A provider condition is verified by `provider_verdicts[condition id]` when given. Otherwise, with `provider_verifier: "measured"`, it reads `measured_data[condition.measured_key]` as `{ valid, value }` and reports `measured_data` as the source: `value: true` is `checked`, `false` is `unmet`, no measurement is `unverified`.
 - `hooks.candidate_slots`, when given, is what an adopter's `getCandidateSlots` override returns. Without it the library's own candidate set is used. Cases that need it are listed under `candidate_set_cases`, and their expected results under `candidate_set`. `runner-test.js` checks this wiring with a case written here.
