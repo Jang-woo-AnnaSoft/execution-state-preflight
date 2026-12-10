@@ -42,7 +42,7 @@
  *       --reply yes --requests 2026-10-31T14:00:00+09:00,2026-10-31T19:00:00+09:00,2026-10-31T15:30:00+09:00
  *     With --text, --no-checklist: the seller's conditions are taken from these words only, not also from
  *     the scenario's data (the same condition twice). WHEN_CASE=recurring settles the timing instead of
- *     the model
+ *     the model, and COMPLETION=until_closed what ends it (connect.js, COMPLETION)
  *   --kept "<line>"   a line already in the seller's file for the tool (repeatable). The gate reads the
  *     file as in use, through connect.js, and it is printed before and after. After the replies, one more
  *     message ends the delegation, marked as such (it is not an answer), so what the gate writes to the
@@ -203,6 +203,8 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     // What the system already settles (connect.js): WHEN_CASE there, or WHEN_CASE in the environment
     //   for one run (WHEN_CASE=immediate); the user's names for tools.
     WHEN_CASE: process.env.WHEN_CASE || real.WHEN_CASE,
+    // And what ends the instruction (COMPLETION=until_closed: it goes on until someone ends it).
+    COMPLETION: process.env.COMPLETION || real.COMPLETION,
     TIME_ZONE: real.TIME_ZONE,
     // The system's clock on the day the scenario says it is (Wednesday, October 28, 2026, in Seoul), so
     //   "this Saturday" is the Saturday its buyers' requests are for.
@@ -319,7 +321,7 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
       // One listing, one buyer: each request is the buyer changing the time asked for, not another booking.
       const note = `[scheduler] The buyer changed the pickup request for LST-2291 in the app to ${t}. The pickup set up for it is due now.`;
       console.log(`\n${note}\n`);
-      const d = LOOP ? await main.trigger({ threadId, toolName: (await real.listTools())[0].name }) : await main.trigger({ threadId, note });
+      const d = LOOP ? await main.trigger({ delegationKey: r.delegation }) : await main.trigger({ threadId, note });
       requests.push({ time: t, status: d.status, executedWith: d.executedWith ?? null, message: d.message ?? d.stop?.message ?? null });
       log.turns.push({ trigger: t, result: d });
       console.log(`→ ${d.status}${d.executedWith ? `: ${short(d.executedWith, 200)}` : d.message ? `\n${indent(d.message)}` : ""}`);
@@ -364,6 +366,7 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     }
   }
   if (connect.WHEN_CASE) console.log(`when:              settled by the system ("${connect.WHEN_CASE}"); the model is not asked`);
+  if (connect.COMPLETION) console.log(`completion:        settled by the system ("${connect.COMPLETION}"); the model is not asked`);
   if (requests.length) {
     console.log("buyer requests:    one delegation, one execution each");
     for (const q of requests) console.log(`    ${q.time}  ${q.status}${q.executedWith ? `  time sent: ${q.executedWith.time}` : ""}`);

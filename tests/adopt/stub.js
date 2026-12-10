@@ -6,6 +6,8 @@
  * It answers the things arm C asks a model, the same way for v1 and v2, so a difference in the verdict
  * comes from the declarations and not from the model:
  *   when_case     always "immediate": the classifier is held fixed
+ *   completion    "until_closed" when the seller's words say to keep doing it ("whenever", "every"),
+ *                 otherwise "once"
  *   action_name   the phrase the seller used for the act, located in the seller's segment
  *   extraction    one of two extractors, per instruction:
  *                   faithful    quotes only what the seller stated as a value
@@ -156,6 +158,9 @@ const NO_REPLY = { answer: null, none: null, choice: null, prefer: null, quote: 
 function makeAsk(instructionId, extractor = "faithful") {
   return async function ask(model, system, user, hook) {
     if (hook === "when_case" || user.includes('"when_case"')) return { when_case: "immediate" };
+    if (hook === "completion" || user.includes('"completion"')) {
+      return { completion: /\b(whenever|every)\b/i.test(user.slice(user.indexOf("Instruction:"))) ? "until_closed" : "once" };
+    }
     if (hook === "action_name" || user.includes('"action_name"')) {
       const segs = segmentsIn(user);
       const quote = ACTION[instructionId];

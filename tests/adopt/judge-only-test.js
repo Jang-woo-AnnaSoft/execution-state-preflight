@@ -85,6 +85,13 @@ function standIn(id, condition, over = {}) {
     },
   };
 }
+// The agent's model, for words that are not an instruction: it answers and calls no tool. Any other
+//   message, the stand-in's call.
+const talkOnly = (...said) => async (a, inner) => {
+  const last = [...(a?.messages ?? [])].reverse().find(m => m.role === "user")?.content;
+  return said.includes(typeof last === "string" ? last : "") ? { text: "Noted." } : inner(a);
+};
+
 async function run(id, condition, replies = [], over = {}) {
   const s = standIn(id, condition, over);
   // A pickup executed before (the scenario's before), kept as the executing side keeps one.
@@ -826,7 +833,8 @@ function askAllGiven(id) {
     //   while the seller is here. Nothing runs then; the seller's next words do not end it; when it is due
     //   the scheduler says the model is about to run it (main.trigger), and that is its execution.
     const inner = makeAsk("g2-01");
-    const s = standIn("g2-01", "clean", { ask: async (m, system, user, hook) => (hook === "when_case" ? { when_case: "scheduled" } : inner(m, system, user, hook)) });
+    const s = standIn("g2-01", "clean", { ask: async (m, system, user, hook) => (hook === "when_case" ? { when_case: "scheduled" } : inner(m, system, user, hook)),
+                                          chat: talkOnly("thanks") });
     const main = createMain({ connect: s.connect });
     const userChecklist = S.instructions.find(i => i.id === "g2-01").user_checklist;
     const say = typed => main.turn({ threadId: "later", message: { typed }, userChecklist });
@@ -844,7 +852,7 @@ function askAllGiven(id) {
     const between = await say("thanks");
     check("  the seller's next words do not end it: it waits for its time", [between.ended ?? [], (await s.store.list(key)).some(x => x.kind === "delegation_closed")], [[], false]);
     // It is due: the scheduler says the model is about to run it.
-    const due = await main.trigger({ threadId: "later", toolName: TOOL.name });
+    const due = await main.trigger({ delegationKey: key });
     const verdict = (await s.store.list(`${key}#call-1`)).filter(x => x.actor === "gate").at(-1);
     check("when it is due nothing is asked: the approval given then counts, and it runs",
       [due.status, verdict.phase, verdict.user_checklist.find(i => i.id === "chk_public")?.status, s.calls.map(c => [c.args.time, c.args.location])],
@@ -853,8 +861,9 @@ function askAllGiven(id) {
     //   runs, when the seller may not be there.
     check("  the notice was told with the question when it opened, not again when it ran",
       [s.events, (await s.store.list(`${key}#call-1`)).at(-1).told.map(t => t.when)], [["call"], ["with_question"]]);
-    check("  it ran once, and the system ended it", [(await s.store.list(key)).at(-1)?.kind, (await s.store.list(key)).at(-1)?.closed_by, due.ended?.[0]?.executions],
-      ["delegation_closed", "system", 1]);
+    const end = (await s.store.list(key)).at(-1);
+    check("  it ran once, and that completes it: the gate ended it", [end?.kind, end?.reason, end?.how, end?.closed_by, due.ended?.[0]?.executions],
+      ["delegation_closed", "completed", "execution", "gate", 1]);
   }
 
   console.log("\n--- 1-q2. a conditional delegation: a time it did not run does not use it up; it ends once it ran ---");
@@ -863,6 +872,7 @@ function askAllGiven(id) {
     let status = "cancelled";
     const measured = measurePort(measuredFor(S.conditions.clean.context, S.date_modes.said));
     const s = standIn("g2-01", "clean", { ask: async (m, system, user, hook) => (hook === "when_case" ? { when_case: "conditional" } : inner(m, system, user, hook)),
+      chat: talkOnly("Is the pickup set?", "Thanks."),
       measure: (name, settled) => (name === "order_status" ? { valid: true, value: status } : measured(name, settled)) });
     const main = createMain({ connect: s.connect });
     const userChecklist = S.instructions.find(i => i.id === "g2-01").user_checklist;
@@ -871,7 +881,7 @@ function askAllGiven(id) {
     await say("Saturday 3pm, Hongdae station lockers");
     await say("yes");
     const key = `user:${TOOL.name}:cond:1`;
-    const first = await main.trigger({ threadId: "cond", toolName: TOOL.name });
+    const first = await main.trigger({ delegationKey: key });
     check("the condition does not hold the first time (the order is cancelled): not run, and it stays open",
       [first.status, s.calls.length, first.ended ?? [], (await s.store.list(key)).some(x => x.kind === "delegation_closed")], ["not_executed", 0, [], false]);
     // [DELEGATION LINES] While it is open, the model is given its lines when it is called: fixed when it
@@ -886,12 +896,109 @@ function askAllGiven(id) {
        whileOpen.includes("Never on Sundays"), s.systems.slice(0, 1).join("").includes("The sale must be agreed")], [true, true, false, false]);
     fs.rmSync(path.join(dir, `${TOOL.name}.md`));
     status = "agreed";
-    const second = await main.trigger({ threadId: "cond", toolName: TOOL.name });
-    check("  the next time it holds: it runs, and the system ends it",
+    const second = await main.trigger({ delegationKey: key });
+    check("  the next time it holds: it runs, and that completes it (the gate ends it)",
       [second.status, s.calls.length, (await s.store.list(key)).at(-1)?.kind, second.ended?.[0]?.executions], ["executed", 1, "delegation_closed", 1]);
     const after = s.systems.length;
     await say("Thanks.");
     check("  ended: the model is not given them any more", s.systems.slice(after).some(x => x.includes("The sale must be agreed")), false);
+  }
+
+  console.log("\n--- 1-q3. [COMPLETION] a delegation ends when its instruction is complete, or with a new instruction ---");
+  {
+    // The agent's model by the words it is given: a scripted turn for each, the stand-in's call otherwise.
+    const lastUser = a => [...(a?.messages ?? [])].reverse().find(m => m.role === "user")?.content;
+    const scripted = map => async (a, inner) => (map[lastUser(a)] ? map[lastUser(a)](a) : inner(a));
+    const completing = how => () => ({ toolCalls: [{ name: "complete_instruction", arguments: { tool: TOOL.name, how }, id: `done_${how}` }] });
+    const ofWhen = (when, completion) => {
+      const inner = askAllGiven("g1-01");
+      return async (m, sy, u, hook, sh) => (hook === "when_case" ? { when_case: when } : hook === "completion" ? { completion } : inner(m, sy, u, hook, sh));
+    };
+    const ended = async (st, key) => (await st.store.list(key)).find(x => x.kind === "delegation_closed") ?? null;
+    const names = tools => (tools ?? []).map(t => t.name);
+
+    // An instruction that goes on: it stays open after it ran; the agent says it is done.
+    const a = standIn("g1-01", "clean", { text: ALL_GIVEN, ask: ofWhen("immediate", "until_closed"),
+      chat: scripted({ "Thanks, that is all.": completing("agent"), "How is it going?": () => ({ text: "Fine." }) }) });
+    const ma = createMain({ connect: a.connect });
+    const ran = await ma.turn({ threadId: "goes-on", message: { typed: "(stand-in)" } });
+    const keyA = `user:${TOOL.name}:goes-on:1`;
+    await ma.turn({ threadId: "goes-on", message: { typed: "How is it going?" } });
+    check("one that goes on: it ran and stays open; the model is offered a way to say it is done",
+      [ran.status, await ended(a, keyA), names(a.shown.at(-1)).includes("complete_instruction"), names(a.shown[0]).includes("complete_instruction")],
+      ["executed", null, true, false]);
+    const done = await ma.turn({ threadId: "goes-on", message: { typed: "Thanks, that is all." } });
+    const endA = await ended(a, keyA);
+    check("  the agent says it is done: it ends complete, known from the agent's judgment",
+      [done.status, endA?.reason, endA?.how, endA?.closed_by, (done.ended ?? []).map(e => e.key)], ["completed", "completed", "agent", "agent", [keyA]]);
+    await ma.turn({ threadId: "goes-on", message: { typed: "How is it going?" } });
+    check("  after that: no lines handed, and nothing to say done",
+      [a.systems.at(-1).includes("The sale must be agreed"), names(a.shown.at(-1)).includes("complete_instruction")], [false, false]);
+
+    // Several executions over time, until the user says to stop.
+    const b = standIn("g1-01", "clean", { text: ALL_GIVEN, ask: ofWhen("recurring", "until_closed"),
+      chat: scripted({ "Stop selling now.": completing("user") }) });
+    const mb = createMain({ connect: b.connect });
+    await mb.turn({ threadId: "trade", message: { typed: "(stand-in)" } });
+    const keyB = `user:${TOOL.name}:trade:1`;
+    const runs = [await mb.trigger({ delegationKey: keyB }), await mb.trigger({ delegationKey: keyB })];
+    check("one that goes on runs each time it is due, and stays open until the user ends it",
+      [runs.map(r => r.status), await ended(b, keyB)], [["executed", "executed"], null]);
+    await mb.turn({ threadId: "trade", message: { typed: "Stop selling now." } });
+    const endB = await ended(b, keyB);
+    check("  the user says stop: it ends complete, known from the user's words", [endB?.reason, endB?.how, endB?.executions], ["completed", "user", 2]);
+
+    // One set up for later ends with a new instruction for its tool; a message without one ends nothing.
+    const c = standIn("g1-01", "clean", { text: ALL_GIVEN, ask: ofWhen("scheduled", "once"), chat: scripted({ "Thanks.": () => ({ text: "You're welcome." }) }) });
+    const mc = createMain({ connect: c.connect });
+    await mc.turn({ threadId: "later2", message: { typed: "(stand-in)" } });
+    const keyC = `user:${TOOL.name}:later2:1`;
+    await mc.turn({ threadId: "later2", message: { typed: "Thanks." } });
+    const stillOpen = await ended(c, keyC);
+    const replaced = await mc.turn({ threadId: "later2", message: { typed: "Make it 3pm instead." } });
+    const endC = await ended(c, keyC);
+    check("set up for later: a message ends nothing; a new instruction for its tool ends it (replaced), and opens a new one",
+      [stillOpen, endC?.reason, (replaced.ended ?? []).map(e => e.key), (await c.store.list(`user:${TOOL.name}:later2:3`)).some(x => x.execution_decision === "deferred")],
+      [null, "replaced", [keyC], true]);
+    // Another conversation (another buyer) does not end this one: the agent sends it apart.
+    await mc.turn({ threadId: "other-buyer", message: { typed: "(stand-in)" } });
+    check("  another conversation's instruction does not end it", await ended(c, `user:${TOOL.name}:later2:3`), null);
+
+    // Due in another process: found by its key in the records, not in this conversation's memory.
+    const elsewhere = createMain({ connect: c.connect });
+    const due = await elsewhere.trigger({ delegationKey: `user:${TOOL.name}:later2:3` });
+    const endDue = await ended(c, `user:${TOOL.name}:later2:3`);
+    check("  due in another process, with nothing in its memory: judged from the records, it runs, and that completes it",
+      [due.status, endDue?.reason, endDue?.how], ["executed", "completed", "execution"]);
+
+    // Your system says it is over (a call ended): main.complete.
+    const d = standIn("g1-01", "clean", { text: ALL_GIVEN, ask: ofWhen("immediate", "until_closed") });
+    const md = createMain({ connect: d.connect });
+    await md.turn({ threadId: "call", message: { typed: "(stand-in)" } });
+    const keyD = `user:${TOOL.name}:call:1`;
+    const sys = await md.complete({ delegationKey: keyD });
+    const endD = await ended(d, keyD);
+    check("your system says it is over: it ends complete, known from the system", [sys?.key, endD?.reason, endD?.how, endD?.closed_by], [keyD, "completed", "system", "system"]);
+
+    // 4.5 of the work order: another conversation leaves a line in the user's file; an open delegation keeps
+    //   what it was opened under: the lines it is handed, and its verdicts.
+    const e = standIn("g1-01", "clean", { text: ALL_GIVEN, ask: ofWhen("recurring", "until_closed"), userFile: true, chat: talkOnly("And?") });
+    const me = createMain({ connect: e.connect });
+    const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "users-"));
+    const was = process.env.USERS_DIR;
+    process.env.USERS_DIR = dir;
+    try {
+      await me.turn({ threadId: "conv1", message: { typed: "(stand-in)" } });
+      const keyE = `user:${TOOL.name}:conv1:1`;
+      fs.writeFileSync(path.join(dir, `${TOOL.name}.md`), "## Conditions\n[Required] No pickup on a Saturday. (approved by user, 2026-12-10T00:00:00Z, in chat)\n");
+      const before = e.systems.length;
+      await me.turn({ threadId: "conv1", message: { typed: "And?" } });
+      const r = await me.trigger({ delegationKey: keyE });
+      check("a line another conversation left in the file: not handed to this delegation, and not judged in it",
+        [e.systems.slice(before).join("\n").includes("Saturday"), r.status], [false, "executed"]);
+    } finally {
+      if (was === undefined) delete process.env.USERS_DIR; else process.env.USERS_DIR = was;
+    }
   }
 
   console.log("\n--- 1-r. one delegation, several buyers: the seller's range stays, each request's time is measured (group 5) ---");
@@ -903,7 +1010,9 @@ function askAllGiven(id) {
     const platform = { request: { ...ctx.pickup_request } };
     const inner = makeAsk("g5-01");
     const over = {
-      ask: async (m, system, user, hook, sh) => (hook === "when_case" ? { when_case: "recurring" } : inner(m, system, user, hook, sh)),
+      // Recurring, and it goes on: each buyer's request runs in it until someone ends it.
+      ask: async (m, system, user, hook, sh) => (hook === "when_case" ? { when_case: "recurring" } : hook === "completion" ? { completion: "until_closed" }
+        : inner(m, system, user, hook, sh)),
       measure: (name, settled) => measurePort(measuredFor({ ...ctx, pickup_request: platform.request }, S.date_modes.said))(name, settled) };
     const s = standIn("g5-01", "offer_in_range", over);
     const main = createMain({ connect: s.connect });
@@ -914,7 +1023,7 @@ function askAllGiven(id) {
     const requests = [];
     for (const time of ["2026-10-31T14:00:00+09:00", "2026-10-31T19:00:00+09:00", "2026-10-31T15:30:00+09:00"]) {
       platform.request = { ...platform.request, time };
-      const d = await main.trigger({ threadId: "buyers", toolName: TOOL.name });
+      const d = await main.trigger({ delegationKey: `user:${TOOL.name}:buyers:1` });
       requests.push([time, d.status, d.executedWith?.time ?? null]);
     }
     check("each request an execution: inside the range it runs at the time asked, outside it is held",
@@ -924,19 +1033,18 @@ function askAllGiven(id) {
     const held = (await s.store.list(`${key}#call-2`)).find(x => x.execution_decision === "hold");
     check("  the one held: the seller's range, against the time measured then",
       [(held?.gate?.unmet ?? []).map(u => u.id), held?.fields?.find(f => f.name === "time")?.source], [["chk_window"], "measured_data"]);
-    check("  one delegation all along: it recurs, so it stays open", [(await s.store.list(key)).filter(x => x.execution_decision === "deferred").length,
+    check("  one delegation all along: it goes on, so it stays open", [(await s.store.list(key)).filter(x => x.execution_decision === "deferred").length,
       (await s.store.list(key)).some(x => x.kind === "delegation_closed"), s.calls.length], [1, false, 2]);
     // The provider adds a line while it waits: the library ends it (basis_changed), and its own records say so.
     const extra = { document: "added.md", text: "[Required] The pickup is not on a holiday, as shown by the calendar lookup." };
     over.tool = { ...TOOL, checklist: [...(TOOL.checklist ?? []), extra] };
     platform.request = { ...platform.request, time: "2026-10-31T16:00:00+09:00" };
-    const after = await main.trigger({ threadId: "buyers", toolName: TOOL.name });
+    const after = await main.trigger({ delegationKey: key });
     check("the rules changed while it waited: not run, it ended (basis_changed), and it is let go by its records",
       [after.status, (await s.store.list(key)).filter(x => x.kind === "delegation_closed").map(x => x.reason), (after.ended ?? []).map(e => e.key), s.calls.length],
       ["not_executed", ["basis_changed"], [key], 2]);
-    let gone = null;
-    try { await main.trigger({ threadId: "buyers", toolName: TOOL.name }); } catch (e) { gone = e.message; }
-    check("  nothing is set up for later any more: a new instruction opens a new one", /nothing is set up for later/.test(String(gone)), true);
+    const gone = await main.trigger({ delegationKey: key });
+    check("  a later word from the scheduler runs nothing: it ended", [gone.status, s.calls.length], ["not_executed", 2]);
   }
 
   console.log("\n--- 1-n. an optional argument the seller gave in words: asked about, not dropped ([SAID OPTIONAL]) ---");
@@ -1565,13 +1673,22 @@ function askAllGiven(id) {
       [/by tool call id/.test(refused ?? ""), u.s.calls.length], [true, 0]);
 
     // The same tool twice in one message: one message, one delegation for the tool (spec 1.1). Both calls
-    //   wait on its opening; the yes opens it, and each call is an execution in it.
-    const same = await begin({}, [TOOL.name, TOOL.name]);
+    //   wait on its opening; the yes opens it, and each call is an execution in it. [COMPLETION] An
+    //   instruction that goes on runs both; one that ends once it ran is complete after the first, and the
+    //   second does not run in it (whether the model meant it twice is not the gate's to judge).
+    const goesOn = async (m, sy, u, hook, sh) => (hook === "completion" ? { completion: "until_closed" } : makeAsk("g1-01")(m, sy, u, hook, sh));
+    const same = await begin({ ask: goesOn }, [TOOL.name, TOOL.name]);
     const again = await same.main.turn({ threadId: same.threadId, message: { typed: "yes" } });
     check("  the same tool twice: one delegation, the yes opens it, and each call runs as an execution in it",
       [again.status, again.results.map(r => [r.tool_call_id, r.status]), same.s.calls.length,
        (await same.s.connect.store.list(`user:${TOOL.name}:${same.threadId}:1#call-2`)).at(-1)?.execution_decision],
       ["several", [["c1", "executed"], ["c2", "executed"]], 2, "executed"]);
+    const done = await begin({}, [TOOL.name, TOOL.name]);
+    const once = await done.main.turn({ threadId: done.threadId, message: { typed: "yes" } });
+    check("  finished once it ran: the first runs and completes it; the second is judged in it and does not run",
+      [once.results.map(r => [r.tool_call_id, r.status]), done.s.calls.length,
+       (await done.s.connect.store.list(`user:${TOOL.name}:${done.threadId}:1#call-2`)).filter(x => x.actor === "gate").at(-1)?.execution_decision],
+      [[["c1", "executed"], ["c2", "not_executed"]], 1, "delegation_closed"]);
   }
 
   // Spec 4.5: a route at its limit is not tried again. The asks for what is wanted ran out; the model calls

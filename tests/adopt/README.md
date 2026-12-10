@@ -181,8 +181,13 @@ over-eager one also quotes the seller's limits.
   become `[Verify]`, and changed only on a yes, in words or in a form; that a kept line the user says is
   not something to ask becomes `[Prefer]`; and that a one-use value goes when the delegation that used
   it ends;
-- that this instruction's conditions and `[Prefer]` lines are in the user's file while the delegation
-  is open, for it only, and gone when it ends; and that nothing runs when they cannot be written;
+- that the delegation's labeled lines are handed to the model at every call while it is open, and that
+  nothing is written to the user's file for it: it opens and runs with no file to write to;
+- that a delegation ends when its instruction is complete: when it ran, for one done once it ran; when
+  the agent says it is done, or the user says stop, or the system says it is over, for one that goes on;
+  that a new instruction for its tool ends it, whatever its timing, and a message alone does not; that a
+  run that is due finds it by its key, in another process too; and that a line another conversation
+  leaves in the user's file changes neither its lines nor its verdicts;
 - that `judge.run` does not take values a model made (derived_data): those are judged in a delegation,
   by `judge.execute`;
 - that its first decision equals this folder's in all 35 runs, and that the agent's side reads every
@@ -193,9 +198,11 @@ over-eager one also quotes the seller's limits.
 `middleware-test.js` checks `adopt-example/middleware.js` in LangChain's `createAgent`: the call waits
 on `interrupt()` and is not judged twice when it resumes; it runs with the record's arguments, not the
 model's; when it is not ready it is not run, and the user is told why; a declined or unanswered
-question stays open; the call's result tells the model what the user was asked and answered; this
-request's lines are in the user's file while the tool runs and gone after; and what the user asks to
-keep is written when the delegation ends.
+question stays open; the call's result tells the model what the user was asked and answered; the
+delegation's lines are handed to the model while it is open, and nothing is written to the user's file
+for it; a delegation ends when its instruction is complete (when it ran, or when the model says so), or
+with a new instruction for its tool, and a run that is due finds it by its key; and what the user asks
+to keep is written when the delegation ends.
 `records-test.js` checks `adopt-example/records.js`, the records in a LangGraph `BaseStore`.
 
 [`demo-agent.js`](./demo-agent.js) is the middleware wired whole, as `adopt-example/README.md`

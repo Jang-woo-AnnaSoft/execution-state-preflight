@@ -75,9 +75,10 @@ function setup(id, condition, over = {}) {
   // The first message carries the scenario's context, labelled as the stand-in's input is elsewhere.
   const labelMessage = (m, i) => (i === 0 ? buildUserTurn(ctx, text, date).segments : [{ trust: "user", text: String(m.content) }]);
   // What the agent's model is given at each call (systemMessage): seen inside the gate's middleware.
-  const systems = [];
+  const systems = [], toolsSeen = [];
   const seen = createMiddleware({ name: "SeenByModel", wrapModelCall: async (request, handler) => {
-    systems.push(String(request.systemMessage?.text ?? request.systemMessage?.content ?? request.systemPrompt ?? "")); return handler(request); } });
+    systems.push(String(request.systemMessage?.text ?? request.systemMessage?.content ?? request.systemPrompt ?? ""));
+    toolsSeen.push((request.tools ?? []).map(x => x.name)); return handler(request); } });
   const agent = createAgent({ model, tools: [pickup], checkpointer: new MemorySaver(),
     middleware: [preflightMiddleware({ connect, labelMessage, userChecklist: over.userChecklist ?? ins.user_checklist ?? [] }), seen] });
   const config = { configurable: { thread_id: `m${++thread}` } };
@@ -86,7 +87,7 @@ function setup(id, condition, over = {}) {
   const execKey = n => `${key}#call-${n}`;
   const waiting = async () => (await agent.graph.getState(config)).tasks.flatMap(t => t.interrupts ?? []).map(x => x.value);
   return {
-    agent, config, prompts, calls, events, store, key, execKey, waiting, systems,
+    agent, config, prompts, calls, events, store, key, execKey, waiting, systems, toolsSeen,
     start: () => agent.invoke({ messages: [new HumanMessage("(stand-in)")] }, config),
     resume: value => agent.invoke(new Command({ resume: value }), config),
     say: words => agent.invoke({ messages: [new HumanMessage(words)] }, config),
@@ -288,7 +289,7 @@ const count = (list, hook) => list.filter(h => h === hook).length;
       ["scheduled", "input_required: the tool asked for more input instead of completing", "tool_error: slot taken"]);
   }
 
-  console.log("\n--- [DELEGATION] one message, one delegation; the next message ends it (spec 1.1, 4.4) ---");
+  console.log("\n--- [DELEGATION] one message, one delegation, until it is complete (spec 1.1, 3.3) ---");
   {
     const fs = require("fs"), os = require("os");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "users-"));
@@ -299,6 +300,8 @@ const count = (list, hook) => list.filter(h => h === hook).length;
       const inner = askAllGiven("g1-01");
       const segsOf = (u, until) => JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf(until)));
       const ask = async (m, sys, u, h) => {
+        // [COMPLETION] One that goes on: both calls run in it, and the model says when it is done.
+        if (h === "completion") return { completion: "until_closed" };
         if (h === "user_conditions") {
           const segs = segsOf(u, "\n\nReply as");
           const i = segs.findIndex(x => x.trust === "user" && x.text.includes("Tell me if it is today"));
@@ -310,7 +313,7 @@ const count = (list, hook) => list.filter(h => h === hook).length;
       let atCall = [];
       const twice = [{ name: TOOL.name, args: { item_id: "LST-2291" }, id: "call_1" }];
       const t = setup("g1-01", "clean", { text: `${ALL_GIVEN} Tell me if it is today, always.`, ask,
-        toolCalls: [twice, [{ ...twice[0], id: "call_2" }], [], []],
+        toolCalls: [twice, [{ ...twice[0], id: "call_2" }], [], [{ name: "complete_instruction", args: { tool: TOOL.name, how: "agent" }, id: "done" }], []],
         connect: { keepInUserFile: realConnect.keepInUserFile, removeFromUserFile: realConnect.removeFromUserFile },
         onCall: () => { atCall.push(fileNow()); } });
       let state = await t.start();
@@ -321,9 +324,9 @@ const count = (list, hook) => list.filter(h => h === hook).length;
       check("  the seller's [Notice] from this message is not written to their file while the delegation is open",
         [atCall.length, atCall.every(f => f === "")], [2, true]);
       check("  nothing is asked about keeping it", [state.preflightLast?.keep ?? null, /whether to keep/.test(String(t.toolResult(state)?.content))], [null, false]);
-      state = await t.say("thanks");
+      state = await t.say("thanks, that is all");
       const file = fileNow();
-      check("the next message ends the delegation: \"always\" is written as said, and nothing else",
+      check("the model says it is done: the delegation ends, and \"always\" is written as said, and nothing else",
         [/\(for /.test(file), file.includes("[Notice] Tell me if it is today (approved by user,"),
          (await t.store.list(t.key)).at(-1)?.kind, state.preflightLast?.ended?.[0]?.executions],
         [false, true, "delegation_closed", 2]);
@@ -361,7 +364,9 @@ const count = (list, hook) => list.filter(h => h === hook).length;
       /values recorded for it.*the system's own data/is.test(String(t.toolResult(state)?.content ?? "")) || String(t.toolResult(state)?.content ?? "").indexOf("Note:") < 0, true);
     check("when it is due: the model's call runs as its execution, with what was settled when it opened",
       [t.calls.length, t.calls[0]?.time, (await t.decisions(1)).slice(-2)], [1, SAT_2PM, ["execute", "executed"]]);
-    check("  it ran once, and the system ended it", [(await t.store.list(t.key)).at(-1)?.closed_by, state.preflightDelegations?.[TOOL.name] ?? null], ["system", null]);
+    const end = (await t.store.list(t.key)).at(-1);
+    check("  it ran once, and that completes it: the gate ended it", [end?.reason, end?.how, end?.closed_by, state.preflightDelegations?.[TOOL.name]?.ended],
+      ["completed", "execution", "gate", true]);
   }
 
   console.log("\n--- [DELEGATION] conditional: a time it did not run does not use it up; it ends once it ran ---");
@@ -382,8 +387,8 @@ const count = (list, hook) => list.filter(h => h === hook).length;
       [t.calls.length, Boolean(state.preflightDelegations?.[TOOL.name]), (await t.store.list(t.key)).some(x => x.kind === "delegation_closed")], [0, true, false]);
     status = "agreed";
     state = await due();
-    check("  the next time it holds: it runs, and the system ends it",
-      [t.calls.length, state.preflightDelegations?.[TOOL.name] ?? null, (await t.store.list(t.key)).at(-1)?.closed_by], [1, null, "system"]);
+    check("  the next time it holds: it runs, and that completes it (the gate ends it)",
+      [t.calls.length, state.preflightDelegations?.[TOOL.name]?.ended, (await t.store.list(t.key)).at(-1)?.closed_by], [1, true, "gate"]);
     // [DELEGATION LINES] While it is open, the model is given its lines at every call: fixed when it opened,
     //   the provider's [Required], [Verify] and [Notice]. Before it opened, and once it ended, not.
     const LINE = "[Required] The sale must be agreed, as shown by the order status.";
@@ -415,8 +420,49 @@ const count = (list, hook) => list.filter(h => h === hook).length;
     state = await due();
     const thread = t.config.configurable.thread_id;
     check("  the next run lets it go, by its records: nothing is opened from the scheduler's note, nothing runs",
-      [state.preflightDelegations?.[TOOL.name] ?? null, t.calls.length, (await t.store.list(`user:${TOOL.name}:${thread}:4`)).length,
-       /set up for later is open/.test(String(t.toolResult(state)?.content))], [null, 0, 0, true]);
+      [state.preflightDelegations?.[TOOL.name]?.ended, t.calls.length, (await t.store.list(`user:${TOOL.name}:${thread}:4`)).length,
+       /set up for later is open/.test(String(t.toolResult(state)?.content))], [true, 0, 0, true]);
+  }
+
+  console.log("\n--- [COMPLETION] a delegation ends when its instruction is complete, or with a new instruction ---");
+  {
+    const goesOn = (when, completion) => {
+      const inner = askAllGiven("g1-01");
+      return async (m, sys, u, h, sh) => (h === "when_case" ? { when_case: when } : h === "completion" ? { completion } : inner(m, sys, u, h, sh));
+    };
+    const t = setup("g1-01", "clean", { text: ALL_GIVEN, ask: goesOn("immediate", "until_closed"),
+      toolCalls: [[{ name: TOOL.name, args: {}, id: "call_1" }], [], [], [{ name: "complete_instruction", args: { tool: TOOL.name, how: "user" }, id: "stop" }], [], [], []] });
+    await t.start();
+    await t.say("How is it going?");
+    const offered = t.toolsSeen.map(n => n.includes("complete_instruction"));
+    check("one that goes on: it ran and stays open; the model is offered a way to say it is done only while it is open",
+      [t.calls.length, (await t.store.list(t.key)).some(x => x.kind === "delegation_closed"), offered[0], offered.at(-1)], [1, false, false, true]);
+    let state = await t.say("Stop now.");
+    const end = (await t.store.list(t.key)).find(x => x.kind === "delegation_closed");
+    check("  the user says stop, and the model says so: it ends complete, known from the user's words",
+      [end?.reason, end?.how, end?.closed_by, state.preflightDelegations?.[TOOL.name]?.ended, state.preflightLast?.ended?.[0]?.key], ["completed", "user", "user", true, t.key]);
+    const before = t.toolsSeen.length;
+    await t.say("Anything else?");
+    check("  after that: no lines handed, and nothing to say done",
+      [t.systems.at(-1).includes("The sale must be agreed"), t.toolsSeen.slice(before).some(n => n.includes("complete_instruction"))], [false, false]);
+
+    // Set up for later: a message ends nothing; a new instruction for its tool ends it, and opens a new one.
+    const u = setup("g1-01", "clean", { text: ALL_GIVEN, ask: goesOn("scheduled", "once"),
+      toolCalls: [[{ name: TOOL.name, args: {}, id: "call_1" }], [], [], [{ name: TOOL.name, args: {}, id: "call_new" }], [], [{ name: TOOL.name, args: {}, id: "due" }], []] });
+    await u.start();
+    await u.say("thanks");
+    const quiet = (await u.store.list(u.key)).some(x => x.kind === "delegation_closed");
+    state = await u.say("Make it 3pm instead.");
+    const thread = u.config.configurable.thread_id;
+    check("set up for later: a message ends nothing; a new instruction for its tool ends it (replaced), and opens a new one",
+      [quiet, (await u.store.list(u.key)).find(x => x.kind === "delegation_closed")?.reason, state.preflightDelegations?.[TOOL.name]?.key],
+      [false, "replaced", `user:${TOOL.name}:${thread}:3`]);
+    // Due in another conversation's run (another process): found by its key in the records.
+    const due = await u.agent.invoke({ messages: [middleware.humanMessage([{ trust: "system", origin: "scheduler", text: "A pickup set up earlier is due now." }])] },
+      { configurable: { thread_id: `elsewhere-${thread}` }, context: { trigger: true, delegationKey: `user:${TOOL.name}:${thread}:3` } });
+    const endDue = (await u.store.list(`user:${TOOL.name}:${thread}:3`)).find(x => x.kind === "delegation_closed");
+    check("  due in a run with nothing in its state: judged from the records, it runs, and that completes it",
+      [u.calls.length, endDue?.reason, endDue?.how, due.preflightLast?.status], [1, "completed", "execution", "executed"]);
   }
 
   console.log("\n--- [ANSWER SHAPES] ---");
