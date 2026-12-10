@@ -32,11 +32,11 @@
  * The agent needs a checkpointer: interrupt() does not run without one.
  */
 
-const { createMiddleware, ToolMessage, HumanMessage, AIMessage, tool } = require("langchain");
+const { createMiddleware, ToolMessage, HumanMessage, AIMessage, SystemMessage, tool } = require("langchain");
 const { interrupt, Command } = require("@langchain/langgraph");
 const { withLangGraph } = require("@langchain/langgraph/zod");
 const { z } = require("zod");
-const { createJudge, writeQuestion, writeStop, answerSchema, afterCall, messagesFor, toolsForModel, beforeRun, endDelegation, stopFacts, stopText } = require("./judge-only");
+const { createJudge, writeQuestion, writeStop, answerSchema, afterCall, messagesFor, toolsForModel, endDelegation, stopFacts, stopText, linesText } = require("./judge-only");
 const { whyNotReady, systemPrompt } = require("./judge-only-example");   // the executing side's own reading of the record
 const defaultConnect = require("./connect");
 
@@ -204,6 +204,17 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       return { preflightDelegations: Object.fromEntries(open.map(([tool]) => [tool, null])),
                preflightLast: { ...(state.preflightLast ?? {}), ended } };
     },
+    // [DELEGATION LINES] While a delegation is open, the model is given its lines at every call, in the system
+    //   message: from the record that opened it (judge.lines), not from the user's file. Once it ended, not.
+    wrapModelCall: async (request, handler) => {
+      const open = [];
+      for (const [tool, d] of Object.entries(request.state?.preflightDelegations ?? {})) {
+        if (d?.key) open.push({ tool, lines: await judge.lines(d.key) });
+      }
+      const text = linesText(open);
+      if (!text) return handler(request);
+      return handler({ ...request, systemMessage: request.systemMessage ? request.systemMessage.concat(`\n\n${text}`) : new SystemMessage(text) });
+    },
     wrapToolCall: async (request, handler) => {
       const { toolCall } = request;
       if (!gated(toolCall.name)) return handler(request);
@@ -305,11 +316,6 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
           }
           await connect.notify(notice.toShow.map(d => d.description));
           told.push(...notice.toShow.map(d => ({ id: d.id, description: d.description, when: "delegation_opened" })));
-        }
-        const forRun = await beforeRun({ judge, connect, userId }, { record: opening });
-        if (!forRun.ok) {
-          await endDelegation({ judge, connect, userId }, { delegationKey: r.key, reason: "system_stop" });
-          return notRun(opening, forRun.why, { stop: { message: "Your conditions could not be kept for this, so nothing was done.", facts: null }, extra: { told } });
         }
         delegation = { key: r.key, turn, n: 0, told, when: opening.fixed?.c1_when_case ?? "immediate" };
       }

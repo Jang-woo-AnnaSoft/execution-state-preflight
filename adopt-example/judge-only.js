@@ -849,27 +849,8 @@ async function writeResult({ ask, model = "model", runId = "result", measure, re
   return written;
 }
 
-// [KEEP] When a delegation opens: the user's conditions and [Prefer] lines from this instruction (the
-//   opening's keep.this_run), written to their file for the tool with (for <delegation key>), so the model
-//   making values in the delegation reads them before it works (spec 3.3, 5.2). → { ok, lines }. Not ok:
-//   they could not be written, and nothing runs: the delegation would work without the user's conditions.
-async function beforeRun({ judge, connect, userId = "user" }, { record }) {
-  const lines = Array.isArray(record?.keep?.this_run) ? record.keep.this_run : [];
-  if (lines.length === 0) return { ok: true, lines };
-  if (typeof connect.writeRunLines !== "function") return { ok: false, lines, why: "no place to write the user's conditions for this run" };
-  try {
-    const ok = await connect.writeRunLines(userId, record.tool_call?.name, record.action_key, lines);
-    if (!ok) return { ok: false, lines, why: "the user's conditions for this run could not be written" };
-  } catch (e) {
-    return { ok: false, lines, why: `the user's conditions for this run could not be written: ${e?.message ?? e}` };
-  }
-  await judge.recordKeep(record, { written_for_run: lines.map(l => l.line) });
-  return { ok: true, lines };
-}
-
 // [KEEP] When a delegation ends (spec 6.4, 7.2): the end is recorded, and the user's file for the tool is
-//   brought up to date. The lines written for the delegation are taken out; a one-use value it used is
-//   taken out; what the user's words asked to keep is written, and what they took back is removed. The
+//   brought up to date. A one-use value it used is taken out; what the user's words asked to keep is written, and what they took back is removed. The
 //   user's words are the consent: nothing is asked. → { closed, written }
 //   reason: "replaced" (a new instruction), "user_end", "system_stop" or "model_closed". The library ends it
 //   itself with "basis_changed" when the provider's lines or the schema change under it.
@@ -880,9 +861,6 @@ async function endDelegation({ judge, connect, userId = "user" }, { delegationKe
   const written = [];
   if (!opening) return { closed, written };
   const toolId = opening.tool_call?.name;
-  if (typeof connect.removeRunLines === "function" && await connect.removeRunLines(userId, toolId, delegationKey)) {
-    written.push({ removed: `the lines for ${delegationKey}` });
-  }
   if (typeof connect.removeFromUserFile === "function") {
     for (const f of opening.fields ?? []) {
       if (f?.source !== "pre_set_data" || f.pre_set?.one_use !== true) continue;
@@ -1014,8 +992,10 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
       message: typeof st.gate?.user_message === "string" ? st.gate.user_message : null,
       options: st.gate?.branch_options ?? null,
       notices: (st.gate?.disclosures ?? []).map(d => d.description),
-      // Opening a delegation: whether it opened. Whether anything runs is read from the records.
-      ...(delegation ? { opened: st.execution_decision === "deferred" } : {}),
+      // Opening a delegation: whether it opened, and the lines to hand the model making values in it.
+      //   Whether anything runs is read from the records.
+      ...(delegation ? { opened: st.execution_decision === "deferred",
+                         lines: st.execution_decision === "deferred" ? st.delegation_lines ?? null : null } : {}),
       reason: st.reason,
     };
   }
@@ -1035,6 +1015,12 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
              questions: asking ? (record.gate?.questions ?? []) : [], block: asking ? (record.gate?.question_block ?? []) : [],
              reason: record.reason };
   }
+  // [DELEGATION LINES] The lines of an open delegation, for the model making values in it (spec 4.2.1, 5.2):
+  //   from the record that opened it, by its key. null when it is not open, or its basis changed.
+  async function lines(delegationKey) {
+    const preflight = createPreflight({ hooks: createHooks({ ask, model, runId: `${runId}-lines`, measure, readToolDefinition, measurements }), storage });
+    return preflight.delegationLines(delegationKey);
+  }
   // The end of a delegation, recorded (spec 6.4). The user's file is brought up to date by endDelegation.
   async function close({ delegationKey, reason }) {
     const preflight = createPreflight({ hooks: createHooks({ ask, model, runId: `${runId}-close`, measure, readToolDefinition, measurements }), storage });
@@ -1047,15 +1033,31 @@ function createJudge({ ask, measure, readToolDefinition, measurements = [], stor
   // The notices on a verdict the user has not been shown yet: show them before the call ([NOTICE]).
   const notices = record => noticesFor(storage, record);
 
-  // [KEEP] What was written to the user's file (beforeRun, endDelegation), recorded here, under the user and
+  // [KEEP] What was written to the user's file (endDelegation), recorded here, under the user and
   //   the tool, with the user's words for each.
   const recordKeep = (record, entry) => storage.persist(`__keep__:${userId}:${record?.tool_call?.name ?? ""}`,
     { actor: "keeper", action_key: record?.action_key ?? null, tool: record?.tool_call?.name ?? null, ...entry, timestamp: new Date().toISOString() });
 
-  return { run, open, execute, close, recordResult, notices, recordKeep, toolsForModel, storage };
+  return { run, open, execute, close, lines, recordResult, notices, recordKeep, toolsForModel, storage };
+}
+
+// [DELEGATION LINES] The lines of the delegations open now, as the model making values in them is given
+//   them, at every call: facts, the lines as they were when each opened. The gate still checks each call.
+function linesText(open) {
+  const parts = [];
+  for (const { tool, lines } of open ?? []) {
+    if (!lines || (!lines.provider?.length && !lines.user?.length)) continue;
+    parts.push([
+      `While you call ${tool} for what the user set up, these lines hold. They were fixed when it was set up; ` +
+      "the system checks each call against them.",
+      ...(lines.provider?.length ? ["The provider's lines:", ...lines.provider.map(l => `[${l.label}] ${l.text}`)] : []),
+      ...(lines.user?.length ? ["The user's lines:", ...lines.user.map(l => `[${l.label}] ${l.text}`)] : []),
+    ].join("\n"));
+  }
+  return parts.join("\n\n");
 }
 
 module.exports = {
-  createJudge, judgeRound, writeResult, noticesFor, beforeRun, endDelegation, writeQuestion, stopText, writeStop, stopFacts, toolsForModel, messagesFor, afterCall, createHooks, createStorage, checkAgainst, segmentsOf, FORM_KINDS, WHEN_CASES,
+  createJudge, judgeRound, writeResult, noticesFor, endDelegation, linesText, writeQuestion, stopText, writeStop, stopFacts, toolsForModel, messagesFor, afterCall, createHooks, createStorage, checkAgainst, segmentsOf, FORM_KINDS, WHEN_CASES,
   createPreflight, labelledLines, readTranslatedForms, renderValue, answerSchema, formSegments, SHAPES, extractionShape, openForm,
 };

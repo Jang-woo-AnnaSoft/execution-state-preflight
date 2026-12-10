@@ -57,7 +57,7 @@
 const fs = require("fs");
 const path = require("path");
 const { randomUUID } = require("crypto");
-const { beforeRun, endDelegation, createJudge, writeQuestion, writeStop, stopText, stopFacts, messagesFor, afterCall } = require("./judge-only");
+const { endDelegation, createJudge, writeQuestion, writeStop, stopText, stopFacts, messagesFor, afterCall, linesText } = require("./judge-only");
 const defaultConnect = require("./connect");
 
 function systemPrompt(file = "principles-gated.md") {
@@ -196,8 +196,6 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
         await connect.notify(notice.toShow.map(d => d.description));
         told.push(...notice.toShow.map(d => ({ id: d.id, description: d.description, when: "delegation_opened" })));
       }
-      const forRun = await beforeRun({ judge, connect, userId }, { record: opening });
-      if (!forRun.ok) return stopOpening(forRun.why, "Your conditions could not be kept for this, so nothing was done.");
       delegation = st.open[toolCall.name] = { key: r.key, n: 0, told, when: opening.fixed?.c1_when_case ?? "immediate" };
     }
     // 10. Set up for later: nothing runs until it is due (main.trigger).
@@ -318,7 +316,12 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
       conversation.push(...connect.labelInput(message));                                        // 1
       const listed = await connect.listTools();
       const tools = judge.toolsForModel(listed);                                              // 6
-      const out = await connect.chat({ system, messages: messagesFor(conversation), tools });
+      // [DELEGATION LINES] The lines of the delegations open in this conversation, with the system prompt,
+      //   at every call: from the records that opened them.
+      const open = [];
+      for (const [tool, d] of Object.entries(stateOf(threadId).open)) open.push({ tool, lines: await judge.lines(d.key) });
+      const held = linesText(open);
+      const out = await connect.chat({ system: held ? `${system}\n\n${held}` : system, messages: messagesFor(conversation), tools });
       // Every call the model made, in order. A call without an id is given one, once: the verdict is tied
       //   to the call by it (tool_call.id in the record), and it stays with the call while it waits.
       const calls = (Array.isArray(out?.toolCalls) ? out.toolCalls : out?.toolCall ? [out.toolCall] : [])

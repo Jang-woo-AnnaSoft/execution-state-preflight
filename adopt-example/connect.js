@@ -325,9 +325,8 @@ const APPROVED = /\s*\(approved by ([^,()]+),\s*([^,()]+),\s*in ([^()]+)\)\s*$/;
 // A value kept for one use only ends with (one-use): the delegation that took it uses it up, and it is taken
 //   out when that delegation ends.
 const ONE_USE = /\s*\(one-use\)\s*$/;
-// A condition written for one delegation only ends with (for <its delegation key>): written before anything
-//   runs in it, so a tool's own model can read it, and taken out when it ends. The gate does not read these:
-//   it reads this instruction's conditions from the instruction itself.
+// A line ending in (for <a delegation key>) was written by an earlier version for one delegation only. It
+//   is not a line the user keeps, and it is not read. A delegation's lines are in the record that opened it.
 const FOR_RUN = /\s*\(for ([^()]+)\)\s*$/;
 const userFileOf = (userId, toolId) => (typeof toolId === "string" && /^[A-Za-z0-9_.-]+$/.test(toolId) && !/^\.+$/.test(toolId)
   ? path.join(usersDirOf(userId), `${toolId}.md`) : null);
@@ -444,42 +443,6 @@ async function readUserChecklist(userId, toolId) {
   }));
 }
 
-// ── writeRunLines, removeRunLines, readForRun: the lines of one delegation ─────────────────────
-// Before anything runs in a delegation, the user's conditions and [Prefer] lines from the instruction (the
-//   opening record's keep.this_run) are written with (for <delegation key>), so a tool's own model can read
-//   them before it works (spec 3.3); when the delegation ends they are taken out. readForRun is what such a
-//   tool reads: the user's standing lines and the lines for its own delegation, never another's. How the
-//   tool learns its delegation key is yours.
-async function writeRunLines(userId, toolId, actionKey, lines) {
-  if (!userFileOf(userId, toolId) || typeof actionKey !== "string" || /[()]/.test(actionKey)) return false;
-  for (const l of lines ?? []) {
-    if (typeof l?.line !== "string") continue;
-    editUserFile(userId, toolId, "conditions", (rows, h, end) => {
-      const full = `${l.line} (for ${actionKey})`;
-      if (rows.some((r, i) => i > h && i < end && r.trim() === full)) return false;
-      let last = h;
-      for (let i = h + 1; i < end; i++) if (rows[i].trim() !== "") last = i;
-      rows.splice(last + 1, 0, full);
-      return true;
-    });
-  }
-  return true;
-}
-async function removeRunLines(userId, toolId, actionKey) {
-  return editUserFile(userId, toolId, "conditions", (rows, h, end) => {
-    const before = rows.length;
-    for (let i = end - 1; i > h; i--) {
-      const m = rows[i].trim().match(FOR_RUN);
-      if (m && m[1].trim() === actionKey) rows.splice(i, 1);
-    }
-    return rows.length !== before;
-  });
-}
-async function readForRun(userId, toolId, actionKey) {
-  return readUserFile(userId, toolId).conditions.filter(c => !c.for || c.for === actionKey)
-    .map(c => ({ label: c.label, text: c.text, ...(c.for ? { for: c.for } : {}) }));
-}
-
 // ── WHEN_CASE, readActionNames: what your system already settles (spec 1.2, 4.1.1) ─────────────
 // WHEN_CASE: "immediate" if your product only runs what is asked now; the gate then does not ask the
 //   model when to run. Left null, the model reads it. A run your scheduler starts says so per run instead.
@@ -513,7 +476,7 @@ const checkpointer = new MemorySaver();
 
 // chatModel: the agent's model itself, for LangChain's createAgent (middleware.js); chat is the same model,
 //   called one turn at a time (judge-only-example.js).
-module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, readChecklist, withChecklist, measure, labelInput, notify, callTool, store, steps, readUserFile, readPreSet, readUserChecklist, readActionNames, keepInUserFile, removeFromUserFile, writeRunLines, removeRunLines, readForRun, WHEN_CASE, TIME_ZONE, now, checkpointer,
+module.exports = { ask, say, chat, chatModel: model, listTools, readToolDefinition, readChecklist, withChecklist, measure, labelInput, notify, callTool, store, steps, readUserFile, readPreSet, readUserChecklist, readActionNames, keepInUserFile, removeFromUserFile, WHEN_CASE, TIME_ZONE, now, checkpointer,
                    MEASUREMENTS, TOOLS, MODEL_NAME, readToolFile, askWith, structuredMethod, modelOptions };
 // With the MCP connection above uncommented:
 //   listTools: mcpListTools, readToolDefinition: mcpReadToolDefinition, callTool: mcpCallTool

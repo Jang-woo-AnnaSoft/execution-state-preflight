@@ -367,11 +367,9 @@ written when the delegation ends:
   line's place (`connect.keepInUserFile` with `replaces`).
 - **One-use.** A value line ending in `(one-use)` is used up by the delegation that took it: taken out
   when that delegation ends.
-- **The delegation's lines.** Before anything runs in a delegation, the user's conditions and `[Prefer]`
-  lines from this instruction are written with `(for <delegation key>)`, so a tool with its own model can
-  read them before it works (`connect.readForRun`: the standing lines and its own delegation's, never
-  another's). Not written, nothing runs. They are taken out when the delegation ends; the gate never
-  reads them. How the tool learns its delegation key is yours.
+- **The delegation's lines.** The gate hands the delegation's labeled lines to the model making values
+  in it, at every call while it is open (`judge.lines`), from the record that opened it. Nothing is
+  written to the user's file for a delegation.
 
 `judge-only-example.js` does this after each run (`keepAfterRun`) and on the next message
 (`answerKeeps`); the middleware puts the question in `preflightLast.keep.message` for your app to show
