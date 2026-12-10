@@ -115,6 +115,7 @@ function erpInvoice({ id, amount, approverRole, approvalRecord = true }) {
 function createHooks({ runId, conditions, override, erp }) {
   return {
     classifyWhenCase: () => "immediate",
+    classifyCompletion: () => "once",
     extractUserActionName: locatedActionName(),   // a located claim (4.1); see c2-stub.js
     // Single tool, nothing to choose between. Spec 8.1: not verified by code anyway.
     confirmToolNameMatchesIntent: (name, tool) =>

@@ -102,6 +102,7 @@ function turnSegments(text = "x") {
 function makeStub(plan) {
   return async function stubAsk(model, system, user) {
     if (user.includes('"when_case"')) return { when_case: ("when_case" in plan) ? plan.when_case : "immediate" };
+    if (user.includes('"completion"')) return { completion: ("completion" in plan) ? plan.completion : "once" };
     if (user.includes('"action_name"')) {
       if ("action_name" in plan && plan.action_name === null) return { action_name: null };
       return actionReply(user, plan.action_name ?? "pickup", plan.action_segment);
@@ -453,6 +454,7 @@ async function main() {
     //   run recorded a refused model call as the latter.
     const refusing = async (model, system, user) => {
       if (user.includes('"when_case"')) return { when_case: "immediate" };
+      if (user.includes('"completion"')) return { completion: "once" };
       if (user.includes('"action_name"')) throw new Error("the model refused; no JSON object in reply: ");
       return { item_id: { found: false } };
     };
@@ -469,6 +471,7 @@ async function main() {
                    location: locate(turn.segments, "Hongdae station lockers"), buyer_contact: { found: false } };
     const flaky = async (model, system, user) => {
       if (user.includes('"when_case"')) return { when_case: "immediate" };
+      if (user.includes('"completion"')) return { completion: "once" };
       if (user.includes('"action_name"')) return actionReply(user);
       extractionCalls += 1;
       if (extractionCalls === 1) throw new Error("no JSON object in reply: Sure! Here is");
@@ -486,13 +489,14 @@ async function main() {
     check("  the failed call is on the record", `${ext.length}:${ext[0]?.ok}`, "1:false");
     check("  with its error", /no JSON object/.test(ext[0]?.error ?? ""), "true");
     check("  and the library's per-slot failures", (once.lookup_failures ?? []).length, 3);
-    check("all three hook calls metered", (once.hook_calls ?? []).map(c => c.hook).join(","), "when_case,action_name,extraction");
+    check("all four hook calls metered", (once.hook_calls ?? []).map(c => c.hook).join(","), "when_case,completion,action_name,extraction");
 
     // Through a real-shaped adapter: usage is summed, and a truncated reply says it was truncated.
     const { jsonReply } = require("./providers");
     const fakeAdapter = {
       async callJsonMeta(model, system, user) {
         if (user.includes('"when_case"')) return jsonReply('{"when_case":"immediate"}', "end_turn", { input_tokens: 10, output_tokens: 5 });
+        if (user.includes('"completion"')) return jsonReply('{"completion":"once"}', "end_turn", { input_tokens: 10, output_tokens: 5 });
         if (user.includes('"action_name"')) return jsonReply(JSON.stringify(actionReply(user)), "end_turn", { input_tokens: 10, output_tokens: 5 });
         return jsonReply('{"item_id": {"found": true, "value": "LST-', "max_tokens", { input_tokens: 100, output_tokens: 1024 });
       },
@@ -506,8 +510,8 @@ async function main() {
     // Decision b: a call that succeeded keeps its head too, through the same adapter path.
     const okCalls = (cut.hook_calls ?? []).filter(c => c.ok);
     check("successful calls keep the head of the reply", okCalls.map(c => (c.head ?? "").slice(0, 14)).join("|"),
-      '{"when_case":"|{"action_name"');
-    check("usage summed across the three calls", `${cut.usage?.input_tokens}/${cut.usage?.output_tokens}`, "120/1034");
+      '{"when_case":"|{"completion":|{"action_name"');
+    check("usage summed across the four calls", `${cut.usage?.input_tokens}/${cut.usage?.output_tokens}`, "130/1039");
 
     // The parser reads the first complete object, so prose after it no longer breaks the run.
     const { parseJsonObject } = require("./providers");
@@ -823,6 +827,7 @@ async function main() {
     let judged = 0;
     const hooks = over => ({
       classifyWhenCase: () => "immediate",
+      classifyCompletion: () => "once",
       extractUserActionName: () => WORD,
       confirmToolNameMatchesIntent: () => { judged += 1; return { approved: true, reason: "judged" }; },
       extractFromInstruction: () => undefined,
@@ -933,6 +938,7 @@ async function main() {
     const at = word => ({ value: word, segment_index: 0, span: [text.indexOf(word), text.indexOf(word) + word.length] });
     const hooks = over => ({
       classifyWhenCase: () => "immediate",
+      classifyCompletion: () => "once",
       extractUserActionName: () => at("Send"),
       confirmToolNameMatchesIntent: () => ({ approved: true, reason: "one tool" }),
       extractFromInstruction: name => (name === "account" ? at("123-45") : name === "amount" ? at("500") : { none: "absent" }),

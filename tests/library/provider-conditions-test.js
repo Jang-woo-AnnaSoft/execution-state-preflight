@@ -71,6 +71,7 @@ const MEASURED = { amount: 4200, recipient: "ACCT-77" };
 function createHooks({ runId, conditions, conditionsThrow, measured }) {
   const hooks = {
     classifyWhenCase: () => "immediate",
+    classifyCompletion: () => "once",
     extractUserActionName: locatedActionName(),   // a located claim (4.1); see c2-stub.js
     confirmToolNameMatchesIntent: (name, tool) =>
       ({ approved: true, reason: `single-tool test: '${name}' for '${tool?.name}'` }),

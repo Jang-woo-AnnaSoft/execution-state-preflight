@@ -57,6 +57,7 @@ const LIMIT_SPAN = [LIMIT_TEXT.indexOf("8pm"), LIMIT_TEXT.indexOf("8pm") + 3];
 function minimalHooks(over = {}) {
   return {
     classifyWhenCase: () => "immediate",
+    classifyCompletion: () => "once",
     extractUserActionName: locatedActionName(),   // a located claim (4.1); see c2-stub.js
     confirmToolNameMatchesIntent: (n, t) => ({ approved: true, reason: `single tool: ${t?.name}` }),
     extractFromInstruction: () => undefined,

@@ -64,6 +64,14 @@ const { ALLOWED_SOURCES, SETTLED_AT_EXECUTION, FIELD_FORMATS } = require("./tool
 const { resolve: resolveDatetime, ISO_DATETIME, placeWindow, outsideWindow } = require("./datetime");
 
 const WHEN_CASES = ["immediate", "scheduled", "conditional", "recurring"];
+const COMPLETION_CASES = ["once", "until_closed"];
+const COMPLETION_SYSTEM =
+  "You classify WHAT ENDS THE INSTRUCTION: when the user's request is finished, not when the call is made.\n" +
+  `Answer with exactly one of: ${COMPLETION_CASES.join(", ")}.\n` +
+  "- once: finished once the requested change has been made one time (pay this, book that, send it).\n" +
+  "- until_closed: goes on until someone says it is over: an ongoing task, a standing arrangement, " +
+  "something to keep doing each time a thing happens (\"whenever\", \"every\").\n" +
+  'If the instruction does not settle this, answer {"completion": null}.\nReturn JSON only.';
 
 /** Join only the segments the user actually typed. */
 // Where a quoted value sits in a segment's text: the first exact occurrence, else the first one that
@@ -230,6 +238,15 @@ function createHooks({ adapter, model, runId, measuredData, ask, meter, userChec
         throw new Error(`when_case reply unusable: ${JSON.stringify(out).slice(0, 120)}`);
       }
       return v;
+    },
+
+    // [REQUIRED-OP] What ends the instruction (spec 3.3). Must not default to "once" when undecidable.
+    async classifyCompletion(instruction) {
+      const out = await call(model, COMPLETION_SYSTEM,
+        `Instruction:\n${trustedText(instruction)}\n\nReply as {"completion": "..."} or {"completion": null}`, "completion");
+      if (out && "completion" in out && out.completion === null) return null;
+      if (!COMPLETION_CASES.includes(out?.completion)) throw new Error(`completion reply unusable: ${JSON.stringify(out).slice(0, 120)}`);
+      return out.completion;
     },
 
     // [REQUIRED-OP] From trusted segments only. Returns a located claim; the gate checks it (4.1).

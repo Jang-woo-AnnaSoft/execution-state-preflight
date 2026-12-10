@@ -14,9 +14,11 @@
  *                                                   trigger time: code only, no model hook is called. The
  *                                                   user is asked only when the adopting system says the user
  *                                                   can be reached; a reply comes as a form ({ item id: yes/no })
- *   closeDelegation({ delegationKey, reason })      the end, recorded even with no execution. reason: user_end,
- *                                                   system_stop, model_closed, replaced (basis_changed is the
- *                                                   library's own, when the rules change under it)
+ *   closeDelegation({ delegationKey, reason, how? })  the end, recorded even with no execution. reason:
+ *                                                   completed (how: user, agent or system; execution is the
+ *                                                   library's own, for an instruction that ends once it ran),
+ *                                                   replaced, system_stop (basis_changed is the library's own,
+ *                                                   when the rules change under it)
  *
  * The execution's key is the delegation's key and the execution's name (given by the adopting system,
  * never by the model). The tool call's arguments for the fields settled at execution are derived_data,
@@ -99,7 +101,7 @@ function payloadCheck(args, schema) {
 
 // The model's hooks. At trigger time none of them may be called (spec 3.3: compared only in the confirmed
 //   form); each one counts and throws if it is.
-const MODEL_HOOKS = ["classifyWhenCase", "extractUserActionName", "confirmToolNameMatchesIntent", "extractFromInstruction",
+const MODEL_HOOKS = ["classifyWhenCase", "classifyCompletion", "extractUserActionName", "confirmToolNameMatchesIntent", "extractFromInstruction",
                      "extractUserConditions", "readReplies", "proposeValue", "proposeComparableForm", "checkFormRuns",
                      "spanSupportsValue"];
 
@@ -110,6 +112,8 @@ function world({ conditions = [LISTED, NOTICE], tool = TOOL, extract, over = {} 
   const ex = extract ?? { listing_id: at(TEXT, "LST-2291") };
   const base = withPorts({
     classifyWhenCase: () => "immediate",
+    // Most attempts run several executions in one delegation: it goes on until it is closed.
+    classifyCompletion: () => "until_closed",
     extractUserActionName: locatedActionName(),
     confirmToolNameMatchesIntent: () => ({ approved: true, reason: "one tool" }),
     extractFromInstruction: f => (f in ex ? ex[f] : { none: "absent" }),
@@ -211,7 +215,7 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
   });
   await attempt("the lines after the delegation ended", async () => {
     const { open, preflight } = await opened();
-    await preflight.closeDelegation({ delegationKey: open.action_key, reason: "user_end" });
+    await preflight.closeDelegation({ delegationKey: open.action_key, reason: "completed", how: "user" });
     check("ended: nothing is handed", await preflight.delegationLines(open.action_key), null);
     check("  never opened: nothing", await preflight.delegationLines("seller:send_offer:none"), null);
   });
@@ -363,9 +367,9 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
   await attempt("closing", async () => {
     const { preflight, open, exec, executed, storage } = await opened();
     await executed(await exec("buyer-17", OK));
-    const closed = await preflight.closeDelegation({ delegationKey: open.action_key, reason: "model_closed" });
-    check("the end is recorded under the delegation, with what ended it and the executions it ran", [closed.kind, closed.actor, closed.reason, closed.executions],
-      ["delegation_closed", "executor", "model_closed", 1]);
+    const closed = await preflight.closeDelegation({ delegationKey: open.action_key, reason: "completed", how: "agent" });
+    check("the end is recorded under the delegation, with what ended it, how it was known, and the executions it ran",
+      [closed.kind, closed.actor, closed.reason, closed.how, closed.executions], ["delegation_closed", "executor", "completed", "agent", 1]);
     const after = await exec("buyer-23", OK);
     check("  a value after the end does not run", after.execution_decision, "delegation_closed");
     check("  the delegation's key holds the opening and the end only",
@@ -378,6 +382,40 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
     let refused = null;
     try { await preflight.closeDelegation({ delegationKey: open.action_key, reason: "whatever" }); } catch (e) { refused = e.message; }
     check("  an end that is not one of the named reasons is refused", typeof refused, "string");
+    const refusedToo = [];
+    for (const r of [{ reason: "user_end" }, { reason: "model_closed" }, { reason: "completed" }, { reason: "completed", how: "execution" }, { reason: "completed", how: "the moon" }]) {
+      try { await preflight.closeDelegation({ delegationKey: "seller:send_offer:other", ...r }); refusedToo.push(false); } catch { refusedToo.push(true); }
+    }
+    check("  the old reasons are gone; a completion says how it was known (user, agent or system); execution is the library's own",
+      refusedToo, [true, true, true, true, true]);
+  });
+  // [COMPLETION] The fixed checklist's completion (spec 3.3): what ends the instruction. Read when the
+  //   delegation opens, like its timing. An instruction that ends once it ran is closed by the gate when its
+  //   execution is recorded executed; one that goes on stays open until it is closed.
+  await attempt("completion", async () => {
+    const once = await opened({ over: { classifyCompletion: () => "once" } });
+    check("read when the delegation opens, and fixed in its record", once.open.fixed?.c4_completion, "once");
+    const r = await once.exec("buyer-17", OK);
+    check("  before it ran, it is open", (await once.storage.list(once.open.action_key)).some(x => x.kind === "delegation_closed"), false);
+    await once.executed(r);
+    const end = (await once.storage.list(once.open.action_key)).find(x => x.kind === "delegation_closed") ?? {};
+    check("  once it ran: closed by the gate, complete, known from the execution's result",
+      [end.reason, end.how, end.closed_by, end.executions], ["completed", "execution", "gate", 1]);
+    check("  a later call does not run in it", (await once.exec("buyer-18", OK)).execution_decision, "delegation_closed");
+    const goesOn = await opened();
+    await goesOn.executed(await goesOn.exec("buyer-17", OK));
+    check("one that goes on stays open after it ran", (await goesOn.exec("buyer-18", OK)).execution_decision, "execute");
+    const notRun = await opened({ over: { classifyCompletion: () => "once" } });
+    await notRun.preflight.recordExecutionState({ ...(await notRun.exec("buyer-17", OK)), actor: "executor", execution_decision: "not_executed" });
+    check("  a call that did not run does not complete it", (await notRun.exec("buyer-18", OK)).execution_decision, "execute");
+  });
+  await attempt("completion unclear", async () => {
+    const w = world({ over: { classifyCompletion: () => null } });
+    const preflight = createPreflight({ hooks: w.hooks, storage: memStorage() });
+    const r = await preflight.openDelegation({ userId: "seller", instruction: SAID, toolCall: { name: w.tool.name }, userChecklist: [FLOOR, NO_ADDRESS] });
+    check("words that do not say when it is finished are asked, never taken as one run (6.2)",
+      [r.execution_decision, /c4_completion:unresolved/.test(r.reason ?? ""), r.gate?.user_message ?? null],
+      ["ask_user", true, "I could not tell when this is finished. Please say it again, including when it is done."]);
   });
   await attempt("not opened", async () => {
     const w = world();
@@ -495,7 +533,7 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
   await attempt("closed while waiting", async () => {
     const { exec, preflight, open } = await asking();
     await exec("buyer-17", OK, { userReachable: true });
-    await preflight.closeDelegation({ delegationKey: open.action_key, reason: "user_end" });
+    await preflight.closeDelegation({ delegationKey: open.action_key, reason: "completed", how: "user" });
     const r = await exec("buyer-17", OK, { userReachable: true, reply: { u_ask: true } });
     check("the delegation ended while it waited: the answer is not used", r.execution_decision, "delegation_closed");
   });

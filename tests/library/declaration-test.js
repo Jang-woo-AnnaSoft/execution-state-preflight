@@ -62,6 +62,7 @@ function hooks({ measured, conditions, verify, validators = "wired" }) {
   const m = measured ?? { amount: AMOUNT, payee_account: ACCOUNT };
   return {
     classifyWhenCase: () => "immediate",
+    classifyCompletion: () => "once",
     extractUserActionName: locatedActionName(),   // a located claim (4.1); see c2-stub.js
     confirmToolNameMatchesIntent: (n, t) => ({ approved: true, reason: `single tool: '${n}' / '${t?.name}'` }),
     extractFromInstruction: () => undefined,

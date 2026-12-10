@@ -44,6 +44,7 @@ const DOCUMENTS = [
 function hooksFor(definition, rule) {
   return {
     classifyWhenCase: () => "immediate",
+    classifyCompletion: () => "once",
     extractUserActionName: locatedActionName(),
     confirmToolNameMatchesIntent: () => ({ approved: true, reason: "single tool" }),
     extractFromInstruction: () => undefined,

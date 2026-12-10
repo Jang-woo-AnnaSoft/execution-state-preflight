@@ -104,6 +104,7 @@ function createStorage() {
 function createHooks({ locate, measured, acceptPriorState, whenCase, allowed, measure, policy, extract, support, settled }) {
   return {
     classifyWhenCase: () => whenCase ?? "immediate",
+    classifyCompletion: () => "once",
     extractUserActionName: locatedActionName(),   // a located claim (4.1); see c2-stub.js
     confirmToolNameMatchesIntent: (name, tool) =>
       ({ approved: true, reason: `single-tool test: '${name}' for '${tool?.name}'` }),
