@@ -118,10 +118,13 @@
 
 // 1-1. Library defenses — "hooks must not throw" is a contract, not a guarantee.
 const WHEN_CASES = ["immediate", "scheduled", "conditional", "recurring"];
+// [COMPLETION] What ends the instruction (spec 3.3): it is finished once it has run, or it goes on until
+//   someone says it is over (the user, the agent, or the system).
+const COMPLETION_CASES = ["once", "until_closed"];
 // The sources of 5.2, in search order. Not a trust ranking. derived_data is last: a value a model made
 //   within a delegation already opened (read by runExecution).
 const SOURCES = ["user_answer", "instruction", "pre_set_data", "measured_data", "prior_state", "derived_data"];
-const SCHEMA_VERSION = "1.54";
+const SCHEMA_VERSION = "1.55";
 
 // [MOMENT] A date-time as RFC 3339 writes it (5.6), the form JSON Schema's "date-time" names: a "T", seconds,
 //   and an offset, "Z" or "+hh:mm" / "-hh:mm". → milliseconds since 1970-01-01T00:00:00Z, or null when the text
@@ -184,7 +187,9 @@ const MSG_BRANCH_CONFLICT =
 const MSG_INTENT_UNDETERMINED = {
   c1_when_case: "I could not tell when you want this done. Please say it again, including the timing.",
   c2_user_action_name: "I could not tell what you want done. Please say it again.",
+  c4_completion: "I could not tell when this is finished. Please say it again, including when it is done.",
   both: "I could not tell what you want done, or when. Please say it again.",
+  several: "I could not tell what you want done, when, or when it is finished. Please say it again.",
 };
 
 // Leaving message. The library stops here; resolution moves to conversation outside this logic.
@@ -424,6 +429,17 @@ async function resolveFixedChecklist(h, instruction, mcpTool) {
   }
   const c1Ok = !issues.some(i => i.slot === "c1_when_case");
 
+  // C4: what ends the instruction (spec 3.3). Read as C1 is: null reports the words do not settle it, and it
+  //   is asked (6.2: never taken as one run).
+  const c4 = await safeHook(h.classifyCompletion, [instruction], fail("c4_completion"));
+  const c4Failed = issues.some(i => i.slot === "c4_completion");
+  if (!c4Failed && c4 === null) {
+    issues.push({ slot: "c4_completion", code: "unresolved", detail: "classifier reported the instruction does not settle it" });
+  } else if (!c4Failed && !COMPLETION_CASES.includes(c4)) {
+    issues.push({ slot: "c4_completion", code: "out_of_enum", detail: JSON.stringify(c4) });
+  }
+  const c4Ok = !issues.some(i => i.slot === "c4_completion");
+
   // C2: what the user calls this act, from the user's words in THIS request only (4.1).
   // BREAKS: an extractor that picks a word the user used in another role ("cancel" from "don't cancel")
   //   settles C2, keys the record under it, and gate 1 compares the tool against it.
@@ -467,6 +483,7 @@ async function resolveFixedChecklist(h, instruction, mcpTool) {
       c1_when_case: c1Ok ? c1 : null,
       c2_user_action_name: c2,
       c3_provider_action_name: mcpTool?.name ?? null,
+      c4_completion: c4Ok ? c4 : null,
       // Consumed by buildActionKey and confirmToolNameMatchesIntent.
       c2_source,
       // Where in the user's words the gate found C2. A name with no location does not settle C2, so the
@@ -479,16 +496,23 @@ async function resolveFixedChecklist(h, instruction, mcpTool) {
 
 // Pick the user-facing text without naming candidates.
 function intentMessage(issues) {
-  const c1 = issues.some(i => i.slot === "c1_when_case");
-  const c2 = issues.some(i => i.slot === "c2_user_action_name");
-  if (c1 && c2) return MSG_INTENT_UNDETERMINED.both;
-  return c1 ? MSG_INTENT_UNDETERMINED.c1_when_case : MSG_INTENT_UNDETERMINED.c2_user_action_name;
+  const slots = ["c1_when_case", "c2_user_action_name", "c4_completion"].filter(n => issues.some(i => i.slot === n));
+  if (slots.length === 1) return MSG_INTENT_UNDETERMINED[slots[0]];
+  if (slots.length === 2 && !slots.includes("c4_completion")) return MSG_INTENT_UNDETERMINED.both;
+  return slots.length ? MSG_INTENT_UNDETERMINED.several : MSG_INTENT_UNDETERMINED.c2_user_action_name;
 }
 
 // [REQUIRED-OP] (instruction) → one of WHEN_CASES, or null when the words do not settle it.
 //   null is unresolved; a throw is hook_error. Both go to the intent gate, which asks.
 // BREAKS: falling back to immediate when undecidable causes irreversible execution.
 function classifyWhenCase(instruction) {
+  throw new Error("not implemented");
+}
+
+// [REQUIRED-OP] (instruction) → one of COMPLETION_CASES, or null when the words do not settle it.
+//   null is unresolved; a throw is hook_error. Both go to the intent gate, which asks.
+// BREAKS: falling back to "once" when undecidable ends a delegation the user meant to go on.
+function classifyCompletion(instruction) {
   throw new Error("not implemented");
 }
 
@@ -3811,8 +3835,11 @@ async function runPreflightAndRecord(h, input) {
 //                    delegation opened. No model hook is called. Its key is the delegation's key and the
 //                    execution's name, which the adopting system gives (an id it holds), never the model.
 //   closeDelegation  the end, and what ended it, recorded even when nothing was executed.
-const DELEGATION_END_REASONS = { user_end: "user", system_stop: "system", model_closed: "model", replaced: "adopting system",
-                                 basis_changed: "system" };
+//   An end is the instruction's completion, or an end before it (a new instruction, the system's stop, a
+//   change in the basis). A completion says how it was known: the user's words, the agent's judgment, the
+//   system's notice, or (the library's own) the execution's result, for an instruction that ends once it ran.
+const DELEGATION_END_REASONS = { completed: null, replaced: "adopting system", system_stop: "system", basis_changed: "system" };
+const COMPLETED_HOW = { user: "user", agent: "agent", system: "system" };
 // The ceiling is per execution. The whole delegation has none: a hold is a verdict, not a failure to undo.
 const EXECUTION_ATTEMPT_LIMIT = 3;
 const ANSWER_WAIT_MINUTES = 5;
@@ -4238,10 +4265,13 @@ async function delegationLines(h, delegationKey) {
   return opening.delegation_lines;
 }
 
-async function closeDelegation(h, { delegationKey, reason } = {}) {
+async function closeDelegation(h, { delegationKey, reason, how } = {}, byExecution = false) {
   if (typeof delegationKey !== "string" || delegationKey === "") throw new Error("closeDelegation: delegationKey must be a non-empty string");
   if (!Object.prototype.hasOwnProperty.call(DELEGATION_END_REASONS, reason)) {
-    throw new Error(`closeDelegation: reason must be one of ${Object.keys(DELEGATION_END_REASONS).join(", ")} (6.4)`);
+    throw new Error(`closeDelegation: reason must be one of ${Object.keys(DELEGATION_END_REASONS).join(", ")}`);
+  }
+  if (reason === "completed" && !(byExecution ? how === "execution" : Object.prototype.hasOwnProperty.call(COMPLETED_HOW, how))) {
+    throw new Error(`closeDelegation: a completion says how it was known: one of ${Object.keys(COMPLETED_HOW).join(", ")}`);
   }
   const { opening, closed } = await delegationState(h, delegationKey);
   if (closed) return closed;   // the first end stands
@@ -4252,7 +4282,9 @@ async function closeDelegation(h, { delegationKey, reason } = {}) {
       .filter(r => r?.actor === "executor" && r.execution_decision === "executed").length;
   }
   const record = { schema_version: SCHEMA_VERSION, kind: "delegation_closed", action_key: delegationKey, actor: "executor",
-    reason, closed_by: DELEGATION_END_REASONS[reason], opened: Boolean(opening), executions, timestamp: h.now() };
+    reason, ...(reason === "completed" ? { how } : {}),
+    closed_by: reason === "completed" ? (how === "execution" ? "gate" : COMPLETED_HOW[how]) : DELEGATION_END_REASONS[reason],
+    opened: Boolean(opening), executions, timestamp: h.now() };
   await h.storage.persist(delegationKey, record);
   return record;
 }
@@ -4323,6 +4355,14 @@ async function recordExecutionState(h, executionState) {
   //   recipients, tokens).
   // BREAKS: with last-write-wins, a preflight record overwrites the executed baseline.
   await h.storage.persist(action_key ?? UNKEYED_RECORD_KEY, record);
+  // [COMPLETION] An instruction that ends once it ran is complete when its execution is recorded executed:
+  //   the gate closes its delegation. One that goes on is closed by whoever knows it is over.
+  if (record.actor === "executor" && record.execution_decision === "executed" && typeof record.delegation_key === "string") {
+    const { opening, closed } = await delegationState(h, record.delegation_key);
+    if (opening?.fixed?.c4_completion === "once" && !closed) {
+      await closeDelegation(h, { delegationKey: record.delegation_key, reason: "completed", how: "execution" }, true);
+    }
+  }
   return record;
 }
 
@@ -4381,7 +4421,7 @@ async function executeIfReady(h, executionState, mcpTool, callMcpTool) {
 
 // Hooks with no default implementation, or where no safe default exists.
 const REQUIRED_HOOKS = [
-  "classifyWhenCase", "extractUserActionName", "confirmToolNameMatchesIntent",
+  "classifyWhenCase", "classifyCompletion", "extractUserActionName", "confirmToolNameMatchesIntent",
   "extractFromInstruction", "measure", "readToolDefinition", "buildActionKey",
 ];
 
@@ -4392,7 +4432,7 @@ const UNSAFE_DEFAULT_HOOKS = ["applyFieldPolicy", "validateFieldSchema", "verify
                               "getAllowedSources", "extractUserConditions", "readReplies"];
 
 const defaultHooks = {
-  classifyWhenCase, extractUserActionName, confirmToolNameMatchesIntent,
+  classifyWhenCase, classifyCompletion, extractUserActionName, confirmToolNameMatchesIntent,
   getRequiredFields, getCandidateSlots, materializeSlots, getAdvisoryNotes,
   getProviderConditions, verifyProviderCondition, getAllowedSources, getMeasurableNames, isSettledAtExecution,
   proposeComparableForm, checkFormRuns, extractUserConditions, readReplies, proposeValue,

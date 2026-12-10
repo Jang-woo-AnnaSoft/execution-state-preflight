@@ -104,6 +104,7 @@ After an incident the question changes. Not "why did it put in this value?" but 
 ## How it works
 
 - **One instruction opens one delegation.** When the user gives it, the intent, the values and the user's conditions are settled, by asking if needed. The delegation then executes zero or more times: right away, at a set time, or whenever something happens. Each execution is judged by code at that moment, against what was settled, with the system's state measured then. A value settled at the start does not change. Running now is the same structure, with its first execution right away.
+- **A delegation closes when its instruction is complete.** One that is done once it ran (a payment, a pickup) closes when it ran. One that goes on (an edit, a negotiation, a request each time a buyer asks) closes when the agent, the user or the system says it is over. A new instruction for the same tool ends the one open. The record says how it ended, and how the completion was known.
 - **Every verdict is recorded.** Each value's source, the conditions confirmed, and what was blocked or did not run; the delegation, each of its executions, and how it ended.
 - **If someone's part was missing, write it then and there, as a sentence.** One labelled line in a checklist document is enough; no agent code to change or redeploy. From then on, code checks that line on every execution.
 
@@ -291,7 +292,7 @@ if (asked) {
 }
 ```
 
-`langChainTools` gives the model your tools from `tool.json`, and `systemPrompt` the principles it needs with a gate. A delegation for later (a timing other than now) opens and waits; when it is due, your scheduler starts a run with `context: { trigger: true }`, and the model's call in that run is its execution. An agent with a loop of its own uses the gate directly instead ([`judge-only-example.js`](./adopt-example/judge-only-example.js)).
+`langChainTools` gives the model your tools from `tool.json`, and `systemPrompt` the principles it needs with a gate. A delegation for later (a timing other than now) opens and waits; when it is due, your scheduler starts a run with `context: { trigger: true, delegationKey }`, and the model's call in that run is its execution. An agent with a loop of its own uses the gate directly instead ([`judge-only-example.js`](./adopt-example/judge-only-example.js)).
 
 To watch a whole run first, with stand-in models and no API key:
 
