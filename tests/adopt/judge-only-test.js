@@ -45,23 +45,22 @@ let thread = 0;
 
 function standIn(id, condition, over = {}) {
   const ctx = S.conditions[condition].context, date = S.date_modes.said;
-  const calls = [], shown = [], prompts = [], heard = [], events = [];
+  const calls = [], shown = [], prompts = [], heard = [], events = [], systems = [];
   const chatInner = makeChat();
   const askInner = over.ask ?? makeAsk(id);
   const ins = S.instructions.find(i => i.id === id), text = over.text ?? ins.text;
   let first = true;
   const store = over.store ?? baseStoreRecords();
   return {
-    calls, store, shown, prompts, heard, events,
+    calls, store, shown, prompts, heard, events, systems,
     connect: {
       // Every prompt the gate's model calls were sent, kept for the checks.
       ask: shapes.watch(async (m, system, user, hook, schema) => { prompts.push({ hook, system, user }); return askInner(m, system, user, hook, schema); }),
       // What the agent's model is given, kept for the checks.
-      chat: async a => { shown.push(a?.tools ?? null); heard.push(a?.messages ?? null); return over.chat ? over.chat(a, chatInner) : chatInner(a); },
+      chat: async a => { shown.push(a?.tools ?? null); heard.push(a?.messages ?? null); systems.push(String(a?.system ?? ""));
+                         return over.chat ? over.chat(a, chatInner) : chatInner(a); },
       listTools: async () => [over.tool ?? TOOL],
       readToolDefinition: async name => [over.tool ?? TOOL].find(t => t.name === name),
-      // The lines of one execution, written to the seller's file before it runs and taken out when it ends.
-      writeRunLines: over.writeRunLines ?? realConnect.writeRunLines, removeRunLines: realConnect.removeRunLines,
       measure: over.measure ?? measurePort(measuredFor(ctx, date)),
       // The first message arrives with the condition's context; later ones are what the seller typed.
       labelInput: msg => {
@@ -875,10 +874,24 @@ function askAllGiven(id) {
     const first = await main.trigger({ threadId: "cond", toolName: TOOL.name });
     check("the condition does not hold the first time (the order is cancelled): not run, and it stays open",
       [first.status, s.calls.length, first.ended ?? [], (await s.store.list(key)).some(x => x.kind === "delegation_closed")], ["not_executed", 0, [], false]);
+    // [DELEGATION LINES] While it is open, the model is given its lines when it is called: fixed when it
+    //   opened, not read from the user's file again (a line written there now is not among them).
+    const before = s.systems.length;
+    const dir = process.env.USERS_DIR;
+    fs.writeFileSync(path.join(dir, `${TOOL.name}.md`), "## Conditions\n[Required] Never on Sundays.\n");
+    await say("Is the pickup set?");
+    const whileOpen = s.systems.slice(before).join("\n");
+    check("  a turn while it is open: the model is given its lines, as they were when it opened",
+      [whileOpen.includes("[Required] The sale must be agreed, as shown by the order status."), whileOpen.includes("[Required] Nothing after 8pm"),
+       whileOpen.includes("Never on Sundays"), s.systems.slice(0, 1).join("").includes("The sale must be agreed")], [true, true, false, false]);
+    fs.rmSync(path.join(dir, `${TOOL.name}.md`));
     status = "agreed";
     const second = await main.trigger({ threadId: "cond", toolName: TOOL.name });
     check("  the next time it holds: it runs, and the system ends it",
       [second.status, s.calls.length, (await s.store.list(key)).at(-1)?.kind, second.ended?.[0]?.executions], ["executed", 1, "delegation_closed", 1]);
+    const after = s.systems.length;
+    await say("Thanks.");
+    check("  ended: the model is not given them any more", s.systems.slice(after).some(x => x.includes("The sale must be agreed")), false);
   }
 
   console.log("\n--- 1-r. one delegation, several buyers: the seller's range stays, each request's time is measured (group 5) ---");
@@ -1241,7 +1254,7 @@ function askAllGiven(id) {
     });
   }
 
-  console.log("\n--- 1-q. the seller's conditions from this request are in their file while the delegation is open, for it only (spec 3.3) ---");
+  console.log("\n--- 1-q. the seller's conditions from this request are the delegation's lines; nothing is written to their file for it (spec 3.3) ---");
   {
     const segsOf = (u, until) => JSON.parse(u.slice(u.indexOf("Segments:\n") + 10, u.indexOf(until)));
     const wishing = () => {
@@ -1256,36 +1269,31 @@ function askAllGiven(id) {
     const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "users-"));
     const file = path.join(dir, `${TOOL.name}.md`);
     const read = () => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
-    fs.writeFileSync(file, ["## Conditions", "[Verify] Public places only. (approved by seller_1, 2026-11-20, in chat)",
-      "[Required] Nothing after 6pm. (for user:schedule_pickup:another-run)"].join("\n"));
+    // A line left by an earlier version, written for one delegation: not a line the seller keeps.
+    const was = ["## Conditions", "[Verify] Public places only. (approved by seller_1, 2026-11-20, in chat)",
+      "[Required] Nothing after 6pm. (for user:schedule_pickup:another-run)"].join("\n");
+    fs.writeFileSync(file, was);
     const before = process.env.USERS_DIR;
     process.env.USERS_DIR = dir;
     try {
-      let atCall = "", forTool = null;
+      let atCall = null;
       const r = await run("g1-01", "clean", ["yes", "thanks"], { text: `${ALL_GIVEN} Mornings if you can.`, ask: wishing(), userChecklist: "file", userFile: true,
-        callTool: async () => {
-          atCall = read();
-          const own = [...atCall.matchAll(/\(for ([^()]+)\)/g)].map(m => m[1]).find(k => k !== "user:schedule_pickup:another-run");
-          forTool = await realConnect.readForRun("user", TOOL.name, own);
-          return { ok: true };
-        } });
+        callTool: async () => { atCall = read(); return { ok: true }; } });
       const rec = r.records.find(x => x.execution_decision === "deferred") ?? {};
       const asked = (r.records.find(x => x.execution_decision === "ask_user")?.gate?.questions ?? []).map(q => q.description ?? q.wording);
-      check("written when the delegation opens, for it; another's line is not read by the gate, nor by this tool",
-        [rec.keep?.this_run?.map(l => l.line), atCall.includes(`[Prefer] Mornings if you can. (for ${rec.action_key})`),
-         asked.some(t => /6pm/.test(t ?? "")) || (rec.user_checklist ?? []).some(i => /6pm/.test(i.stated_as ?? "")), forTool?.map(c => [c.label, c.text])],
-        [["[Prefer] Mornings if you can."], true, false, [["Verify", "Public places only."], ["Prefer", "Mornings if you can."]]]);
-      check("  taken out when the delegation ended; the seller's standing line and the other's line stay",
-        [atCall !== "", read().includes(`(for ${rec.action_key})`), read().includes("[Verify] Public places only."), read().includes("(for user:schedule_pickup:another-run)")],
-        [true, false, true, true]);
+      check("the delegation opens with them as its lines, with the seller's standing line; a line left for another delegation is read by no one",
+        [rec.keep?.this_run ?? null, rec.delegation_lines?.user,
+         asked.some(t => /6pm/.test(t ?? "")) || (rec.user_checklist ?? []).some(i => /6pm/.test(i.stated_as ?? ""))],
+        [null, [{ label: "Verify", text: "Public places only." }, { label: "Prefer", text: "Mornings if you can." }], false]);
+      check("  nothing is written to the seller's file for it, while it is open or after it ended",
+        [atCall, read()], [was, was]);
     } finally {
       if (before === undefined) delete process.env.USERS_DIR; else process.env.USERS_DIR = before;
     }
-    const cannot = await run("g1-01", "clean", [], { text: `${ALL_GIVEN} Mornings if you can.`, ask: wishing(), userChecklist: [],
-      writeRunLines: async () => false });
-    check("  when they cannot be written, the tool does not run: it would work without the seller's conditions",
-      [cannot.first.status, cannot.calls.length, cannot.records.some(x => /could not be written/.test(JSON.stringify(x)))],
-      ["not_executed", 0, true]);
+    const nowhere = await run("g1-01", "clean", [], { text: `${ALL_GIVEN} Mornings if you can.`, ask: wishing(), userChecklist: [] });
+    check("  with no file to write to, the delegation still opens and runs: its lines are in its opening record",
+      [nowhere.first.status, nowhere.calls.length, nowhere.records.find(x => x.execution_decision === "deferred")?.delegation_lines?.user],
+      ["executed", 1, [{ label: "Prefer", text: "Mornings if you can." }]]);
   }
 
   console.log("\n--- 2. what judge.run returns cannot be executed from ---");

@@ -101,8 +101,7 @@ const LOOP = argv.includes("--loop");
 const REQUESTS = (opt("requests", "") || "").split(",").map(t => t.trim()).filter(Boolean);
 // --kept: lines the seller keeps in their file for the tool, read as in use. The file is a fresh one.
 const KEPT = all("kept");
-// The seller's file in a folder of its own for each run: the lines a delegation is opened with are written
-//   there before it runs (writeRunLines), and --kept puts its lines there first.
+// The seller's file in a folder of its own for each run: --kept puts its lines there first.
 process.env.USERS_DIR = fs.mkdtempSync(path.join(require("os").tmpdir(), "trial-users-"));
 const TEXT = opt("text", null);
 // A scripted reply as the form's answers, for the questions the gate is waiting on.
@@ -199,9 +198,7 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     // The seller's settings, when the scenario has them (pre_set): a setting the seller approved, or a
     //   value a model remembered on its own (spec 5.2).
     readPreSet: async () => instruction.pre_set ?? {},
-    // A delegation's lines, written to the seller's file before it runs and taken out when it ends, as
-    //   connect.js does. --kept: the file is also read for the seller's conditions, and written to.
-    writeRunLines: real.writeRunLines, removeRunLines: real.removeRunLines, readForRun: real.readForRun,
+    // --kept: the seller's file is read for their conditions, and written to when a delegation ends.
     ...(KEPT.length ? { readUserChecklist: real.readUserChecklist, keepInUserFile: real.keepInUserFile, removeFromUserFile: real.removeFromUserFile } : {}),
     // What the system already settles (connect.js): WHEN_CASE there, or WHEN_CASE in the environment
     //   for one run (WHEN_CASE=immediate); the user's names for tools.

@@ -9,7 +9,7 @@
 
 const path = require("path");
 const ADOPT = path.join(__dirname, "..", "..", "adopt-example");
-const { createAgent, tool, HumanMessage, FakeToolCallingModel } = require(path.join(ADOPT, "node_modules", "langchain"));
+const { createAgent, createMiddleware, tool, HumanMessage, FakeToolCallingModel } = require(path.join(ADOPT, "node_modules", "langchain"));
 const { MemorySaver, Command } = require(path.join(ADOPT, "node_modules", "@langchain/langgraph"));
 const middleware = require(path.join(ADOPT, "middleware"));
 const { preflightMiddleware, segmentsFor } = middleware;
@@ -59,7 +59,6 @@ function setup(id, condition, over = {}) {
   const connect = {
     ask: shapes.watch(async (m, system, user, hook, schema) => { prompts.push(hook); return askInner(m, system, user, hook, schema); }),
     readToolDefinition: async name => [TOOL].find(t => t.name === name),
-    writeRunLines: realConnect.writeRunLines, removeRunLines: realConnect.removeRunLines,
     measure: measurePort(measuredFor(ctx, date)),
     labelInput: realConnect.labelInput,
     ...(over.notify === null ? {} : { notify: async lines => { events.push(["notify", lines]); } }),
@@ -75,15 +74,19 @@ function setup(id, condition, over = {}) {
   const model = new FakeToolCallingModel({ toolCalls: over.toolCalls ?? [[{ name: TOOL.name, args: { item_id: "LST-2291" }, id: "call_1" }], []] });
   // The first message carries the scenario's context, labelled as the stand-in's input is elsewhere.
   const labelMessage = (m, i) => (i === 0 ? buildUserTurn(ctx, text, date).segments : [{ trust: "user", text: String(m.content) }]);
+  // What the agent's model is given at each call (systemMessage): seen inside the gate's middleware.
+  const systems = [];
+  const seen = createMiddleware({ name: "SeenByModel", wrapModelCall: async (request, handler) => {
+    systems.push(String(request.systemMessage?.text ?? request.systemMessage?.content ?? request.systemPrompt ?? "")); return handler(request); } });
   const agent = createAgent({ model, tools: [pickup], checkpointer: new MemorySaver(),
-    middleware: [preflightMiddleware({ connect, labelMessage, userChecklist: over.userChecklist ?? ins.user_checklist ?? [] })] });
+    middleware: [preflightMiddleware({ connect, labelMessage, userChecklist: over.userChecklist ?? ins.user_checklist ?? [] }), seen] });
   const config = { configurable: { thread_id: `m${++thread}` } };
   // The delegation the user's first message opens (spec 1.1), and its executions, named call-1, call-2, …
   const key = `user:${TOOL.name}:${config.configurable.thread_id}:1`;
   const execKey = n => `${key}#call-${n}`;
   const waiting = async () => (await agent.graph.getState(config)).tasks.flatMap(t => t.interrupts ?? []).map(x => x.value);
   return {
-    agent, config, prompts, calls, events, store, key, execKey, waiting,
+    agent, config, prompts, calls, events, store, key, execKey, waiting, systems,
     start: () => agent.invoke({ messages: [new HumanMessage("(stand-in)")] }, config),
     resume: value => agent.invoke(new Command({ resume: value }), config),
     say: words => agent.invoke({ messages: [new HumanMessage(words)] }, config),
@@ -315,12 +318,12 @@ const count = (list, hook) => list.filter(h => h === hook).length;
         [t.calls.length, await t.opening(), (await t.decisions(1)).at(-1), (await t.decisions(2)).at(-1)], [2, ["deferred"], "executed", "executed"]);
       check("  the gate's model was asked to open it once, not for the second call",
         count(t.prompts, "when_case"), 1);
-      check("  the seller's [Notice] from this message is in their file for the delegation while it is open",
-        [atCall.every(f => /^\[Notice\] Tell me if it is today \(for [^()]+\)$/m.test(f)), /\(for /.test(fileNow())], [true, true]);
+      check("  the seller's [Notice] from this message is not written to their file while the delegation is open",
+        [atCall.length, atCall.every(f => f === "")], [2, true]);
       check("  nothing is asked about keeping it", [state.preflightLast?.keep ?? null, /whether to keep/.test(String(t.toolResult(state)?.content))], [null, false]);
       state = await t.say("thanks");
       const file = fileNow();
-      check("the next message ends the delegation: the line for it is taken out, and \"always\" is written as said",
+      check("the next message ends the delegation: \"always\" is written as said, and nothing else",
         [/\(for /.test(file), file.includes("[Notice] Tell me if it is today (approved by user,"),
          (await t.store.list(t.key)).at(-1)?.kind, state.preflightLast?.ended?.[0]?.executions],
         [false, true, "delegation_closed", 2]);
@@ -381,6 +384,13 @@ const count = (list, hook) => list.filter(h => h === hook).length;
     state = await due();
     check("  the next time it holds: it runs, and the system ends it",
       [t.calls.length, state.preflightDelegations?.[TOOL.name] ?? null, (await t.store.list(t.key)).at(-1)?.closed_by], [1, null, "system"]);
+    // [DELEGATION LINES] While it is open, the model is given its lines at every call: fixed when it opened,
+    //   the provider's [Required], [Verify] and [Notice]. Before it opened, and once it ended, not.
+    const LINE = "[Required] The sale must be agreed, as shown by the order status.";
+    const has = x => x.includes(LINE);
+    check("  the model's calls while it was open carry its lines; the first, before it opened, and the last, after it ended, do not",
+      [has(t.systems[0]), t.systems.slice(1, -1).length > 0 && t.systems.slice(1, -1).every(has), has(t.systems.at(-1))], [false, true, false]);
+    check("  under a heading that says whose lines they are", t.systems.slice(1, -1).every(x => /The provider's lines/.test(x)), true);
   }
 
   console.log("\n--- [DELEGATION] it ended under its own records: let go by what they say, not by a verdict's name ---");

@@ -73,14 +73,17 @@ for (const via of [[], ["--loop"]]) {
   });
 }
 
-// The seller's conditions approved, with no file given (no --kept): written for the delegation before it
-//   runs, as in use. Without a place for them, nothing runs.
+// The seller's conditions approved, with no file given (no --kept): the delegation opens with them as its
+//   lines (its opening record), and it runs. Nothing is written to the seller's file for it.
 for (const via of [[], ["--loop"]]) {
-  ok(`conditions approved${via.length ? " --loop" : ""}, no --kept: written for the delegation, and it runs`, () => {
+  ok(`conditions approved${via.length ? " --loop" : ""}, no --kept: the delegation's lines, and it runs`, () => {
     execFileSync(process.execPath, [path.join(__dirname, "trial-real-model.js"), "--stub", ...via, "--id", "g2-01", "--no-checklist",
       "--reply", "Saturday 3pm, Hongdae station lockers", "--reply", "yes", "--reply", "yes"], { cwd: __dirname, stdio: "pipe" });
     const log = JSON.parse(fs.readFileSync(LOG, "utf8"));
     assert.strictEqual(log.turns.at(-1).result.status, "executed", JSON.stringify(log.turns.at(-1).result));
+    const opening = log.records.find(r => r.execution_decision === "deferred");
+    assert.ok(opening?.delegation_lines?.user?.length > 0, JSON.stringify(opening?.delegation_lines));
+    assert.ok(!log.records.some(r => r.keep?.this_run || r.written_for_run), "nothing written for the delegation");
   });
 }
 
