@@ -296,7 +296,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       if (due && typeof ctx.delegationKey === "string" && delegation?.key !== ctx.delegationKey) {
         const op = ((await store.list(ctx.delegationKey)) ?? []).filter(x => x?.delegation === true && x.execution_decision === "deferred").at(-1);
         delegation = op && op.tool_call?.name === toolCall.name
-          ? { key: ctx.delegationKey, turn, n: 0, when: op.fixed?.c1_when_case ?? "immediate",
+          ? { key: ctx.delegationKey, turn, n: 0, when: op.fixed?.c1_when_case ?? "immediate", completion: op.fixed?.c4_completion ?? null,
               told: (op.disclosures ?? []).map(x => ({ id: x.id, description: x.description, when: "delegation_opened" })) }
           : null;
       }
@@ -367,7 +367,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
           await connect.notify(notice.toShow.map(d => d.description));
           told.push(...notice.toShow.map(d => ({ id: d.id, description: d.description, when: "delegation_opened" })));
         }
-        delegation = { key: r.key, turn, n: 0, told, when: opening.fixed?.c1_when_case ?? "immediate" };
+        delegation = { key: r.key, turn, n: 0, told, when: opening.fixed?.c1_when_case ?? "immediate", completion: opening.fixed?.c4_completion ?? null };
       }
       // Set up for later: nothing runs until it is due (a run with context: { trigger: true }).
       if ((delegation.when ?? "immediate") !== "immediate" && !due) {
@@ -402,14 +402,15 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       // The executing side decides from the record as it was kept, never from what judging returned (spec 3.5).
       const record = await verdictFor(e.key);
       const why = whyNotReady(record, toolCall.name);
-      // After the executing side's own record is written. One that ends once it ran was closed by the gate
-      //   then: it is let go. One set up for a time that has come and gone without running is over: the
-      //   system stops it. A condition that did not hold yet does not use it up, and one that goes on stays.
-      const after = async executed => {
+      // After the executing side's own record is written. One done once was closed by the gate when its
+      //   call was made: it is let go. One done once, set up for a time that has come and gone without its
+      //   call made, is over: the system stops it. A condition that did not hold yet does not use it up,
+      //   and one that goes on waits for its next time.
+      const after = async called => {
         if (delegation.ended) return opened;
         let e = null;
         if (await endedByRecord(delegation.key)) e = await letGo(toolCall.name, delegation);
-        else if (due && (delegation.when ?? "immediate") === "scheduled" && !executed) e = await letGo(toolCall.name, delegation, "system_stop");
+        else if (due && (delegation.when ?? "immediate") === "scheduled" && delegation.completion === "once" && !called) e = await letGo(toolCall.name, delegation, "system_stop");
         if (!e) return opened;
         endedHere.push(e);
         last.ended = endedHere;
@@ -431,7 +432,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
         await judge.recordResult(record, { ok: false, error, told: delegation.told ?? [] });
         return done(reply(`The call failed: ${error}`, "error"),
           { status: typeof err?.kind === "string" ? err.kind : "call_failed", decision: record.execution_decision, reason: record.reason ?? null,
-            callError: error, ...(err?.serverRequests ? { serverRequests: err.serverRequests } : {}) }, { preflightDelegations: await after(false) });
+            callError: error, ...(err?.serverRequests ? { serverRequests: err.serverRequests } : {}) }, { preflightDelegations: await after(true) });
       }
       const message = ToolMessage.isInstance(result) ? result
         : (result?.update?.messages ?? []).find(m => ToolMessage.isInstance(m) && m.tool_call_id === toolCall.id);
@@ -443,7 +444,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       const sameArgs = JSON.stringify(args) === JSON.stringify(toolCall.args ?? null);
       const shown = !message || sameArgs ? message
         : new ToolMessage({ ...message, content: `${RAN_WITH} ${toolCall.name} with arguments ${JSON.stringify(args)}.\n\nTool response:\n${textOf(message)}` });
-      const stillOpen = await after(!failedCall);
+      const stillOpen = await after(true);
       if (ToolMessage.isInstance(result)) return done(shown, outcome, { preflightDelegations: stillOpen });
       return new Command({ ...result, update: { ...result.update, ...ended(outcome), preflightDelegations: stillOpen,
         messages: (result.update?.messages ?? []).map(m => (m === message ? withExchange(shown, mine) : m)) } });

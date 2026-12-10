@@ -218,7 +218,8 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
         await connect.notify(notice.toShow.map(d => d.description));
         told.push(...notice.toShow.map(d => ({ id: d.id, description: d.description, when: "delegation_opened" })));
       }
-      delegation = st.open[toolCall.name] = { key: r.key, turn: st.turn, n: 0, told, when: opening.fixed?.c1_when_case ?? "immediate" };
+      delegation = st.open[toolCall.name] = { key: r.key, turn: st.turn, n: 0, told, when: opening.fixed?.c1_when_case ?? "immediate",
+                                              completion: opening.fixed?.c4_completion ?? null };
     }
     // 10. Set up for later: nothing runs until it is due (main.trigger).
     if (delegation.when !== "immediate" && !due) {
@@ -426,16 +427,18 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
     threadId ??= `due:${delegationKey}`;
     const st = stateOf(threadId);
     const d = st.open[name] ?? (st.open[name] = { key: delegationKey, turn: st.turn, n: 0, when: opening.fixed?.c1_when_case ?? "immediate",
+      completion: opening.fixed?.c4_completion ?? null,
       told: (opening.disclosures ?? []).map(x => ({ id: x.id, description: x.description, when: "delegation_opened" })) });
     if (d.when === "immediate") throw new Error(`${delegationKey} is not set up for later`);
     const conversation = conversations.get(threadId) ?? [];
     const call = toolCall ?? { name, arguments: {}, id: `call_${randomUUID()}` };
     const runName = execution ?? (held ? null : `due-${new Date().toISOString()}`);
     const result = await runCall(threadId, conversation, call, undefined, runName ? { name: runName } : null, true);
-    // One that ends once it ran was closed by the gate when it ran (runCall let it go). One set up for a
-    //   time that has come and gone without running is over: the system stops it. A condition that did not
-    //   hold yet does not use it up, and one that goes on stays open.
-    if (st.open[name]?.key === delegationKey && !st.open[name].ended && d.when === "scheduled" && !["waiting", "executed"].includes(result.status)) {
+    // One done once was closed by the gate when its call was made (runCall let it go). One done once, set
+    //   up for a time that has come and gone without its call made, is over: the system stops it. A
+    //   condition that did not hold yet does not use it up, and one that goes on waits for its next time.
+    if (st.open[name]?.key === delegationKey && !st.open[name].ended && d.when === "scheduled" && (d.completion ?? opening.fixed?.c4_completion) === "once"
+        && result.status === "not_executed") {
       return { ...result, ended: [...(result.ended ?? []), await letGo(st, name, d, "system_stop")] };
     }
     if (!held && st.open[name]?.key === delegationKey) delete st.open[name];

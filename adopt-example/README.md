@@ -352,7 +352,9 @@ lines under it are shown as they are. The record keeps the user's words for each
 handed to `judge.run`, or in the run's context, is judged by instead of the file.
 
 **When a delegation ends** (spec 3.3). It closes when its instruction is complete. One that is done
-once it ran (a payment, a pickup) is closed by the gate when its execution is recorded executed. One
+once it ran (a payment, a pickup) is closed by the gate when its call was made: executed, or failed, since
+a failed call may still have had its effect (the end says which). If it was set up for a time that came
+and went without its call made, the system stops it. One
 that goes on (an edit, a negotiation, a request each time a buyer asks) closes when the agent says it is
 done or hears the user say stop (`complete_instruction`, offered to the model only while one is open),
 or when your system says it is over (`main.complete` in the loop; `endDelegation` with reason
@@ -506,7 +508,8 @@ const { createPreflight } = require("../execution-state-preflight");
 
 const preflight = createPreflight({
   hooks: {
-    classifyWhenCase,             // → "immediate" | "scheduled" | "conditional" | "recurring" | null (undecidable)
+    classifyWhenCase,             // → "immediate" | "scheduled" | "conditional" | null (undecidable)
+    classifyCompletion,           // → "once" | "until_closed" | null (undecidable)
     extractUserActionName,        // → { value, segment_index, span } in a user segment | { none: "absent" } | undefined
     confirmToolNameMatchesIntent, // → { approved, reason } — called only when user_action_name says nothing
     extractFromInstruction,       // → { value, segment_index, span } | { none: "absent" | "no_place" } | undefined

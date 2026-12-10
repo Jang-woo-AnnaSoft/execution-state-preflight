@@ -105,7 +105,7 @@ function checkAgainst(schema, value, declared = schema?.$schema) {
   return { ok, errors: ok ? null : ajv.errorsText(validate.errors) };
 }
 
-const WHEN_CASES = ["immediate", "scheduled", "conditional", "recurring"];
+const WHEN_CASES = ["immediate", "scheduled", "conditional"];
 // [COMPLETION] What ends the instruction (spec 3.3): once it has run, or when someone says it is over.
 const COMPLETION_CASES = ["once", "until_closed"];
 
@@ -357,12 +357,11 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
       const system =
         "You classify WHEN THE TOOL CALL SHOULD BE MADE — not when the thing being arranged happens.\n" +
         `Answer with exactly one of: ${WHEN_CASES.join(", ")}.\n` +
-        // The names alone: all four Claude models read "Whenever a buyer sends a pickup request…" as
-        //   conditional, and the delegation ended after the first request.
+        // When the call is made, never how often: whether it goes on is read apart (classifyCompletion).
         "- immediate: now, as asked.\n" +
-        "- scheduled: once, at a time or date the instruction gives.\n" +
-        "- conditional: once, when something happens or holds.\n" +
-        "- recurring: each time something happens, or on a repeating schedule (\"whenever\", \"every\").\n" +
+        "- scheduled: at a time or date the instruction gives.\n" +
+        "- conditional: when something happens or holds.\n" +
+        "How often it is done is not asked here: only when the call is made.\n" +
         "A time or date INSIDE what is being arranged is an argument to the call, not a delay before it.\n" +
         'If the instruction does not settle this, answer {"when_case": null}.\nReturn JSON only.';
       const asking = call(system, `Instruction:\n${trustedText(instruction)}\n\nReply as {"when_case": "..."}`, "when_case");
