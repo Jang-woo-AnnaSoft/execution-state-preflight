@@ -187,6 +187,34 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
     check("  the [Notice] is told now, while the user is here (3.3)", (open.gate?.disclosures ?? open.disclosures ?? []).map(d => d.id), ["p_notice"]);
     check("  one record under the delegation, nothing else", storage.all.filter(e => e.key === open.action_key).length, 1);
   });
+  // The delegation's labeled lines, handed to the model making values in it (spec 4.2.1, 5.2): fixed in the
+  //   record that opened it. The user's lines, all four labels; the provider's [Required], [Verify] and
+  //   [Notice] only, not its [Prefer] (what the user would like is the user's alone).
+  await attempt("opening, the lines handed to the model making values", async () => {
+    const P_PREFER = { id: "p_pref", label: "Prefer", description: "Mornings suit the courier." };
+    const P_OTHER = { id: "p_other", label: "Remember", description: "Not a label of the specification." };
+    const U_PREFER = { id: "u_pref", label: "Prefer", stated_as: "A short reply, if you can." };
+    const U_GONE = { id: "u_gone", label: "Required", stated_as: "Only buyers with a rating.", constrains: ["message"],
+                     compare: { kind: "not_contains", text: "x" }, withdrawal: { status: "confirmed" } };
+    const { open, preflight, exec, w } = await opened({ conditions: [LISTED, NOTICE, P_PREFER, P_OTHER], userChecklist: [FLOOR, U_PREFER, U_GONE] });
+    const lines = open.delegation_lines ?? {};
+    check("the provider's lines: [Required], [Verify] and [Notice] only, not its [Prefer] or another label",
+      (lines.provider ?? []).map(l => `[${l.label}] ${l.text}`), ["[Required] The listing must not be cancelled.", "[Notice] Buyers see the seller's display name."]);
+    check("  the user's lines: all four labels, and not a line taken back",
+      (lines.user ?? []).map(l => `[${l.label}] ${l.text}`), ["[Required] Never below 90.", "[Prefer] A short reply, if you can."]);
+    check("  with the hash of what is handed", typeof lines.hash === "string" && lines.hash.length > 0, true);
+    check("  read again by the delegation's key: the same lines", (await preflight.delegationLines(open.action_key))?.hash, lines.hash);
+    const r = await exec("buyer-17", OK);
+    check("  each execution records the hash of the lines handed while it was made", r.delegation_lines_hash, lines.hash);
+    w.rules.conditions = [LISTED];
+    check("  the provider's lines changed since it opened: nothing is handed (its basis changed)", await preflight.delegationLines(open.action_key), null);
+  });
+  await attempt("the lines after the delegation ended", async () => {
+    const { open, preflight } = await opened();
+    await preflight.closeDelegation({ delegationKey: open.action_key, reason: "user_end" });
+    check("ended: nothing is handed", await preflight.delegationLines(open.action_key), null);
+    check("  never opened: nothing", await preflight.delegationLines("seller:send_offer:none"), null);
+  });
   await attempt("opening, a field nobody may make", async () => {
     // "Send the report": who receives it is not declared as settled at execution. It is asked now (3.3), never
     //   left for a model to fill later.
