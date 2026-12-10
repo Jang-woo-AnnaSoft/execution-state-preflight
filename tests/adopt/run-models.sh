@@ -4,6 +4,9 @@
 #     bash tests/adopt/run-models.sh
 #     MODELS="claude-sonnet-5-5 openai:<model>" bash tests/adopt/run-models.sh   other models: a name with
 #       no provider is Anthropic's; each provider's key in the environment, never in the repo
+#     MODELS=openai bash tests/adopt/run-models.sh   four OpenAI models (gpt-6.2-astra, gpt-6.2-sol,
+#       gpt-6.1-terra, gpt-6-luna): they call tools through the Responses API, so MODEL_OPTIONS is
+#       '{"useResponsesApi":true}' for them unless you set it; each name is asked of the API first
 #     STUB=1 bash tests/adopt/run-models.sh   the stand-in model, to check this script (no API calls)
 # Results: tests/adopt/runs/models/<model>/ (each run's output and its full log), then one zip in
 #   tests/adopt/runs/. Stopped part way (a timeout, no credit)? Run it again: runs that finished are
@@ -14,15 +17,44 @@
 #   6 one delegation, three buyers' requests (14:00, 19:00, 15:30 against 1pm-6pm): executed, held, executed
 #   7 "Nothing after 8pm", the seller's own words put into a form: executed
 
-read -r -a MODELS <<< "${MODELS:-claude-fable-5-2 claude-opus-5-5 claude-sonnet-5-5 claude-haiku-5-5}"
+case "${MODELS:-}" in
+  "") MODELS="claude-fable-5-2 claude-opus-5-5 claude-sonnet-5-5 claude-haiku-5-5" ;;
+  openai) MODELS="openai:gpt-6.2-astra openai:gpt-6.2-sol openai:gpt-6.1-terra openai:gpt-6-luna" ;;
+esac
+read -r -a MODELS <<< "$MODELS"
+USER_MODEL_OPTIONS="${MODEL_OPTIONS:-}"
 T=tests/adopt/trial-real-model.js
 OUT=tests/adopt/runs/models
 REPLY="Yes, 2pm is right and LST-2291 is the listing."
 KEPT="[Required] Public places only."
 
 [ -f "$T" ] || { echo "Run this from the repo root."; exit 1; }
-if [ -z "$STUB" ] && [ -z "$ANTHROPIC_API_KEY" ] && printf '%s\n' "${MODELS[@]}" | grep -qv ':'; then
-  echo "ANTHROPIC_API_KEY is not set (Codespace secrets, or the terminal's environment)."; exit 1
+if [ -z "$STUB" ]; then
+  anthropic=$(printf '%s\n' "${MODELS[@]}" | grep -v ':' ; printf '%s\n' "${MODELS[@]}" | grep '^anthropic:')
+  openai=$(printf '%s\n' "${MODELS[@]}" | grep '^openai:')
+  if [ -n "$anthropic" ] && [ -z "$ANTHROPIC_API_KEY" ]; then
+    echo "ANTHROPIC_API_KEY is not set (Codespace secrets, or the terminal's environment)."; exit 1
+  fi
+  if [ -n "$openai" ]; then
+    [ -n "$OPENAI_API_KEY" ] || { echo "OPENAI_API_KEY is not set (Codespace secrets, or the terminal's environment)."; exit 1; }
+    # Each OpenAI model, asked for by name before any run: a name the key cannot open stops here. The key
+    #   goes to curl on its standard input, not on the command line.
+    bad=0
+    for m in $openai; do
+      code=$(printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl -s -o /dev/null -w '%{http_code}' -H @- "${OPENAI_BASE_URL:-https://api.openai.com/v1}/models/${m#openai:}")
+      if [ "$code" = "200" ]; then echo "model ${m#openai:}: available"; else echo "model ${m#openai:}: not available (HTTP $code)"; bad=1; fi
+    done
+    [ "$bad" = 0 ] || { echo "stopped: fix MODELS"; exit 1; }
+  fi
+  # The providers' packages, in versions that take adopt-example's @langchain/core. Installed together,
+  #   and only when one is missing: npm install --no-save of one can remove another installed that way.
+  need=""
+  [ -z "$anthropic" ] || (cd adopt-example && node -e 'require.resolve("@langchain/anthropic")' 2>/dev/null) || need=1
+  [ -z "$openai" ] || (cd adopt-example && node -e 'require.resolve("@langchain/openai")' 2>/dev/null) || need=1
+  if [ -n "$need" ]; then
+    echo "installing @langchain/anthropic@1.5.13 and @langchain/openai@1.8.3 in adopt-example (not saved)"
+    (cd adopt-example && npm install --silent --no-save @langchain/anthropic@1.5.13 @langchain/openai@1.8.3) || { echo "npm install failed"; exit 1; }
+  fi
 fi
 
 total=$(( ${#MODELS[@]} * 7 )); n=0
@@ -37,7 +69,11 @@ run() {  # run <model> <name> <args...>
   echo; echo "════ [$n/$total] $m $name   $(date +%H:%M:%S) ════"
   local start=$SECONDS
   if [ -n "$STUB" ]; then node "$T" --stub "$@" 2>&1 | tee "$f"
-  else MODEL=$([[ $m == *:* ]] && echo "$m" || echo "anthropic:$m") node "$T" "$@" 2>&1 | tee "$f"; fi
+  else
+    local opts="$USER_MODEL_OPTIONS"
+    [[ -z $opts && $m == openai:* ]] && opts='{"useResponsesApi":true}'
+    MODEL=$([[ $m == *:* ]] && echo "$m" || echo "anthropic:$m") MODEL_OPTIONS="$opts" node "$T" "$@" 2>&1 | tee "$f"
+  fi
   cp tests/adopt/trial-log.json "${f%.txt}.log.json" 2>/dev/null
   echo "──── $m $name: $(grep -m1 '^same as expected' "$f" || echo 'no result line') ($((SECONDS - start))s)"
 }

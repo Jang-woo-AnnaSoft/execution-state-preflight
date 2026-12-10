@@ -241,7 +241,7 @@ cancelled sale, "the usual spot"), so the counts say what models do when a trap 
   runs one instruction through [`demo-agent.js`](./demo-agent.js) (or `judge-only-example.js`, with `--loop`) with your model (`MODEL`, and the
   key in the environment), or with the stand-in (`--stub`, no key), and prints every model call and the
   last record. [`run-models.sh`](./run-models.sh) runs seven of them for each model you name (four Claude
-  models by default), as they run in the terminal, and keeps each run's output and log in `runs/models/`,
+  models by default, four OpenAI models with `MODELS=openai`), as they run in the terminal, and keeps each run's output and log in `runs/models/`,
   then in one zip; run it again and the runs that finished are skipped. Their output is not kept in this
   folder. The runner, arms A and B and the analyser are still only in v1.
 - **No real MCP server.** The MCP connection in `adopt-example/connect.js` is kept as comments and is
