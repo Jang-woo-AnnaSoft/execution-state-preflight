@@ -117,14 +117,16 @@
 
 
 // 1-1. Library defenses — "hooks must not throw" is a contract, not a guarantee.
-const WHEN_CASES = ["immediate", "scheduled", "conditional", "recurring"];
+// When the call is made (spec 3.3): now, at a time, or when something happens. How often is not the
+//   timing's: an instruction that goes on is the completion's (until_closed).
+const WHEN_CASES = ["immediate", "scheduled", "conditional"];
 // [COMPLETION] What ends the instruction (spec 3.3): it is finished once it has run, or it goes on until
 //   someone says it is over (the user, the agent, or the system).
 const COMPLETION_CASES = ["once", "until_closed"];
 // The sources of 5.2, in search order. Not a trust ranking. derived_data is last: a value a model made
 //   within a delegation already opened (read by runExecution).
 const SOURCES = ["user_answer", "instruction", "pre_set_data", "measured_data", "prior_state", "derived_data"];
-const SCHEMA_VERSION = "1.55";
+const SCHEMA_VERSION = "1.56";
 
 // [MOMENT] A date-time as RFC 3339 writes it (5.6), the form JSON Schema's "date-time" names: a "T", seconds,
 //   and an offset, "Z" or "+hh:mm" / "-hh:mm". → milliseconds since 1970-01-01T00:00:00Z, or null when the text
@@ -4265,12 +4267,12 @@ async function delegationLines(h, delegationKey) {
   return opening.delegation_lines;
 }
 
-async function closeDelegation(h, { delegationKey, reason, how } = {}, byExecution = false) {
+async function closeDelegation(h, { delegationKey, reason, how } = {}, byExecution = null) {
   if (typeof delegationKey !== "string" || delegationKey === "") throw new Error("closeDelegation: delegationKey must be a non-empty string");
   if (!Object.prototype.hasOwnProperty.call(DELEGATION_END_REASONS, reason)) {
     throw new Error(`closeDelegation: reason must be one of ${Object.keys(DELEGATION_END_REASONS).join(", ")}`);
   }
-  if (reason === "completed" && !(byExecution ? how === "execution" : Object.prototype.hasOwnProperty.call(COMPLETED_HOW, how))) {
+  if (reason === "completed" && !(byExecution !== null ? how === "execution" : Object.prototype.hasOwnProperty.call(COMPLETED_HOW, how))) {
     throw new Error(`closeDelegation: a completion says how it was known: one of ${Object.keys(COMPLETED_HOW).join(", ")}`);
   }
   const { opening, closed } = await delegationState(h, delegationKey);
@@ -4283,6 +4285,8 @@ async function closeDelegation(h, { delegationKey, reason, how } = {}, byExecuti
   }
   const record = { schema_version: SCHEMA_VERSION, kind: "delegation_closed", action_key: delegationKey, actor: "executor",
     reason, ...(reason === "completed" ? { how } : {}),
+    // Completed by an execution: how that execution ended (executed, or failed: the call was made).
+    ...(byExecution !== null ? { outcome: byExecution } : {}),
     closed_by: reason === "completed" ? (how === "execution" ? "gate" : COMPLETED_HOW[how]) : DELEGATION_END_REASONS[reason],
     opened: Boolean(opening), executions, timestamp: h.now() };
   await h.storage.persist(delegationKey, record);
@@ -4355,12 +4359,14 @@ async function recordExecutionState(h, executionState) {
   //   recipients, tokens).
   // BREAKS: with last-write-wins, a preflight record overwrites the executed baseline.
   await h.storage.persist(action_key ?? UNKEYED_RECORD_KEY, record);
-  // [COMPLETION] An instruction that ends once it ran is complete when its execution is recorded executed:
-  //   the gate closes its delegation. One that goes on is closed by whoever knows it is over.
-  if (record.actor === "executor" && record.execution_decision === "executed" && typeof record.delegation_key === "string") {
+  // [COMPLETION] An instruction that ends once it ran is complete when its call was made: executed, or
+  //   failed (a failed call may still have had its effect on the provider's side, and is not made again).
+  //   The gate closes its delegation, with how that call ended. A call not made leaves it open. One that
+  //   goes on is closed by whoever knows it is over; a failed call ends only its execution.
+  if (record.actor === "executor" && ["executed", "failed"].includes(record.execution_decision) && typeof record.delegation_key === "string") {
     const { opening, closed } = await delegationState(h, record.delegation_key);
     if (opening?.fixed?.c4_completion === "once" && !closed) {
-      await closeDelegation(h, { delegationKey: record.delegation_key, reason: "completed", how: "execution" }, true);
+      await closeDelegation(h, { delegationKey: record.delegation_key, reason: "completed", how: "execution" }, record.execution_decision);
     }
   }
   return record;
