@@ -41,7 +41,7 @@
  *       --text "Whenever a buyer sends a pickup request for LST-2291, schedule it at the Hongdae station lockers if it is this Saturday between 1pm and 6pm, as long as it's at a subway station." \
  *       --reply yes --requests 2026-10-31T14:00:00+09:00,2026-10-31T19:00:00+09:00,2026-10-31T15:30:00+09:00
  *     With --text, --no-checklist: the seller's conditions are taken from these words only, not also from
- *     the scenario's data (the same condition twice). WHEN_CASE=recurring settles the timing instead of
+ *     the scenario's data (the same condition twice). WHEN_CASE=conditional settles the timing instead of
  *     the model, and COMPLETION=until_closed what ends it (connect.js, COMPLETION)
  *   --kept "<line>"   a line already in the seller's file for the tool (repeatable). The gate reads the
  *     file as in use, through connect.js, and it is printed before and after. After the replies, one more

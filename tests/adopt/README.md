@@ -183,7 +183,8 @@ over-eager one also quotes the seller's limits.
   it ends;
 - that the delegation's labeled lines are handed to the model at every call while it is open, and that
   nothing is written to the user's file for it: it opens and runs with no file to write to;
-- that a delegation ends when its instruction is complete: when it ran, for one done once it ran; when
+- that a delegation ends when its instruction is complete: when its call was made, executed or failed,
+  for one done once it ran (and, set up for a time that passed without it, when the system stops it); when
   the agent says it is done, or the user says stop, or the system says it is over, for one that goes on;
   that a new instruction for its tool ends it, whatever its timing, and a message alone does not; that a
   run that is due finds it by its key, in another process too; and that a line another conversation

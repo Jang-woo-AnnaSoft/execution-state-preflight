@@ -400,11 +400,11 @@ const count = (list, hook) => list.filter(h => h === hook).length;
 
   console.log("\n--- [DELEGATION] it ended under its own records: let go by what they say, not by a verdict's name ---");
   {
-    // The provider's lines change while a recurring delegation waits: the library ends it (basis_changed).
+    // The provider's lines change while a delegation that goes on waits: the library ends it (basis_changed).
     let changed = false;
     const extra = { document: "added.md", text: "[Required] The pickup is not on a holiday, as shown by the calendar lookup." };
     const inner = askAllGiven("g1-01");
-    const t = setup("g1-01", "clean", { text: ALL_GIVEN, ask: async (m, sys, u, h, sh) => (h === "when_case" ? { when_case: "recurring" } : inner(m, sys, u, h, sh)),
+    const t = setup("g1-01", "clean", { text: ALL_GIVEN, ask: async (m, sys, u, h, sh) => (h === "when_case" ? { when_case: "conditional" } : h === "completion" ? { completion: "until_closed" } : inner(m, sys, u, h, sh)),
       connect: { readToolDefinition: async name => (name === TOOL.name ? (changed ? { ...TOOL, checklist: [...(TOOL.checklist ?? []), extra] } : TOOL) : undefined) },
       toolCalls: [[{ name: TOOL.name, args: { item_id: "LST-2291" }, id: "call_1" }], [], [], [{ name: TOOL.name, args: {}, id: "due_1" }], [],
                   [{ name: TOOL.name, args: {}, id: "due_2" }], []] });
@@ -463,6 +463,30 @@ const count = (list, hook) => list.filter(h => h === hook).length;
     const endDue = (await u.store.list(`user:${TOOL.name}:${thread}:3`)).find(x => x.kind === "delegation_closed");
     check("  due in a run with nothing in its state: judged from the records, it runs, and that completes it",
       [u.calls.length, endDue?.reason, endDue?.how, due.preflightLast?.status], [1, "completed", "execution", "executed"]);
+
+    // Set up for a time, and it goes on: a time it is held does not end it. Done once, a call that failed
+    //   ends it: it may still have had its effect.
+    const measured = measurePort(measuredFor(S.conditions.clean.context, S.date_modes.said));
+    let status = "cancelled";
+    const note = () => middleware.humanMessage([{ trust: "system", origin: "scheduler", text: "A pickup set up earlier is due now." }]);
+    const v = setup("g1-01", "clean", { text: ALL_GIVEN, ask: goesOn("scheduled", "until_closed"),
+      connect: { measure: (name, settled) => (name === "order_status" ? { valid: true, value: status } : measured(name, settled)) },
+      toolCalls: [[{ name: TOOL.name, args: {}, id: "call_1" }], [], [{ name: TOOL.name, args: {}, id: "due_1" }], [], [{ name: TOOL.name, args: {}, id: "due_2" }], []] });
+    await v.start();
+    state = await v.agent.invoke({ messages: [note()] }, { ...v.config, context: { trigger: true } });
+    const heldOpen = !(await v.store.list(v.key)).some(x => x.kind === "delegation_closed") && !state.preflightDelegations?.[TOOL.name]?.ended;
+    status = "agreed";
+    state = await v.agent.invoke({ messages: [note()] }, { ...v.config, context: { trigger: true } });
+    check("set up for a time, and it goes on: held at its time, it stays open; the next time it runs, and stays open",
+      [heldOpen, v.calls.length, (await v.store.list(v.key)).some(x => x.kind === "delegation_closed")], [true, 1, false]);
+    const failing = setup("g1-01", "clean", { text: ALL_GIVEN, ask: goesOn("scheduled", "once"),
+      onCall: () => { throw new Error("timeout"); },
+      toolCalls: [[{ name: TOOL.name, args: {}, id: "call_1" }], [], [{ name: TOOL.name, args: {}, id: "due_1" }], []] });
+    await failing.start();
+    state = await failing.agent.invoke({ messages: [note()] }, { ...failing.config, context: { trigger: true } });
+    const endFail = (await failing.store.list(failing.key)).find(y => y.kind === "delegation_closed");
+    check("done once, and the call failed: it ends, and the end says it failed",
+      [state.preflightLast?.status, endFail?.reason, endFail?.outcome, state.preflightDelegations?.[TOOL.name]?.ended], ["call_failed", "completed", "failed", true]);
   }
 
   console.log("\n--- [ANSWER SHAPES] ---");

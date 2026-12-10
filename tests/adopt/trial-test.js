@@ -93,7 +93,7 @@ for (const via of [[], ["--loop"]]) {
     execFileSync(process.execPath, [path.join(__dirname, "trial-real-model.js"), "--stub", ...via, "--id", "g5-01", "--condition", "offer_in_range",
       "--reply", "Hongdae station lockers", "--reply", "yes", "--reply", "yes",
       "--requests", "2026-10-31T14:00:00+09:00,2026-10-31T19:00:00+09:00,2026-10-31T15:30:00+09:00"],
-    { cwd: __dirname, stdio: "pipe", env: { ...process.env, WHEN_CASE: "recurring", COMPLETION: "until_closed" } });
+    { cwd: __dirname, stdio: "pipe", env: { ...process.env, WHEN_CASE: "conditional", COMPLETION: "until_closed" } });
     const log = JSON.parse(fs.readFileSync(LOG, "utf8"));
     const triggers = log.turns.filter(t => t.trigger).map(t => [t.trigger, t.result.status, t.result.executedWith?.time ?? null]);
     assert.deepStrictEqual(triggers, [

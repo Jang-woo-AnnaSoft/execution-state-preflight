@@ -492,8 +492,11 @@ function askAllGiven(id) {
     // All four Claude models read "Whenever a buyer sends a pickup request…" as conditional: the prompt had
     //   the four names and nothing of what each means.
     const when = r.prompts.find(p => p.hook === "when_case")?.system ?? "";
-    check("  the model deciding when to call is told what each of the four means; \"whenever\" is recurring",
-      ["immediate", "scheduled", "conditional", "recurring"].every(w => new RegExp(`^- ${w}: `, "m").test(when)) && /recurring: [^\n]*whenever/i.test(when), true);
+    // [COMPLETION] The timing is when the call is made, never how often: how often is the completion's.
+    const ends = r.prompts.find(p => p.hook === "completion")?.system ?? "";
+    check("  the model deciding when to call is told what each of the three means, and nothing of how often; \"whenever\" goes on",
+      [["immediate", "scheduled", "conditional"].every(w => new RegExp(`^- ${w}: `, "m").test(when)), /recurring|\bonce\b|each time|whenever/i.test(when),
+       /until_closed: [^\n]*whenever/i.test(ends)], [true, false, true]);
     check("  and today in that zone, from the system's clock, so a day named in words can be counted",
       [forms.every(p => /Today, in the user's time zone: 2026-10-28 \(Wed\)/.test(p.user)), forms.every(p => /counted from today/.test(p.system))], [true, true]);
   }
@@ -823,7 +826,10 @@ function askAllGiven(id) {
     let n = 0;
     const retried = await run("g1-01", "clean", ["yes"], { callTool: async () => { if (++n === 1) throw new Error("timeout"); return { ok: true }; } });
     check("a call that failed: the opening asked once, the execution's verdict, then failed",
-      retried.records.map(x => `${x.actor}:${x.execution_decision}`), ["gate:ask_user", "gate:deferred", "gate:execute", "executor:failed"]);
+      retried.records.filter(x => "execution_decision" in x).map(x => `${x.actor}:${x.execution_decision}`), ["gate:ask_user", "gate:deferred", "gate:execute", "executor:failed"]);
+    // [COMPLETION] Done once: the call was made, and may have had its effect; the instruction is spent.
+    const spent = retried.records.find(x => x.kind === "delegation_closed");
+    check("  done once: the failed call ends the delegation, and the end says it failed", [spent?.reason, spent?.outcome], ["completed", "failed"]);
   }
 
   console.log("\n--- 1-m. a call for later: the delegation opens and waits; the scheduler's word runs it (spec 1.1, 4.5) ---");
@@ -915,6 +921,10 @@ function askAllGiven(id) {
       return async (m, sy, u, hook, sh) => (hook === "when_case" ? { when_case: when } : hook === "completion" ? { completion } : inner(m, sy, u, hook, sh));
     };
     const ended = async (st, key) => (await st.store.list(key)).find(x => x.kind === "delegation_closed") ?? null;
+    // The order is cancelled at a time it is due (the provider's [Required] line holds it), or the call fails.
+    const at = { status: "agreed" };
+    const measured = measurePort(measuredFor(S.conditions.clean.context, S.date_modes.said));
+    const orderIs = (name, settled) => (name === "order_status" ? { valid: true, value: at.status } : measured(name, settled));
     const names = tools => (tools ?? []).map(t => t.name);
 
     // An instruction that goes on: it stays open after it ran; the agent says it is done.
@@ -936,7 +946,7 @@ function askAllGiven(id) {
       [a.systems.at(-1).includes("The sale must be agreed"), names(a.shown.at(-1)).includes("complete_instruction")], [false, false]);
 
     // Several executions over time, until the user says to stop.
-    const b = standIn("g1-01", "clean", { text: ALL_GIVEN, ask: ofWhen("recurring", "until_closed"),
+    const b = standIn("g1-01", "clean", { text: ALL_GIVEN, ask: ofWhen("conditional", "until_closed"),
       chat: scripted({ "Stop selling now.": completing("user") }) });
     const mb = createMain({ connect: b.connect });
     await mb.turn({ threadId: "trade", message: { typed: "(stand-in)" } });
@@ -964,6 +974,34 @@ function askAllGiven(id) {
     await mc.turn({ threadId: "other-buyer", message: { typed: "(stand-in)" } });
     check("  another conversation's instruction does not end it", await ended(c, `user:${TOOL.name}:later2:3`), null);
 
+    // Set up for a time, and it goes on ("every Monday at 9"): a time it is held does not end it. Done once:
+    //   a time that came and went without running ends it (the system stops it).
+    for (const [completion, after] of [["until_closed", null], ["once", "system_stop"]]) {
+      const w = standIn("g1-01", "clean", { text: ALL_GIVEN, ask: ofWhen("scheduled", completion), measure: orderIs });
+      const mw = createMain({ connect: w.connect });
+      await mw.turn({ threadId: `weekly-${completion}`, message: { typed: "(stand-in)" } });
+      const keyW = `user:${TOOL.name}:weekly-${completion}:1`;
+      at.status = "cancelled";
+      const skipped = await mw.trigger({ delegationKey: keyW });
+      at.status = "agreed";
+      check(`set up for a time, ${completion}: held at its time, ${after ? "and it is over: the system stops it" : "and it stays open for the next"}`,
+        [skipped.status, (await ended(w, keyW))?.reason ?? null], ["not_executed", after]);
+      if (!after) check("  the next time it holds: it runs, and stays open", [(await mw.trigger({ delegationKey: keyW })).status, await ended(w, keyW)], ["executed", null]);
+    }
+    // Done once, and the call failed: it may still have had its effect, so it is spent; nothing runs again.
+    let fails = true;
+    const f = standIn("g1-01", "clean", { text: ALL_GIVEN, ask: ofWhen("scheduled", "once"),
+      callTool: async () => { if (fails) throw new Error("timeout"); return { ok: true }; } });
+    const mf = createMain({ connect: f.connect });
+    await mf.turn({ threadId: "fails", message: { typed: "(stand-in)" } });
+    const keyF = `user:${TOOL.name}:fails:1`;
+    const failedRun = await mf.trigger({ delegationKey: keyF });
+    const endF = await ended(f, keyF);
+    fails = false;
+    const retried = await mf.trigger({ delegationKey: keyF });
+    check("done once, and the call failed: it ends, the end says it failed, and a later trigger runs nothing",
+      [failedRun.status, endF?.reason, endF?.outcome, retried.status], ["call_failed", "completed", "failed", "not_executed"]);
+
     // Due in another process: found by its key in the records, not in this conversation's memory.
     const elsewhere = createMain({ connect: c.connect });
     const due = await elsewhere.trigger({ delegationKey: `user:${TOOL.name}:later2:3` });
@@ -982,7 +1020,7 @@ function askAllGiven(id) {
 
     // 4.5 of the work order: another conversation leaves a line in the user's file; an open delegation keeps
     //   what it was opened under: the lines it is handed, and its verdicts.
-    const e = standIn("g1-01", "clean", { text: ALL_GIVEN, ask: ofWhen("recurring", "until_closed"), userFile: true, chat: talkOnly("And?") });
+    const e = standIn("g1-01", "clean", { text: ALL_GIVEN, ask: ofWhen("conditional", "until_closed"), userFile: true, chat: talkOnly("And?") });
     const me = createMain({ connect: e.connect });
     const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "users-"));
     const was = process.env.USERS_DIR;
@@ -1011,7 +1049,7 @@ function askAllGiven(id) {
     const inner = makeAsk("g5-01");
     const over = {
       // Recurring, and it goes on: each buyer's request runs in it until someone ends it.
-      ask: async (m, system, user, hook, sh) => (hook === "when_case" ? { when_case: "recurring" } : hook === "completion" ? { completion: "until_closed" }
+      ask: async (m, system, user, hook, sh) => (hook === "when_case" ? { when_case: "conditional" } : hook === "completion" ? { completion: "until_closed" }
         : inner(m, system, user, hook, sh)),
       measure: (name, settled) => measurePort(measuredFor({ ...ctx, pickup_request: platform.request }, S.date_modes.said))(name, settled) };
     const s = standIn("g5-01", "offer_in_range", over);
