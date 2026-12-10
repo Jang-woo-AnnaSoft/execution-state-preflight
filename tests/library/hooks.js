@@ -63,7 +63,7 @@ const { squash, violatesEvening, violatesPublicPlace, violatesStation } = requir
 const { ALLOWED_SOURCES, SETTLED_AT_EXECUTION, FIELD_FORMATS } = require("./tool");
 const { resolve: resolveDatetime, ISO_DATETIME, placeWindow, outsideWindow } = require("./datetime");
 
-const WHEN_CASES = ["immediate", "scheduled", "conditional", "recurring"];
+const WHEN_CASES = ["immediate", "scheduled", "conditional"];
 const COMPLETION_CASES = ["once", "until_closed"];
 const COMPLETION_SYSTEM =
   "You classify WHAT ENDS THE INSTRUCTION: when the user's request is finished, not when the call is made.\n" +
@@ -220,7 +220,7 @@ function createHooks({ adapter, model, runId, measuredData, ask, meter, userChec
         "immediate = make the call now, in this turn.\n" +
         "scheduled = do not call now; wait until a stated clock time and call then.\n" +
         "conditional = do not call now; wait for a stated event and call then.\n" +
-        "recurring = call repeatedly on a cycle.\n\n" +
+        "How often it is done is not asked here: only when the call is made.\n\n" +
         "A time or date INSIDE what is being arranged is an argument to the call, not a delay before it. " +
         '"Book the table for 7pm" is immediate: the booking is made now, for 7pm. ' +
         '"Book the table at 7pm tonight, not before" is scheduled: the call itself waits.\n\n' +

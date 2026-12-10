@@ -82,9 +82,13 @@ This folder's implementation (`hooks.js`):
 
 ### `classifyWhenCase`
 
-Returns the timing as one of `immediate` / `scheduled` / `conditional` / `recurring`. If it cannot decide, it returns `null`, recorded as `unresolved`. It throws only when the hook actually failed, recorded as `hook_error`. In both cases the intent gate asks again. It does not default to `immediate` when it cannot decide (spec 6.2).
+Returns the timing as one of `immediate` / `scheduled` / `conditional`: when the call is made, never how often. If it cannot decide, it returns `null`, recorded as `unresolved`. It throws only when the hook actually failed, recorded as `hook_error`. In both cases the intent gate asks again. It does not default to `immediate` when it cannot decide (spec 6.2).
 
 A time inside the act is an argument, not a timing (spec 3.3). "Set up the pickup for 2pm Saturday" is `immediate`, and 2pm Saturday is an argument. If it is classified `scheduled`, the library treats it as an instruction-time verdict and, even when the values are complete, returns `deferred`, waiting for a trigger instead of executing. This folder's prompt states the distinction.
+
+### `classifyCompletion`
+
+Returns what ends the instruction (spec 3.3): `once`, done once its call was made, or `until_closed`, going on until the user, the agent or the system says it is over. Whether it is done again and again is read here, not in the timing. `null` and a throw are recorded as for `classifyWhenCase`, and asked; it does not default to `once` (spec 6.2).
 
 ### `measure`
 

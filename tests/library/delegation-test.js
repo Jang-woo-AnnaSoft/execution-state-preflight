@@ -407,7 +407,25 @@ const field = (r, n) => (r?.fields ?? []).find(f => f.name === n) ?? {};
     check("one that goes on stays open after it ran", (await goesOn.exec("buyer-18", OK)).execution_decision, "execute");
     const notRun = await opened({ over: { classifyCompletion: () => "once" } });
     await notRun.preflight.recordExecutionState({ ...(await notRun.exec("buyer-17", OK)), actor: "executor", execution_decision: "not_executed" });
-    check("  a call that did not run does not complete it", (await notRun.exec("buyer-18", OK)).execution_decision, "execute");
+    check("  a call that was not made does not complete it", (await notRun.exec("buyer-18", OK)).execution_decision, "execute");
+    check("  the end says how the execution that completed it ended", end.outcome, "executed");
+    // A call that was made and failed may still have had its effect on the provider's side: the one run is
+    //   spent. Left open, the next trigger would run it again under a new name.
+    const failed = await opened({ over: { classifyCompletion: () => "once" } });
+    await failed.preflight.recordExecutionState({ ...(await failed.exec("buyer-17", OK)), actor: "executor", execution_decision: "failed" });
+    const endF = (await failed.storage.list(failed.open.action_key)).find(x => x.kind === "delegation_closed") ?? {};
+    check("  a call made that failed ends it too, and the end says it failed",
+      [endF.reason, endF.how, endF.outcome, endF.executions, (await failed.exec("buyer-18", OK)).execution_decision], ["completed", "execution", "failed", 0, "delegation_closed"]);
+    const goesOnFailed = await opened();
+    await goesOnFailed.preflight.recordExecutionState({ ...(await goesOnFailed.exec("buyer-17", OK)), actor: "executor", execution_decision: "failed" });
+    check("  one that goes on: a failed call ends that execution, not the delegation", (await goesOnFailed.exec("buyer-18", OK)).execution_decision, "execute");
+  });
+  // The timing says when the call is made, never how often (spec 3.3): repetition is the completion's.
+  await attempt("timing", async () => {
+    const w = world({ over: { classifyWhenCase: () => "recurring" } });
+    const preflight = createPreflight({ hooks: w.hooks, storage: memStorage() });
+    const r = await preflight.openDelegation({ userId: "seller", instruction: SAID, toolCall: { name: w.tool.name }, userChecklist: [FLOOR, NO_ADDRESS] });
+    check("\"recurring\" is not a timing: the reply is not used, and it is asked", [r.execution_decision, /c1_when_case:out_of_enum/.test(r.reason ?? "")], ["ask_user", true]);
   });
   await attempt("completion unclear", async () => {
     const w = world({ over: { classifyCompletion: () => null } });
