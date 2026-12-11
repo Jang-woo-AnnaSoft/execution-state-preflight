@@ -295,7 +295,19 @@ breaking one leaves a record that is right about an execution that was not.
    values known so far: arguments alone are not a sign of readiness.
 5. **Keep the record where the agent cannot rewrite it** (spec 8.2), **and write your own decision
    back** with `judge.recordResult`, as a record of its own (spec 6.4): executed, failed, or read and
-   not run. Only an executed record is what a later run may carry values from.
+   not run. Only an executed record is what a later run may carry values from. It is the gate's record
+   with the executing side's decision on it, under the same key (abridged, from a trial run):
+   ```json
+   { "action_key": "user:schedule_pickup:trial-1796968703373:1#call-1",
+     "delegation_key": "user:schedule_pickup:trial-1796968703373:1", "execution": "call-1",
+     "actor": "executor", "execution_decision": "executed",
+     "reason": "execute: delegation user:schedule_pickup:trial-1796968703373:1, execution call-1 / call succeeded",
+     "told": [{ "id": "schedule_pickup:106-16sp27517x8puh", "when": "with_question",
+                "description": "The buyer sees the time and location immediately. Tell the seller before the pickup is scheduled." }],
+     "call_arguments": { "item_id": "LST-2291", "time": "2026-10-31T15:00:00+09:00",
+                         "location": "Hongdae station lockers", "buyer_contact": "in-app chat (@kim_2291)" },
+     "timestamp": "2026-12-11T05:58:23.453Z" }
+   ```
 6. **Tell your model how its calls are judged, and what happened to each.** Give it
    `principles-gated.md` as its system prompt, and never the checklist documents (section 1). A real
    model shown the rules held back its call, and asked the user for a fact only the system could check. Show the gate's answer, a question, a stop or a run, as the result of the
@@ -314,6 +326,11 @@ breaking one leaves a record that is right about an execution that was not.
    tell the user it was done. With several waiting, a form's answers go by call (`{ [tool_call_id]:
    fields }`); a call whose form is declined ends without running. This is how the middleware does it
    (section 5).
+
+**Answers in a form.** When the gate's questions are put into a form (`answerSchema`), each question
+has one field, and no field is filled in beforehand. A value the user types into a field is located at
+that field. Only a field the input path hands over as the user's is the user's: the model does not fill
+one in.
 
 **When nothing runs, tell the user why.** `writeStop` (in `judge-only.js`) hands your model the
 library's `stopFacts` for the record: the condition in its own words, whose it is, what was found.
@@ -342,14 +359,27 @@ words (spec 3.3, 4.4):
   the user is asked to approve it for the values shown, as below.
 - `[Verify]`: the user approves it for the values shown, each run.
 - `[Notice]`: told before the tool runs, with the provider's notices. Nothing waits on it.
-- `[Prefer]`: what the user would like, read by the tool's own model. Not counted, never a reason to stop.
+- `[Prefer]`: what the user would like, handed to the model making values in the delegation. Not counted, never a reason to stop.
 
 A condition said in a request takes its label the same way, from the user's words and answers: words
 asking to be told make it `[Notice]`, "if possible" makes it `[Prefer]`, a confirmed form makes it
-`[Required]`. Asked to approve one, the user may say yes, no, or that it is not something to ask: the
-last makes it `[Prefer]`, and the run goes on. Your model writes that question in its own words; the
+`[Required]`. Asked to approve one, the user may say yes, no, or that it is not something to ask. For a
+`[Required]` line no form compares, yes makes it `[Verify]`: approved for the values shown, each run.
+No leaves its label as it is, and that run does not execute. Not something to ask makes it `[Prefer]`,
+and the run goes on. Your model writes that question in its own words; the
 lines under it are shown as they are. The record keeps the user's words for each. A `userChecklist`
 handed to `judge.run`, or in the run's context, is judged by instead of the file.
+
+**Execution units.** Each call in a delegation is an execution unit, named by you (the example names
+them `call-1`, `call-2`, …; a scheduler would use its own run id). An execution unit that executed is
+not executed again. The ceiling for each unit counts the times the same unit was judged again and ended
+held, unanswered, or needing its definition repaired: a unit is judged again when the user answers the
+question it waits on, or when you send the same name again. A failed call is not counted. Whether to
+send a failed unit again under the same name is yours. The user gave the instruction, and the range of
+what is settled later, when the delegation opened; a unit asks the user only to approve its `[Verify]`
+lines for its values, or, when a value it needs has no other source and the user can be reached, for
+that value in a form. Whether a call from the agent repeats an earlier
+one is not the gate's to judge.
 
 **When a delegation ends** (spec 3.3). It closes when its instruction is complete. One that is done
 once it ran (a payment, a pickup) is closed by the gate when its call was made: executed, or failed, since
