@@ -43,9 +43,10 @@ const defaultConnect = require(path.join(ADOPT, "connect"));
 
 function createAgent({ connect = defaultConnect, userId = "user", system = systemPrompt(), callbacks } = {}) {
   let built = null;
+  const mw = preflightMiddleware({ connect, userId });
   const agent = () => (built ??= (async () => createLangChainAgent({
     model: await connect.chatModel(), tools: await langChainTools(connect), systemPrompt: system,
-    checkpointer: connect.checkpointer, middleware: [preflightMiddleware({ connect, userId })],
+    checkpointer: connect.checkpointer, middleware: [mw],
   }))());
   const checklists = new Map();
   // Left out, the gate reads the user's conditions from their file for each tool (connect.readUserChecklist).
@@ -158,11 +159,14 @@ function createAgent({ connect = defaultConnect, userId = "user", system = syste
   // [DELEGATION] Your scheduler's word that something set up for later is due (middleware.js, later): a run
   //   with context { trigger: true }. note: what is due, put to the model as the system's word (trust
   //   "system"): when, not a value, and not the user's words. The model's call in this run is the delegation's execution; the user is not asked.
+  //   The note carries the delegation's lines (dueMessage): the run may be where the conversation does not.
   async function trigger({ threadId, note }) {
     const a = await agent(), config = configOf(threadId);
     const before = await nOf(a, config);
-    await a.invoke({ messages: [humanMessage([{ trust: "system", origin: "scheduler", text: note }])] },
-                   { ...config, context: { ...config.context, trigger: true } });
+    const open = Object.values((await a.getState(config))?.values?.preflightDelegations ?? {}).find(d => d?.key && !d.ended);
+    const message = open && mw?.dueMessage ? await mw.dueMessage({ text: note, delegationKey: open.key })
+      : humanMessage([{ trust: "system", origin: "scheduler", text: note }]);
+    await a.invoke({ messages: [message] }, { ...config, context: { ...config.context, trigger: true } });
     return report(a, config, before);
   }
 

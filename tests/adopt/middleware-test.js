@@ -75,15 +75,16 @@ function setup(id, condition, over = {}) {
   // The first message carries the scenario's context, labelled as the stand-in's input is elsewhere.
   const labelMessage = (m, i) => (i === 0 ? buildUserTurn(ctx, text, date).segments : [{ trust: "user", text: String(m.content) }]);
   // What the agent's model is given at each call (systemMessage): seen inside the gate's middleware.
-  // What the model is sent at each call: its system message, its tools, and the last message (where the
-  //   delegation's lines go: the system message and the tools stay the same, so a model's earlier
-  //   reasoning, bound to them, stays valid).
-  const systems = [], toolsSeen = [], lasts = [];
+  // What the model is sent at each call: its system message, its tools, and its messages. A provider binds
+  //   a model's reasoning to everything sent before it: the system message and the tools stay the same,
+  //   and each call's messages begin with the last call's, unchanged.
+  const systems = [], toolsSeen = [], sent = [];
   const seen = createMiddleware({ name: "SeenByModel", wrapModelCall: async (request, handler) => {
     systems.push(String(request.systemMessage?.text ?? request.systemMessage?.content ?? request.systemPrompt ?? ""));
     toolsSeen.push((request.tools ?? []).map(x => x.name));
-    const last = request.messages?.at(-1)?.content;
-    lasts.push(typeof last === "string" ? last : JSON.stringify(last ?? "")); return handler(request); } });
+    sent.push((request.messages ?? []).map(m => ({ type: m.getType?.() ?? m._getType?.(),
+      content: typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? "") })));
+    return handler(request); } });
   const agent = createAgent({ model, tools: [pickup], checkpointer: new MemorySaver(),
     middleware: [preflightMiddleware({ connect, labelMessage, userChecklist: over.userChecklist ?? ins.user_checklist ?? [] }), seen] });
   const config = { configurable: { thread_id: `m${++thread}` } };
@@ -92,7 +93,7 @@ function setup(id, condition, over = {}) {
   const execKey = n => `${key}#call-${n}`;
   const waiting = async () => (await agent.graph.getState(config)).tasks.flatMap(t => t.interrupts ?? []).map(x => x.value);
   return {
-    agent, config, prompts, calls, events, store, key, execKey, waiting, systems, toolsSeen, lasts,
+    agent, config, prompts, calls, events, store, key, execKey, waiting, systems, toolsSeen, sent,
     start: () => agent.invoke({ messages: [new HumanMessage("(stand-in)")] }, config),
     resume: value => agent.invoke(new Command({ resume: value }), config),
     say: words => agent.invoke({ messages: [new HumanMessage(words)] }, config),
@@ -394,15 +395,16 @@ const count = (list, hook) => list.filter(h => h === hook).length;
     state = await due();
     check("  the next time it holds: it runs, and that completes it (the gate ends it)",
       [t.calls.length, state.preflightDelegations?.[TOOL.name]?.ended, (await t.store.list(t.key)).at(-1)?.closed_by], [1, true, "gate"]);
-    // [DELEGATION LINES] While it is open, the model is given its lines at every call: fixed when it opened,
-    //   the provider's [Required], [Verify] and [Notice]. Before it opened, and once it ended, not.
+    // [DELEGATION LINES] While it is open, the result of each call in it carries its lines: fixed when it
+    //   opened, the provider's [Required], [Verify] and [Notice]. Before it opened, and once it ended, not.
     const LINE = "[Required] The sale must be agreed, as shown by the order status.";
-    const has = x => x.includes(LINE);
-    check("  the model's calls while it was open carry its lines; the first, before it opened, and the last, after it ended, do not",
-      [has(t.lasts[0]), t.lasts.slice(1, -1).length > 0 && t.lasts.slice(1, -1).every(has), has(t.lasts.at(-1))], [false, true, false]);
-    check("  under a heading that says whose lines they are", t.lasts.slice(1, -1).every(x => /The provider's lines/.test(x)), true);
-    check("  as the last message: the system message and the tools are the same at every call",
-      [new Set(t.systems).size, new Set(t.toolsSeen.map(n => n.join())).size, t.systems.some(has)], [1, 1, false]);
+    const carrying = msgs => msgs.filter(m => m.type === "tool" && m.content.includes(LINE));
+    check("  the results of its calls while it was open carry its lines; the first call is sent none, the one that ended it adds none",
+      [carrying(t.sent[0]).length, carrying(t.sent.at(-2)).length > 0, carrying(t.sent.at(-1)).length - carrying(t.sent.at(-2)).length], [0, true, 0]);
+    check("  under a heading that says whose lines they are", carrying(t.sent.at(-1)).every(m => /The provider's lines/.test(m.content)), true);
+    check("  each call is sent what the last was sent, unchanged, and more; the system message and the tools are the same",
+      [t.sent.every((m, i) => i === 0 || JSON.stringify(m.slice(0, t.sent[i - 1].length)) === JSON.stringify(t.sent[i - 1])),
+       new Set(t.systems).size, new Set(t.toolsSeen.map(n => n.join())).size, t.systems.some(x => x.includes(LINE))], [true, 1, 1, false]);
   }
 
   console.log("\n--- [DELEGATION] it ended under its own records: let go by what they say, not by a verdict's name ---");
@@ -448,8 +450,9 @@ const count = (list, hook) => list.filter(h => h === hook).length;
     check("  the user says stop, and the model says so: it ends complete, known from the user's words",
       [end?.reason, end?.how, end?.closed_by, state.preflightDelegations?.[TOOL.name]?.ended, state.preflightLast?.ended?.[0]?.key], ["completed", "user", "user", true, t.key]);
     await t.say("Anything else?");
-    check("  after that: no lines handed; the system message and the tools never changed",
-      [t.lasts.at(-1).includes("The sale must be agreed"), new Set(t.systems).size, new Set(t.toolsSeen.map(n => n.join())).size], [false, 1, 1]);
+    check("  each call is sent what the last was sent, unchanged, and more; the system message and the tools never changed",
+      [t.sent.every((m, i) => i === 0 || JSON.stringify(m.slice(0, t.sent[i - 1].length)) === JSON.stringify(t.sent[i - 1])),
+       new Set(t.systems).size, new Set(t.toolsSeen.map(n => n.join())).size], [true, 1, 1]);
 
     // Set up for later: a message ends nothing; a new instruction for its tool ends it, and opens a new one.
     const u = setup("g1-01", "clean", { text: ALL_GIVEN, ask: goesOn("scheduled", "once"),

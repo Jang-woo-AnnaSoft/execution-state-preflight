@@ -45,8 +45,8 @@
  *     the model, and COMPLETION=until_closed what ends it (connect.js, COMPLETION)
  *   --kept "<line>"   a line already in the seller's file for the tool (repeatable). The gate reads the
  *     file as in use, through connect.js, and it is printed before and after. After the replies, one more
- *     message ends the delegation, marked as such (it is not an answer), so what the gate writes to the
- *     file when the delegation ends shows. What happens in between is the model's conversation with the
+ *     message from the seller, marked as such (it is not an answer). A done-once pickup ends when it runs,
+ *     and what the gate writes to the file then shows. What happens in between is the model's conversation with the
  *     seller: read the model's question first, then the verdict. Three examples, a [Required] line no
  *     form compares and three ways the seller may answer. Each reply guesses at the question asked: the
  *     model asks about the time, and may ask about the listing, so each also confirms both, or the
@@ -304,11 +304,11 @@ const short = (v, n = 400) => { const s = typeof v === "string" ? v : JSON.strin
     show(r);
   }
 
-  // --kept: the seller's next message ends the delegation, and what it writes to their file shows.
+  // --kept: one more message from the seller (it ends nothing by itself), and the file after.
   if (keptFile) {
-    console.log("\n(a next message from the seller, which ends the delegation; not an answer): Thanks.\n");
+    console.log("\n(a next message from the seller; not an answer): Thanks.\n");
     const end = await main.turn({ threadId, message: { typed: "Thanks." } });
-    log.turns.push({ said: "Thanks.", ends_delegation: true, result: end });
+    log.turns.push({ said: "Thanks.", after_replies: true, result: end });
     showFile("after");
     log.file_after = fs.readFileSync(keptFile, "utf8");
   }

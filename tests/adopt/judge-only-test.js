@@ -45,20 +45,19 @@ let thread = 0;
 
 function standIn(id, condition, over = {}) {
   const ctx = S.conditions[condition].context, date = S.date_modes.said;
-  const calls = [], shown = [], prompts = [], heard = [], events = [], systems = [], lasts = [];
+  const calls = [], shown = [], prompts = [], heard = [], events = [], systems = [];
   const chatInner = makeChat();
   const askInner = over.ask ?? makeAsk(id);
   const ins = S.instructions.find(i => i.id === id), text = over.text ?? ins.text;
   let first = true;
   const store = over.store ?? baseStoreRecords();
   return {
-    calls, store, shown, prompts, heard, events, systems, lasts,
+    calls, store, shown, prompts, heard, events, systems,
     connect: {
       // Every prompt the gate's model calls were sent, kept for the checks.
       ask: shapes.watch(async (m, system, user, hook, schema) => { prompts.push({ hook, system, user }); return askInner(m, system, user, hook, schema); }),
       // What the agent's model is given, kept for the checks.
       chat: async a => { shown.push(a?.tools ?? null); heard.push(a?.messages ?? null); systems.push(String(a?.system ?? ""));
-        lasts.push(String(a?.messages?.at(-1)?.content ?? ""));
                          return over.chat ? over.chat(a, chatInner) : chatInner(a); },
       listTools: async () => [over.tool ?? TOOL],
       readToolDefinition: async name => [over.tool ?? TOOL].find(t => t.name === name),
@@ -906,23 +905,27 @@ function askAllGiven(id) {
       [first.status, s.calls.length, first.ended ?? [], (await s.store.list(key)).some(x => x.kind === "delegation_closed")], ["not_executed", 0, [], false]);
     // [DELEGATION LINES] While it is open, the model is given its lines when it is called: fixed when it
     //   opened, not read from the user's file again (a line written there now is not among them).
-    const before = s.lasts.length;
+    const before = s.heard.length;
     const dir = process.env.USERS_DIR;
     fs.writeFileSync(path.join(dir, `${TOOL.name}.md`), "## Conditions\n[Required] Never on Sundays.\n");
     await say("Is the pickup set?");
-    const whileOpen = s.lasts.slice(before).join("\n");
+    const toolText = h => (h ?? []).filter(m => m.role === "tool").map(m => m.content).join("\n");
+    const whileOpen = s.heard.slice(before).map(toolText).join("\n");
     check("  a turn while it is open: the model is given its lines, as they were when it opened",
       [whileOpen.includes("[Required] The sale must be agreed, as shown by the order status."), whileOpen.includes("[Required] Nothing after 8pm"),
-       whileOpen.includes("Never on Sundays"), s.lasts.slice(0, 1).join("").includes("The sale must be agreed")], [true, true, false, false]);
-    check("  as the last message: the system prompt is the same at every call", [new Set(s.systems).size, s.systems.some(x => x.includes("The sale must be agreed"))], [1, false]);
+       whileOpen.includes("Never on Sundays"), toolText(s.heard[0]).includes("The sale must be agreed")], [true, true, false, false]);
+    check("  in its call's result, which stays: each call is sent what the last was sent, unchanged, and more; the system prompt is the same",
+      [s.heard.every((m, i) => i === 0 || JSON.stringify(m.slice(0, s.heard[i - 1].length)) === JSON.stringify(s.heard[i - 1])),
+       new Set(s.systems).size, s.systems.some(x => x.includes("The sale must be agreed"))], [true, 1, false]);
     fs.rmSync(path.join(dir, `${TOOL.name}.md`));
     status = "agreed";
     const second = await main.trigger({ delegationKey: key });
     check("  the next time it holds: it runs, and that completes it (the gate ends it)",
       [second.status, s.calls.length, (await s.store.list(key)).at(-1)?.kind, second.ended?.[0]?.executions], ["executed", 1, "delegation_closed", 1]);
-    const after = s.lasts.length;
+    const after = s.heard.length;
+    const carried = h => (h ?? []).filter(m => m.role === "tool" && m.content.includes("The sale must be agreed")).length;
     await say("Thanks.");
-    check("  ended: the model is not given them any more", s.lasts.slice(after).some(x => x.includes("The sale must be agreed")), false);
+    check("  ended: no result carries them any more", carried(s.heard.at(-1)) - carried(s.heard[after - 1]), 0);
   }
 
   console.log("\n--- 1-q3. [COMPLETION] a delegation ends when its instruction is complete, or with a new instruction ---");
@@ -956,8 +959,9 @@ function askAllGiven(id) {
     check("  the agent says it is done: it ends complete, known from the agent's judgment",
       [done.status, endA?.reason, endA?.how, endA?.closed_by, (done.ended ?? []).map(e => e.key)], ["completed", "completed", "agent", "agent", [keyA]]);
     await ma.turn({ threadId: "goes-on", message: { typed: "How is it going?" } });
-    check("  after that: no lines handed; the system prompt and the tools never changed",
-      [a.lasts.at(-1).includes("The sale must be agreed"), new Set(a.systems).size, new Set(a.shown.map(t => names(t).join())).size], [false, 1, 1]);
+    check("  each call is sent what the last was sent, unchanged, and more; the system prompt and the tools never changed",
+      [a.heard.every((m, i) => i === 0 || JSON.stringify(m.slice(0, a.heard[i - 1].length)) === JSON.stringify(a.heard[i - 1])),
+       new Set(a.systems).size, new Set(a.shown.map(t => names(t).join())).size], [true, 1, 1]);
 
     // Several executions over time, until the user says to stop.
     const b = standIn("g1-01", "clean", { text: ALL_GIVEN, ask: ofWhen("conditional", "until_closed"),
@@ -1043,11 +1047,11 @@ function askAllGiven(id) {
       await me.turn({ threadId: "conv1", message: { typed: "(stand-in)" } });
       const keyE = `user:${TOOL.name}:conv1:1`;
       fs.writeFileSync(path.join(dir, `${TOOL.name}.md`), "## Conditions\n[Required] No pickup on a Saturday. (approved by user, 2026-12-10T00:00:00Z, in chat)\n");
-      const before = e.lasts.length;
+      const before = e.heard.length;
       await me.turn({ threadId: "conv1", message: { typed: "And?" } });
       const r = await me.trigger({ delegationKey: keyE });
       check("a line another conversation left in the file: not handed to this delegation, and not judged in it",
-        [e.lasts.slice(before).join("\n").includes("Saturday"), r.status], [false, "executed"]);
+        [e.heard.slice(before).flat().some(m => m.role === "tool" && m.content.includes("Saturday.")), r.status], [false, "executed"]);
     } finally {
       if (was === undefined) delete process.env.USERS_DIR; else process.env.USERS_DIR = was;
     }
