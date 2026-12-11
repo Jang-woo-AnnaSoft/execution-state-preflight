@@ -275,6 +275,8 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
       "- once: finished once the requested change has been made one time (pay this, book that, send it).\n" +
       "- until_closed: goes on until someone says it is over: an ongoing task, a standing arrangement, " +
       "something to keep doing each time a thing happens (\"whenever\", \"every\").\n" +
+      "A condition the user says to keep from now on, or always, is about later instructions: it does not " +
+      "make this act go on.\n" +
       'If the instruction does not settle this, answer {"completion": null}.\nReturn JSON only.',
       `Instruction:\n${trustedText(instruction)}\n\nReply as {"completion": "..."}`, "completion");
     if (out && "completion" in out && out.completion === null) return null;

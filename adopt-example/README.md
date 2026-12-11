@@ -386,7 +386,7 @@ once it ran (a payment, a pickup) is closed by the gate when its call was made: 
 a failed call may still have had its effect (the end says which). If it was set up for a time that came
 and went without its call made, the system stops it. One
 that goes on (an edit, a negotiation, a request each time a buyer asks) closes when the agent says it is
-done or hears the user say stop (`complete_instruction`, offered to the model only while one is open),
+done or hears the user say stop (`complete_instruction`, always in the model's tools),
 or when your system says it is over (`main.complete` in the loop; `endDelegation` with reason
 `"completed"` and how `"system"`). Before that, a call of its tool after a new message of the user is a
 new instruction: the one open ends (`replaced`), whatever its timing, and a new one opens. A message alone
@@ -414,8 +414,10 @@ written when the delegation ends:
 - **One-use.** A value line ending in `(one-use)` is used up by the delegation that took it: taken out
   when that delegation ends.
 - **The delegation's lines.** The gate hands the delegation's labeled lines to the model making values
-  in it, at every call while it is open (`judge.lines`), from the record that opened it. Nothing is
-  written to the user's file for a delegation.
+  in it, at every call while it is open (`judge.lines`), from the record that opened it, as the last
+  message of that call; it is not kept in the conversation. The system prompt and the tools stay the
+  same from call to call: a model's reasoning from earlier calls is bound to them, and a provider refuses
+  it when they change. Nothing is written to the user's file for a delegation.
 
 `endDelegation` (`judge-only.js`) does this when a delegation ends, in the loop and in the middleware.
 Each write is recorded under the user and the tool (`judge.recordKeep`). The gate then asks only for what neither the

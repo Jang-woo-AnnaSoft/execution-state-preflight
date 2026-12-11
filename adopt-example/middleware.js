@@ -35,7 +35,7 @@
  * The agent needs a checkpointer: interrupt() does not run without one.
  */
 
-const { createMiddleware, ToolMessage, HumanMessage, AIMessage, SystemMessage, tool } = require("langchain");
+const { createMiddleware, ToolMessage, HumanMessage, AIMessage, tool } = require("langchain");
 const { interrupt, Command } = require("@langchain/langgraph");
 const { withLangGraph } = require("@langchain/langgraph/zod");
 const { z } = require("zod");
@@ -156,8 +156,8 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
     const { closed, written } = await endDelegation({ judge, connect, userId }, { delegationKey: d.key, reason, how });
     return { tool, key: d.key, reason: closed?.reason ?? null, how: closed?.how ?? null, executions: closed?.executions ?? null, written };
   };
-  // [COMPLETION] The model's way to say an instruction is finished (judge-only.js COMPLETE_TOOL): offered
-  //   while a delegation is open. The middleware takes the call; nothing runs.
+  // [COMPLETION] The model's way to say an instruction is finished (judge-only.js COMPLETE_TOOL): always
+  //   offered, so the tools do not change. The middleware takes the call; nothing runs.
   const completeTool = tool(async () => COMPLETED, { name: COMPLETE_TOOL.name, description: COMPLETE_TOOL.description, schema: COMPLETE_TOOL.inputSchema });
   const steps = connect.steps ?? connect.store;   // where the judging steps are kept (connect.js steps)
   const judge = createJudge({
@@ -214,18 +214,19 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       return { preflightDelegations: Object.fromEntries(open.map(([tool, d]) => [tool, { ...d, ended: true }])),
                preflightLast: { ...(state.preflightLast ?? {}), ended } };
     },
-    // [DELEGATION LINES] While a delegation is open, the model is given its lines at every call, in the system
-    //   message: from the record that opened it (judge.lines), not from the user's file. Once it ended, not.
-    //   [COMPLETION] The model is offered complete_instruction only while a delegation is open.
+    // [DELEGATION LINES] While a delegation is open, the model is given its lines at every call, as the last
+    //   message, from the record that opened it (judge.lines), not from the user's file. Once it ended, not.
+    //   The message is for this call only: it is not kept in the conversation. The system message and the
+    //   tools stay the same at every call (complete_instruction is always there): a model's reasoning from
+    //   earlier calls is bound to them, and a provider refuses it when they change.
     wrapModelCall: async (request, handler) => {
       const open = [];
       for (const [tool, d] of Object.entries(request.state?.preflightDelegations ?? {})) {
         if (d?.key && !d.ended) open.push({ tool, lines: await judge.lines(d.key) });
       }
-      const tools = open.length ? request.tools : (request.tools ?? []).filter(t => t?.name !== COMPLETE_TOOL.name);
       const text = linesText(open);
-      if (!text) return handler({ ...request, tools });
-      return handler({ ...request, tools, systemMessage: request.systemMessage ? request.systemMessage.concat(`\n\n${text}`) : new SystemMessage(text) });
+      if (!text) return handler(request);
+      return handler({ ...request, messages: [...request.messages, humanMessage([{ trust: "system", origin: "gate", text }])] });
     },
     wrapToolCall: async (request, handler) => {
       const { toolCall } = request;

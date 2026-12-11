@@ -368,14 +368,17 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
       endedNow = await newMessage(threadId);
       conversation.push(...connect.labelInput(message));                                        // 1
       const listed = await connect.listTools();
-      // While an instruction is open, the agent may say it is finished (COMPLETE_TOOL).
-      const tools = [...judge.toolsForModel(listed), ...(openNow(stateOf(threadId)).length ? [COMPLETE_TOOL] : [])];   // 6
-      // [DELEGATION LINES] The lines of the delegations open in this conversation, with the system prompt,
-      //   at every call: from the records that opened them.
+      // The agent may say an instruction is finished (COMPLETE_TOOL): always offered, so the tools do not
+      //   change from call to call.
+      const tools = [...judge.toolsForModel(listed), COMPLETE_TOOL];                         // 6
+      // [DELEGATION LINES] The lines of the delegations open in this conversation, at every call, as the last
+      //   message, from the records that opened them. Not kept in the conversation. The system prompt and
+      //   the tools stay the same: a model's reasoning from earlier calls is bound to them.
       const open = [];
       for (const [tool, d] of openNow(stateOf(threadId))) open.push({ tool, lines: await judge.lines(d.key) });
       const held = linesText(open);
-      const out = await connect.chat({ system: held ? `${system}\n\n${held}` : system, messages: messagesFor(conversation), tools });
+      const out = await connect.chat({ system, tools,
+        messages: [...messagesFor(conversation), ...(held ? [{ role: "user", content: `[system] ${held}` }] : [])] });
       // Every call the model made, in order. A call without an id is given one, once: the verdict is tied
       //   to the call by it (tool_call.id in the record), and it stays with the call while it waits.
       const calls = (Array.isArray(out?.toolCalls) ? out.toolCalls : out?.toolCall ? [out.toolCall] : [])
