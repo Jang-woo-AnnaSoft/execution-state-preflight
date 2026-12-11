@@ -3,7 +3,8 @@
 /**
  * The stand-in agent model (stub.js's makeChat) as a LangChain chat model, for demo-agent.js on createAgent.
  * It is handed the same request a connect.chat gets ({ system, messages, tools }). After a tool's result
- * it answers in words, as a real model ends its turn.
+ * it answers in words, as a real model ends its turn (the gate's message with a delegation's lines, last
+ * while one is open, is not what it answers).
  */
 
 const path = require("path");
@@ -21,7 +22,10 @@ class StubChatModel extends BaseChatModel {
   async _generate(messages) {
     const type = m => m.getType?.() ?? m._getType?.();
     let out;
-    if (type(messages.at(-1)) === "tool") out = { text: "Done." };
+    // The gate's message with a delegation's lines comes last when one is open: what came before it decides.
+    const gates = m => type(m) === "human" && m.additional_kwargs?.preflight_segments?.every?.(x => x.origin === "gate");
+    const last = [...messages].reverse().find(m => !gates(m));
+    if (type(last) === "tool") out = { text: "Done." };
     else {
       const system = messages.filter(m => type(m) === "system").map(textOf).join("\n");
       const rest = messages.filter(m => type(m) !== "system").map(m => (type(m) === "human" ? { role: "user", content: textOf(m) }

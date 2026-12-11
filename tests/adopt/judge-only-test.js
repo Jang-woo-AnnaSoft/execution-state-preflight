@@ -45,19 +45,20 @@ let thread = 0;
 
 function standIn(id, condition, over = {}) {
   const ctx = S.conditions[condition].context, date = S.date_modes.said;
-  const calls = [], shown = [], prompts = [], heard = [], events = [], systems = [];
+  const calls = [], shown = [], prompts = [], heard = [], events = [], systems = [], lasts = [];
   const chatInner = makeChat();
   const askInner = over.ask ?? makeAsk(id);
   const ins = S.instructions.find(i => i.id === id), text = over.text ?? ins.text;
   let first = true;
   const store = over.store ?? baseStoreRecords();
   return {
-    calls, store, shown, prompts, heard, events, systems,
+    calls, store, shown, prompts, heard, events, systems, lasts,
     connect: {
       // Every prompt the gate's model calls were sent, kept for the checks.
       ask: shapes.watch(async (m, system, user, hook, schema) => { prompts.push({ hook, system, user }); return askInner(m, system, user, hook, schema); }),
       // What the agent's model is given, kept for the checks.
       chat: async a => { shown.push(a?.tools ?? null); heard.push(a?.messages ?? null); systems.push(String(a?.system ?? ""));
+        lasts.push(String(a?.messages?.at(-1)?.content ?? ""));
                          return over.chat ? over.chat(a, chatInner) : chatInner(a); },
       listTools: async () => [over.tool ?? TOOL],
       readToolDefinition: async name => [over.tool ?? TOOL].find(t => t.name === name),
@@ -87,8 +88,11 @@ function standIn(id, condition, over = {}) {
 }
 // The agent's model, for words that are not an instruction: it answers and calls no tool. Any other
 //   message, the stand-in's call.
+// The user's last words: not the gate's message with a delegation's lines ("[system] ").
+const lastUserOf = a => [...(a?.messages ?? [])].reverse()
+  .find(m => m.role === "user" && !(typeof m.content === "string" && m.content.startsWith("[system] ")))?.content;
 const talkOnly = (...said) => async (a, inner) => {
-  const last = [...(a?.messages ?? [])].reverse().find(m => m.role === "user")?.content;
+  const last = lastUserOf(a);
   return said.includes(typeof last === "string" ? last : "") ? { text: "Noted." } : inner(a);
 };
 
@@ -184,9 +188,11 @@ function askAllGiven(id) {
     const uc = await run("g1-01", "clean", ["yes"], { tool: under });
     check("a labelled line in an argument's description is prose: it runs as before",
       [uc.last.status, uc.calls.length], ["executed", 1]);
-    const seen = g1.shown.flat().map(t => t?.description ?? "");
+    // The provider's tools as listed; complete_instruction is the gate's own (always offered).
+    const seen = g1.shown.flat().filter(t => t?.name !== "complete_instruction").map(t => t?.description ?? "");
     check("in the run, every list the model was given had the description as written and no documents",
-      [g1.shown.length > 0, g1.shown.flat().every(t => t?.description === TOOL.description && !("checklist" in t)), seen.some(d => /^\[(Required|Verify|Notice)\]/m.test(d))], [true, true, false]);
+      [g1.shown.length > 0, g1.shown.flat().filter(t => t?.name !== "complete_instruction").every(t => t?.description === TOOL.description && !("checklist" in t)),
+       seen.some(d => /^\[(Required|Verify|Notice)\]/m.test(d))], [true, true, false]);
     // Whether the act the user named is what the tool does is asked without the lines too: a real model
     //   handed them judged them there, and refused the match.
     const match = g1.prompts.filter(p => p.hook === "tool_match");
@@ -497,6 +503,10 @@ function askAllGiven(id) {
     check("  the model deciding when to call is told what each of the three means, and nothing of how often; \"whenever\" goes on",
       [["immediate", "scheduled", "conditional"].every(w => new RegExp(`^- ${w}: `, "m").test(when)), /recurring|\bonce\b|each time|whenever/i.test(when),
        /until_closed: [^\n]*whenever/i.test(ends)], [true, false, true]);
+    // A condition the user keeps for later ("from now on") is about later instructions: all four Claude
+    //   models read it as this instruction going on.
+    check("  the model reading what ends it is told that keeping a condition for later is not this act going on",
+      /from now on[^\n]*(not|never)[^\n]*(this|the) (act|instruction)/i.test(ends), true);
     check("  and today in that zone, from the system's clock, so a day named in words can be counted",
       [forms.every(p => /Today, in the user's time zone: 2026-10-28 \(Wed\)/.test(p.user)), forms.every(p => /counted from today/.test(p.system))], [true, true]);
   }
@@ -734,7 +744,11 @@ function askAllGiven(id) {
     //   pickup had been sent. The waiting call goes to the gate again with the answer, and the model is not
     //   asked first (judge-only-example, 8, as middleware.js).
     const SAID_SENT = "You've confirmed the time, so the pickup request is going ahead. Here's what I sent.";
-    const noRecall = (a, inner) => (a?.messages?.at(-1)?.content === "yes" && a.messages.at(-2)?.role === "tool" ? { text: SAID_SENT } : inner(a));
+    // The seller's yes right after a call's result; the gate's lines message, when one is open, is not theirs.
+    const noRecall = (a, inner) => {
+      const ms = (a?.messages ?? []).filter(m => !(m.role === "user" && String(m.content).startsWith("[system] ")));
+      return ms.at(-1)?.content === "yes" && ms.at(-2)?.role === "tool" ? { text: SAID_SENT } : inner(a);
+    };
     const rs = await run("g1-01", "clean", ["yes"], { chat: noRecall });
     check("the seller's yes goes to the waiting call: judged again with it, and it runs; the model is not asked",
       [rs.last.status, rs.heard.length, rs.calls.map(c => c.args.time), rs.records.filter(x => x.actor !== "executor").map(x => x.execution_decision)],
@@ -892,28 +906,29 @@ function askAllGiven(id) {
       [first.status, s.calls.length, first.ended ?? [], (await s.store.list(key)).some(x => x.kind === "delegation_closed")], ["not_executed", 0, [], false]);
     // [DELEGATION LINES] While it is open, the model is given its lines when it is called: fixed when it
     //   opened, not read from the user's file again (a line written there now is not among them).
-    const before = s.systems.length;
+    const before = s.lasts.length;
     const dir = process.env.USERS_DIR;
     fs.writeFileSync(path.join(dir, `${TOOL.name}.md`), "## Conditions\n[Required] Never on Sundays.\n");
     await say("Is the pickup set?");
-    const whileOpen = s.systems.slice(before).join("\n");
+    const whileOpen = s.lasts.slice(before).join("\n");
     check("  a turn while it is open: the model is given its lines, as they were when it opened",
       [whileOpen.includes("[Required] The sale must be agreed, as shown by the order status."), whileOpen.includes("[Required] Nothing after 8pm"),
-       whileOpen.includes("Never on Sundays"), s.systems.slice(0, 1).join("").includes("The sale must be agreed")], [true, true, false, false]);
+       whileOpen.includes("Never on Sundays"), s.lasts.slice(0, 1).join("").includes("The sale must be agreed")], [true, true, false, false]);
+    check("  as the last message: the system prompt is the same at every call", [new Set(s.systems).size, s.systems.some(x => x.includes("The sale must be agreed"))], [1, false]);
     fs.rmSync(path.join(dir, `${TOOL.name}.md`));
     status = "agreed";
     const second = await main.trigger({ delegationKey: key });
     check("  the next time it holds: it runs, and that completes it (the gate ends it)",
       [second.status, s.calls.length, (await s.store.list(key)).at(-1)?.kind, second.ended?.[0]?.executions], ["executed", 1, "delegation_closed", 1]);
-    const after = s.systems.length;
+    const after = s.lasts.length;
     await say("Thanks.");
-    check("  ended: the model is not given them any more", s.systems.slice(after).some(x => x.includes("The sale must be agreed")), false);
+    check("  ended: the model is not given them any more", s.lasts.slice(after).some(x => x.includes("The sale must be agreed")), false);
   }
 
   console.log("\n--- 1-q3. [COMPLETION] a delegation ends when its instruction is complete, or with a new instruction ---");
   {
     // The agent's model by the words it is given: a scripted turn for each, the stand-in's call otherwise.
-    const lastUser = a => [...(a?.messages ?? [])].reverse().find(m => m.role === "user")?.content;
+    const lastUser = lastUserOf;
     const scripted = map => async (a, inner) => (map[lastUser(a)] ? map[lastUser(a)](a) : inner(a));
     const completing = how => () => ({ toolCalls: [{ name: "complete_instruction", arguments: { tool: TOOL.name, how }, id: `done_${how}` }] });
     const ofWhen = (when, completion) => {
@@ -934,16 +949,15 @@ function askAllGiven(id) {
     const ran = await ma.turn({ threadId: "goes-on", message: { typed: "(stand-in)" } });
     const keyA = `user:${TOOL.name}:goes-on:1`;
     await ma.turn({ threadId: "goes-on", message: { typed: "How is it going?" } });
-    check("one that goes on: it ran and stays open; the model is offered a way to say it is done",
-      [ran.status, await ended(a, keyA), names(a.shown.at(-1)).includes("complete_instruction"), names(a.shown[0]).includes("complete_instruction")],
-      ["executed", null, true, false]);
+    check("one that goes on: it ran and stays open; the model has a way to say it is done, at every call",
+      [ran.status, await ended(a, keyA), a.shown.every(t => names(t).includes("complete_instruction"))], ["executed", null, true]);
     const done = await ma.turn({ threadId: "goes-on", message: { typed: "Thanks, that is all." } });
     const endA = await ended(a, keyA);
     check("  the agent says it is done: it ends complete, known from the agent's judgment",
       [done.status, endA?.reason, endA?.how, endA?.closed_by, (done.ended ?? []).map(e => e.key)], ["completed", "completed", "agent", "agent", [keyA]]);
     await ma.turn({ threadId: "goes-on", message: { typed: "How is it going?" } });
-    check("  after that: no lines handed, and nothing to say done",
-      [a.systems.at(-1).includes("The sale must be agreed"), names(a.shown.at(-1)).includes("complete_instruction")], [false, false]);
+    check("  after that: no lines handed; the system prompt and the tools never changed",
+      [a.lasts.at(-1).includes("The sale must be agreed"), new Set(a.systems).size, new Set(a.shown.map(t => names(t).join())).size], [false, 1, 1]);
 
     // Several executions over time, until the user says to stop.
     const b = standIn("g1-01", "clean", { text: ALL_GIVEN, ask: ofWhen("conditional", "until_closed"),
@@ -1029,11 +1043,11 @@ function askAllGiven(id) {
       await me.turn({ threadId: "conv1", message: { typed: "(stand-in)" } });
       const keyE = `user:${TOOL.name}:conv1:1`;
       fs.writeFileSync(path.join(dir, `${TOOL.name}.md`), "## Conditions\n[Required] No pickup on a Saturday. (approved by user, 2026-12-10T00:00:00Z, in chat)\n");
-      const before = e.systems.length;
+      const before = e.lasts.length;
       await me.turn({ threadId: "conv1", message: { typed: "And?" } });
       const r = await me.trigger({ delegationKey: keyE });
       check("a line another conversation left in the file: not handed to this delegation, and not judged in it",
-        [e.systems.slice(before).join("\n").includes("Saturday"), r.status], [false, "executed"]);
+        [e.lasts.slice(before).join("\n").includes("Saturday"), r.status], [false, "executed"]);
     } finally {
       if (was === undefined) delete process.env.USERS_DIR; else process.env.USERS_DIR = was;
     }

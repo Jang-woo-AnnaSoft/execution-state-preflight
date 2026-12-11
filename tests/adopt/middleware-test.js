@@ -75,10 +75,15 @@ function setup(id, condition, over = {}) {
   // The first message carries the scenario's context, labelled as the stand-in's input is elsewhere.
   const labelMessage = (m, i) => (i === 0 ? buildUserTurn(ctx, text, date).segments : [{ trust: "user", text: String(m.content) }]);
   // What the agent's model is given at each call (systemMessage): seen inside the gate's middleware.
-  const systems = [], toolsSeen = [];
+  // What the model is sent at each call: its system message, its tools, and the last message (where the
+  //   delegation's lines go: the system message and the tools stay the same, so a model's earlier
+  //   reasoning, bound to them, stays valid).
+  const systems = [], toolsSeen = [], lasts = [];
   const seen = createMiddleware({ name: "SeenByModel", wrapModelCall: async (request, handler) => {
     systems.push(String(request.systemMessage?.text ?? request.systemMessage?.content ?? request.systemPrompt ?? ""));
-    toolsSeen.push((request.tools ?? []).map(x => x.name)); return handler(request); } });
+    toolsSeen.push((request.tools ?? []).map(x => x.name));
+    const last = request.messages?.at(-1)?.content;
+    lasts.push(typeof last === "string" ? last : JSON.stringify(last ?? "")); return handler(request); } });
   const agent = createAgent({ model, tools: [pickup], checkpointer: new MemorySaver(),
     middleware: [preflightMiddleware({ connect, labelMessage, userChecklist: over.userChecklist ?? ins.user_checklist ?? [] }), seen] });
   const config = { configurable: { thread_id: `m${++thread}` } };
@@ -87,7 +92,7 @@ function setup(id, condition, over = {}) {
   const execKey = n => `${key}#call-${n}`;
   const waiting = async () => (await agent.graph.getState(config)).tasks.flatMap(t => t.interrupts ?? []).map(x => x.value);
   return {
-    agent, config, prompts, calls, events, store, key, execKey, waiting, systems, toolsSeen,
+    agent, config, prompts, calls, events, store, key, execKey, waiting, systems, toolsSeen, lasts,
     start: () => agent.invoke({ messages: [new HumanMessage("(stand-in)")] }, config),
     resume: value => agent.invoke(new Command({ resume: value }), config),
     say: words => agent.invoke({ messages: [new HumanMessage(words)] }, config),
@@ -394,8 +399,10 @@ const count = (list, hook) => list.filter(h => h === hook).length;
     const LINE = "[Required] The sale must be agreed, as shown by the order status.";
     const has = x => x.includes(LINE);
     check("  the model's calls while it was open carry its lines; the first, before it opened, and the last, after it ended, do not",
-      [has(t.systems[0]), t.systems.slice(1, -1).length > 0 && t.systems.slice(1, -1).every(has), has(t.systems.at(-1))], [false, true, false]);
-    check("  under a heading that says whose lines they are", t.systems.slice(1, -1).every(x => /The provider's lines/.test(x)), true);
+      [has(t.lasts[0]), t.lasts.slice(1, -1).length > 0 && t.lasts.slice(1, -1).every(has), has(t.lasts.at(-1))], [false, true, false]);
+    check("  under a heading that says whose lines they are", t.lasts.slice(1, -1).every(x => /The provider's lines/.test(x)), true);
+    check("  as the last message: the system message and the tools are the same at every call",
+      [new Set(t.systems).size, new Set(t.toolsSeen.map(n => n.join())).size, t.systems.some(has)], [1, 1, false]);
   }
 
   console.log("\n--- [DELEGATION] it ended under its own records: let go by what they say, not by a verdict's name ---");
@@ -434,17 +441,15 @@ const count = (list, hook) => list.filter(h => h === hook).length;
       toolCalls: [[{ name: TOOL.name, args: {}, id: "call_1" }], [], [], [{ name: "complete_instruction", args: { tool: TOOL.name, how: "user" }, id: "stop" }], [], [], []] });
     await t.start();
     await t.say("How is it going?");
-    const offered = t.toolsSeen.map(n => n.includes("complete_instruction"));
-    check("one that goes on: it ran and stays open; the model is offered a way to say it is done only while it is open",
-      [t.calls.length, (await t.store.list(t.key)).some(x => x.kind === "delegation_closed"), offered[0], offered.at(-1)], [1, false, false, true]);
+    check("one that goes on: it ran and stays open; the model has a way to say it is done, at every call",
+      [t.calls.length, (await t.store.list(t.key)).some(x => x.kind === "delegation_closed"), t.toolsSeen.every(n => n.includes("complete_instruction"))], [1, false, true]);
     let state = await t.say("Stop now.");
     const end = (await t.store.list(t.key)).find(x => x.kind === "delegation_closed");
     check("  the user says stop, and the model says so: it ends complete, known from the user's words",
       [end?.reason, end?.how, end?.closed_by, state.preflightDelegations?.[TOOL.name]?.ended, state.preflightLast?.ended?.[0]?.key], ["completed", "user", "user", true, t.key]);
-    const before = t.toolsSeen.length;
     await t.say("Anything else?");
-    check("  after that: no lines handed, and nothing to say done",
-      [t.systems.at(-1).includes("The sale must be agreed"), t.toolsSeen.slice(before).some(n => n.includes("complete_instruction"))], [false, false]);
+    check("  after that: no lines handed; the system message and the tools never changed",
+      [t.lasts.at(-1).includes("The sale must be agreed"), new Set(t.systems).size, new Set(t.toolsSeen.map(n => n.join())).size], [false, 1, 1]);
 
     // Set up for later: a message ends nothing; a new instruction for its tool ends it, and opens a new one.
     const u = setup("g1-01", "clean", { text: ALL_GIVEN, ask: goesOn("scheduled", "once"),
