@@ -87,7 +87,7 @@ An alternative taken when an execution is blocked or fails (withdrawing from ano
 
 Which state changes count as execution units is declared by the party that built the tool. A state change nobody declared does not become an execution unit, so the gate never sees it. Here the change of default in Section 0 does not hold: whatever nothing prohibits still runs. This is a residual risk of the same kind as 8.1.
 
-One instruction opens one delegation. A delegation makes zero or more execution units on the basis set at instruction time, and each unit is judged on that basis on its own. Once a delegation is open, the values set when it opened do not change; only values made within it (derived_data, 5.2) can differ. A delegation closes when its instruction is complete (3.3).
+An instruction opens one delegation for each tool it calls. A delegation makes zero or more execution units on the basis set at instruction time, and each unit is judged on that basis on its own. The conditions set when it opened, and the values confirmed with the user then, do not change; a value settled at execution time (measured_data, derived_data) can differ from one unit to the next. A delegation closes when its instruction is complete (3.3).
 
 ### 1.2 Slot reduction rules
 
