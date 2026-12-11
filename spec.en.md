@@ -87,6 +87,8 @@ An alternative taken when an execution is blocked or fails (withdrawing from ano
 
 Which state changes count as execution units is declared by the party that built the tool. A state change nobody declared does not become an execution unit, so the gate never sees it. Here the change of default in Section 0 does not hold: whatever nothing prohibits still runs. This is a residual risk of the same kind as 8.1.
 
+One instruction opens one delegation. A delegation makes zero or more execution units on the basis set at instruction time, and each unit is judged on that basis on its own. Once a delegation is open, the values set when it opened do not change; only values made within it (derived_data, 5.2) can differ. A delegation closes when its instruction is complete (3.3).
+
 ### 1.2 Slot reduction rules
 
 - Domains with immediate execution only: no trigger slot.
@@ -417,6 +419,9 @@ The two items below are different in kind. They concern tool selection, so viola
 - Runs that were not executed are recorded too.
 - Which slot failed, and how, is recorded along with it.
 - An agent session starts without memory of earlier runs. A stopped execution continues from the records under its key, not from the model's memory.
+- A delegation's opening and its close are recorded too, even when it made no execution unit. An execution unit's record points to the delegation that made it.
+- The close records whether the instruction was completed or ended before that (a new instruction, the system's stop, a change in the basis), and for a completion, how it was known. Units waiting for an answer end with it.
+- A value from a closed delegation is not executed. An execution unit recorded as executed is not executed again.
 
 Field names and structure are up to the adopting system. The executing party looks up this record and writes its own decision to a separate record.
 
