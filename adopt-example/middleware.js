@@ -180,7 +180,7 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
   }
   const turnOf = messages => (messages ?? []).filter(m => HumanMessage.isInstance(m)).length;
 
-  return createMiddleware({
+  const middleware = createMiddleware({
     name: "PreflightMiddleware",
     tools: [completeTool],
     // preflightCalls: what the gate asked and was answered inside each call, by tool call id.
@@ -214,21 +214,29 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       return { preflightDelegations: Object.fromEntries(open.map(([tool, d]) => [tool, { ...d, ended: true }])),
                preflightLast: { ...(state.preflightLast ?? {}), ended } };
     },
-    // [DELEGATION LINES] While a delegation is open, the model is given its lines at every call, as the last
-    //   message, from the record that opened it (judge.lines), not from the user's file. Once it ended, not.
-    //   The message is for this call only: it is not kept in the conversation. The system message and the
-    //   tools stay the same at every call (complete_instruction is always there): a model's reasoning from
-    //   earlier calls is bound to them, and a provider refuses it when they change.
-    wrapModelCall: async (request, handler) => {
-      const open = [];
-      for (const [tool, d] of Object.entries(request.state?.preflightDelegations ?? {})) {
-        if (d?.key && !d.ended) open.push({ tool, lines: await judge.lines(d.key) });
-      }
-      const text = linesText(open);
-      if (!text) return handler(request);
-      return handler({ ...request, messages: [...request.messages, humanMessage([{ trust: "system", origin: "gate", text }])] });
-    },
-    wrapToolCall: async (request, handler) => {
+    // [DELEGATION LINES] While a delegation is open, the result of each call in it carries the delegation's
+    //   lines, from the record that opened it (judge.lines), not from the user's file. Once it ended, not.
+    //   The result stays in the conversation: what a model was shown is never changed or taken out later,
+    //   and the system message and the tools stay the same (complete_instruction is always there). A
+    //   provider binds a model's reasoning to everything sent before it, and refuses it when that changed.
+    wrapToolCall: async (request, handler) => withLines(request, await judgeCall(request, handler)),
+  });
+
+  async function withLines(request, out) {
+    const name = request.toolCall.name;
+    if (!(out instanceof Command) || name === COMPLETE_TOOL.name) return out;
+    const d = out.update?.preflightDelegations?.[name] !== undefined ? out.update.preflightDelegations[name] : request.state?.preflightDelegations?.[name];
+    if (!d?.key || d.ended) return out;
+    const text = linesText([{ tool: name, lines: await judge.lines(d.key) }]);
+    if (!text) return out;
+    const messages = (out.update?.messages ?? []).map(m => (ToolMessage.isInstance(m) && m.tool_call_id === request.toolCall.id
+      ? new ToolMessage({ content: typeof m.content === "string" ? `${m.content}\n\n${text}` : [...m.content, { type: "text", text }],
+                          name: m.name, tool_call_id: m.tool_call_id, status: m.status, additional_kwargs: m.additional_kwargs, artifact: m.artifact })
+      : m));
+    return new Command({ ...out, update: { ...out.update, messages } });
+  }
+
+  async function judgeCall(request, handler) {
       const { toolCall } = request;
       // [COMPLETION] The model says an instruction is finished: its delegation ends, complete, known from the
       //   model's judgment or the user's words. Not judged; nothing runs.
@@ -449,8 +457,17 @@ function preflightMiddleware({ connect = defaultConnect, userId = "user", gated 
       if (ToolMessage.isInstance(result)) return done(shown, outcome, { preflightDelegations: stillOpen });
       return new Command({ ...result, update: { ...result.update, ...ended(outcome), preflightDelegations: stillOpen,
         messages: (result.update?.messages ?? []).map(m => (m === message ? withExchange(shown, mine) : m)) } });
-    },
-  });
+  }
+
+  // [DELEGATION LINES] Your scheduler's note when a delegation set up for later is due, with the
+  //   delegation's lines: the run may be in another process, where the conversation does not carry them.
+  //   A message of the system (trust "system"), kept in the conversation like any other.
+  middleware.dueMessage = async ({ text, delegationKey }) => {
+    const op = ((await store.list(delegationKey)) ?? []).filter(x => x?.delegation === true && x.execution_decision === "deferred").at(-1);
+    const held = op ? linesText([{ tool: op.tool_call?.name, lines: await judge.lines(delegationKey) }]) : "";
+    return humanMessage([{ trust: "system", origin: "scheduler", text: held ? `${text}\n\n${held}` : text }]);
+  };
+  return middleware;
 }
 
 // Your declared tools (MCP tool definitions) as LangChain tools, one line each: tool(fn, { name,

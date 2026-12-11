@@ -371,14 +371,9 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
       // The agent may say an instruction is finished (COMPLETE_TOOL): always offered, so the tools do not
       //   change from call to call.
       const tools = [...judge.toolsForModel(listed), COMPLETE_TOOL];                         // 6
-      // [DELEGATION LINES] The lines of the delegations open in this conversation, at every call, as the last
-      //   message, from the records that opened them. Not kept in the conversation. The system prompt and
-      //   the tools stay the same: a model's reasoning from earlier calls is bound to them.
-      const open = [];
-      for (const [tool, d] of openNow(stateOf(threadId))) open.push({ tool, lines: await judge.lines(d.key) });
-      const held = linesText(open);
-      const out = await connect.chat({ system, tools,
-        messages: [...messagesFor(conversation), ...(held ? [{ role: "user", content: `[system] ${held}` }] : [])] });
+      // The system prompt and the tools stay the same from call to call, and what the model was shown is
+      //   never changed or taken out: a provider binds a model's reasoning to everything sent before it.
+      const out = await connect.chat({ system, tools, messages: messagesFor(conversation) });
       // Every call the model made, in order. A call without an id is given one, once: the verdict is tied
       //   to the call by it (tool_call.id in the record), and it stays with the call while it waits.
       const calls = (Array.isArray(out?.toolCalls) ? out.toolCalls : out?.toolCall ? [out.toolCall] : [])
@@ -398,6 +393,13 @@ function createMain({ connect = defaultConnect, userId = "user", system = system
 
     // What waits now, and how each call ended. With one call, its own result, as before; with several,
     //   status "several" and each in results. Every waiting question is shown (r.question.message).
+    // [DELEGATION LINES] The result of each call in a delegation that is still open carries its lines, from
+    //   the record that opened it: the model making values in it sees them, and they stay in the conversation.
+    for (const x of results) {
+      const d = stateOf(threadId).open[x.name];
+      const seg = [...conversation].reverse().find(sg => sg.after_call?.id === x.tool_call_id);
+      if (d && !d.ended && seg) seg.after_call.lines = linesText([{ tool: x.name, lines: await judge.lines(d.key) }]) || undefined;
+    }
     const waits = results.filter(x => x.status === "waiting");
     const shown = results.map(({ toolCall, key, phase, ...x }) => x);
     endedNow = [...(endedNow ?? []), ...results.flatMap(x => x.ended ?? [])];

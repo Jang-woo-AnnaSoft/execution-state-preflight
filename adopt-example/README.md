@@ -391,8 +391,8 @@ or when your system says it is over (`main.complete` in the loop; `endDelegation
 `"completed"` and how `"system"`). Before that, a call of its tool after a new message of the user is a
 new instruction: the one open ends (`replaced`), whatever its timing, and a new one opens. A message alone
 ends nothing. A run your scheduler starts finds the delegation by its key in the records
-(`main.trigger({ delegationKey })`; in the middleware, `context: { trigger: true, delegationKey }`), so it
-may run in another process.
+(`main.trigger({ delegationKey })`; in the middleware, `context: { trigger: true, delegationKey }`, with
+the note from `dueMessage({ text, delegationKey })`), so it may run in another process.
 
 **Keeping for next time** (spec 7.2). What goes into the file comes from the user's own words, and is
 written when the delegation ends:
@@ -414,10 +414,12 @@ written when the delegation ends:
 - **One-use.** A value line ending in `(one-use)` is used up by the delegation that took it: taken out
   when that delegation ends.
 - **The delegation's lines.** The gate hands the delegation's labeled lines to the model making values
-  in it, at every call while it is open (`judge.lines`), from the record that opened it, as the last
-  message of that call; it is not kept in the conversation. The system prompt and the tools stay the
-  same from call to call: a model's reasoning from earlier calls is bound to them, and a provider refuses
-  it when they change. Nothing is written to the user's file for a delegation.
+  in it (`judge.lines`), from the record that opened it: the result of each call in it carries them while
+  it is open, and your scheduler's note carries them when it is due (`dueMessage` in the middleware),
+  since that run may not have the conversation. They stay in the conversation. What a model was sent is
+  never changed or taken out, and the system prompt and the tools stay the same: a provider binds a
+  model's reasoning to everything sent before it, and refuses it when that changed. Nothing is written to
+  the user's file for a delegation.
 
 `endDelegation` (`judge-only.js`) does this when a delegation ends, in the loop and in the middleware.
 Each write is recorded under the user and the tool (`judge.recordKeep`). The gate then asks only for what neither the

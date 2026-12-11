@@ -758,7 +758,8 @@ function messagesFor(conversation) {
       //   record by the library, not written by a model.
       const settled = Array.isArray(c.settled) && c.settled.length
         ? ["Already settled, not to be asked:", ...c.settled.map(l => `- ${l}`)].join("\n") : "";
-      const result = [CALL_RESULT[c.status] ?? c.status, s.text, settled].filter(Boolean).join("\n");
+      // [DELEGATION LINES] The delegation's lines, when it is open after this call.
+      const result = [CALL_RESULT[c.status] ?? c.status, s.text, settled].filter(Boolean).join("\n") + (c.lines ? `\n\n${c.lines}` : "");
       return [{ role: "assistant", content: "", tool_calls: [{ id: c.id, name: c.name, args: c.arguments ?? {} }] },
               { role: "tool", tool_call_id: c.id, name: c.name, content: result }];
     }
