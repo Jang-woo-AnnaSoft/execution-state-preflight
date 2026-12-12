@@ -4,7 +4,7 @@ These folders check the code. To adopt it, see [`adopt-example/`](../adopt-examp
 
 | Folder | What it checks |
 |---|---|
-| [`library/`](./library/) | [`execution-state-preflight.js`](../execution-state-preflight.js), offline. It also holds the harness and raw results of the repeated-run test the [case report](../case-muse-marketplace.en.md) cites |
+| [`library/`](./library/) | [`execution-state-preflight.js`](../execution-state-preflight.js), offline. It also holds the harness and raw results of the repeated-run test the [case report](../docs/case-muse-marketplace.en.md) cites |
 | [`adopt/`](./adopt/) | [`adopt-example/`](../adopt-example/) (`judge-only.js`, `middleware.js`, `connect.js`, `records.js`, through `demo-agent.js`) with stand-in models, and [`trial-real-model.js`](./adopt/trial-real-model.js), one run with a real model |
 
 ```bash
