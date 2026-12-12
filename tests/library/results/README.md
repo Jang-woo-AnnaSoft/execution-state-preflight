@@ -1,6 +1,6 @@
 # Results
 
-Raw results of the repeated-run test in `tests/library/` (at the time, `hooks-example/`). The case report cites them in its section 4 ([case-muse-marketplace.en.md](../../../case-muse-marketplace.en.md)).
+Raw results of the repeated-run test in `tests/library/` (at the time, `hooks-example/`). The case report cites them in its section 4 ([case-muse-marketplace.en.md](../../../docs/case-muse-marketplace.en.md)).
 
 Each `.jsonl` file is one run of `runner.js`. The first line is `kind: "meta"`: the code that produced the file (git commit, and a hash of every file that decides what a run does), the models, the arms, the prompts, the instructions and conditions, and the date mode. Every other line is one run, with what the arm did and, for arm C, the full gate record. The JSONL is the record. Everything else here is derived from it.
 
