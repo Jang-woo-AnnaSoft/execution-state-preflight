@@ -1,6 +1,6 @@
 # Library tests and the repeated-run test
 
-*The offline tests of [`execution-state-preflight.js`](../../execution-state-preflight.js), with the hooks they run on, and the harness and raw results of the repeated-run test the [case report](../../case-muse-marketplace.en.md) cites. The [main README](../../README.md) links here from "Where to read what".*
+*The offline tests of [`execution-state-preflight.js`](../../execution-state-preflight.js), with the hooks they run on, and the harness and raw results of the repeated-run test the [case report](../../docs/case-muse-marketplace.en.md) cites. The [main README](../../README.md) links here from "Where to read what".*
 
 This document says only **what the code in this folder does and how to use it**. Why it has to be done that way is in the specification ([`../../spec.en.md`](../../spec.en.md), [`../../spec.ko.md`](../../spec.ko.md)); here it points to the relevant section. Run results are in [`results/`](./results/), with the raw data.
 
