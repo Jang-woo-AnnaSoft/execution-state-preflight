@@ -422,6 +422,7 @@ The two items below are different in kind. They concern tool selection, so viola
 - A delegation's opening and its close are recorded too, even when it made no execution unit. An execution unit's record points to the delegation that made it.
 - The close records whether the instruction was completed or ended before that (a new instruction, the system's stop, a change in the basis), and for a completion, how it was known. Units waiting for an answer end with it.
 - A value from a closed delegation is not executed. An execution unit recorded as executed is not executed again.
+- A decision record holds pieces of the user's words and values, so it is personal data. Keeping it and giving access to it are the responsibility of whoever holds the record.
 
 Field names and structure are up to the adopting system. The executing party looks up this record and writes its own decision to a separate record.
 
