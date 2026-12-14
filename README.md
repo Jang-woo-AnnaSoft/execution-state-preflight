@@ -19,7 +19,7 @@ do not act on what is not confirmed, and send a rule that cannot be checked back
 make and run only what the user instructed, and stop when the instruction is done;\
 record why each run happened, and why anything not run or failed did not.
 
-This is how people have always worked.\
+**This is how people have always worked.**\
 Know what you do not know, ask about it, do only your own work, do not check your own work, and keep the rules.\
 It does not reduce what the model can do; it makes the model work the way people work.\
 Filling in blanks and working around obstacles are not a model's weaknesses but its strengths. They only need to be governed.
