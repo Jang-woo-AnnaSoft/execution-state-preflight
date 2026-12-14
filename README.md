@@ -115,19 +115,6 @@ After an incident the question changes. Not "why did it put in this value?" but 
 [Notice] The buyer sees the time and location immediately.
 ```
 
-### Before you write one
-
-It looks like a prompt, but is written more strictly: a vague prompt still runs, while a line that cannot be judged stops the run and goes back to whoever wrote it.
-
-- **One rule per line, with a label.** An unlabelled line is only read by the model.
-- **Say what is read, from where, and what passes, as a comparison in the unit the value is read in, and a time with its time zone.** Not "don't call too late," but "the callee's local time is from 08:00 to 21:00, in the time zone of the number's region (an IANA name such as Asia/Seoul), from the number lookup." What a line leaves out, the translation fills in, differently each time.
-- **`[Required]` names only what the system measures.** Not "the summary predicts no outcome," but "the summary's review status is `approved`." Otherwise the line stays unverified and nothing runs. What can be neither measured nor asked each time is the user's `[Prefer]`.
-- **Approving is not giving.** "The user approves" is a yes or no on a value shown; "the one the user states" means the value comes from the user.
-- **A value to be judged needs its own field.** A price only inside a message's text cannot be compared; a state read for a matter the user names needs that matter as a required field.
-- **If both the user and the system could supply a value, say whose the line means.**
-- **A changed line is translated again,** and earlier approvals are not reused.
-- **Test it like the rest of the tool:** run the trial in [`tests/adopt`](./tests/adopt/) with real models ([`run-models.sh`](./tests/adopt/run-models.sh)) and read each record.
-
 ## Limits every agent shares
 
 No agent can promise these, with a prompt or with code. What changes here is that each one is narrowed or made visible.
@@ -176,7 +163,7 @@ Once it is set whose part each is, the model does not sway the verdict. The agen
 
 Write what the tool cannot see, or what must hold before the call: where a value came from, what the user asked for and what they were told, and what must be checked before the call takes effect (a call rings the moment it is placed). What the tool checks itself stays in the tool; an approval the tool already asks for is not written again as `[Verify]`, or the user approves twice.
 
-Each condition goes on a labelled line of its own in a checklist document: an md file beside the tool's definition, one line per rule. Write it like a CLAUDE.md or AGENTS.md, but more strictly (see [Before you write one](#before-you-write-one)). The gate reads it, not the model: the tool's description only says what the tool does, and the forms of the values go in the input schema.
+Each condition goes on a labelled line of its own in a checklist document: an md file beside the tool's definition, one line per rule. Write it like a CLAUDE.md or AGENTS.md, but more strictly (see [Writing checklists](./docs/writing-checklists.en.md)). The gate reads it, not the model: the tool's description only says what the tool does, and the forms of the values go in the input schema.
 
 Calling someone (`place_call`): what must not happen on a call.
 
@@ -226,7 +213,7 @@ caller_id: office line
 [Prefer] Late mornings, after 10:00 Korea Standard Time.
 ```
 
-The three labels mean what they mean in the provider's checklist. `[Prefer]` is the user's alone: what they would like, read by a model that makes values within a delegation, such as one that picks a time to call. It is not checked; what must stop a run is written as `[Required]` or `[Verify]`. A condition said in a request is labelled the same way, from the user's words and answers ([spec 3.3](./spec.en.md)): asked to approve one, the user may also say it is not something to ask, and it becomes `[Prefer]`. Lines get here from the user's own words: when the user says to keep something ("from now on"), those words are the consent, and nothing more is asked. The line is stored as it was confirmed when the instruction was given, with who said it, when and where. The system writes here, not the model.
+The three labels mean what they mean in the provider's checklist, and the lines are written the same way ([Writing checklists](./docs/writing-checklists.en.md)). `[Prefer]` is the user's alone: what they would like, read by a model that makes values within a delegation, such as one that picks a time to call. It is not checked; what must stop a run is written as `[Required]` or `[Verify]`. A condition said in a request is labelled the same way, from the user's words and answers ([spec 3.3](./spec.en.md)): asked to approve one, the user may also say it is not something to ask, and it becomes `[Prefer]`. Lines get here from the user's own words: when the user says to keep something ("from now on"), those words are the consent, and nothing more is asked. The line is stored as it was confirmed when the instruction was given, with who said it, when and where. The system writes here, not the model.
 
 ---
 
