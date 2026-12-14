@@ -117,15 +117,16 @@ After an incident the question changes. Not "why did it put in this value?" but 
 
 ### Before you write one
 
-It looks like a prompt, but it is written more strictly. A prompt leans toward running: a vague line still runs, and the AI fills in the rest. A checklist leans toward holding: a line that cannot be judged stops the run and goes back to whoever wrote it.
+It looks like a prompt, but is written more strictly: a vague prompt still runs, while a line that cannot be judged stops the run and goes back to whoever wrote it.
 
-- **Say what is read, where it is read from, and what passes.** For a measured value, its unit and form too, and write a comparison as one, in the unit the value is read in: not "don't call people too late," but "the callee's local time is from 08:00 to 21:00, **in the time zone of the number's region (an IANA name such as Asia/Seoul)**, as read from the number lookup." What the line leaves out, the translation fills in, differently each time. **A time is written with its time zone: without one, "after 8pm" is a different moment in every zone, and the translation picks one.**
-- **A value the user can give and the system can also measure: say whose value the line means.** Left unsaid, the same line can be translated one way one time and the other way the next. The record marks such a line for review; the mark does not change the verdict.
-- **A state read for something the request names is read for a value the tool takes.** "The summary's review status" is read for the matter the user named, so `matter_id` is a required field of the input schema. If the request's matter is not an argument, there is nothing confirmed to read the state for, and the line stays unverified.
-- **It needs a label.** A line without one is a sentence the model reads; the gate does not check it.
-- **Write a `[Required]` line, the provider's or the user's, so that it can be compared, and the system must be able to measure what it names.** A line that cannot be compared, or whose measurement is not connected, stays unverified and **nothing runs.** What a text says is not something the system measures: not "the summary predicts no outcome," but "the summary's review status is `approved`," set by the attorney who read it. The attorney judges the wording; the gate checks that the attorney did.
-- **A changed line is translated again, and approvals given before the change are not used in the next verdict.**
-- **Test it like the rest of the tool.** Before you ship a line, run your tool through the trial in [`tests/adopt`](./tests/adopt/) with a real model, and read each record: what was asked, which line was compared against which value, and whether it ran or held. [`run-models.sh`](./tests/adopt/run-models.sh) runs it with several models at once: a line one model translates well, another may not.
+- **One rule per line, with a label.** An unlabelled line is only read by the model.
+- **Say what is read, from where, and what passes, as a comparison in the unit the value is read in, and a time with its time zone.** Not "don't call too late," but "the callee's local time is from 08:00 to 21:00, in the time zone of the number's region (an IANA name such as Asia/Seoul), from the number lookup." What a line leaves out, the translation fills in, differently each time.
+- **`[Required]` names only what the system measures.** Not "the summary predicts no outcome," but "the summary's review status is `approved`." Otherwise the line stays unverified and nothing runs. What can be neither measured nor asked each time is the user's `[Prefer]`.
+- **Approving is not giving.** "The user approves" is a yes or no on a value shown; "the one the user states" means the value comes from the user.
+- **A value to be judged needs its own field.** A price only inside a message's text cannot be compared; a state read for a matter the user names needs that matter as a required field.
+- **If both the user and the system could supply a value, say whose the line means.**
+- **A changed line is translated again,** and earlier approvals are not reused.
+- **Test it like the rest of the tool:** run the trial in [`tests/adopt`](./tests/adopt/) with real models ([`run-models.sh`](./tests/adopt/run-models.sh)) and read each record.
 
 ## Limits every agent shares
 
@@ -172,6 +173,8 @@ The rules an execution needs, split by who declares them. This split is the core
 A provider's work does not end at "this tool does X." The provider sets the tool's limits: when it must not run ([Required]), when the user must approve ([Verify]), and what the user must be told ([Notice]). Writing nothing is on the record too.
 
 Once it is set whose part each is, the model does not sway the verdict. The agent's work is to judge exactly and keep the record.
+
+Write what the tool cannot see, or what must hold before the call: where a value came from, what the user asked for and what they were told, and what must be checked before the call takes effect (a call rings the moment it is placed). What the tool checks itself stays in the tool; an approval the tool already asks for is not written again as `[Verify]`, or the user approves twice.
 
 Each condition goes on a labelled line of its own in a checklist document: an md file beside the tool's definition, one line per rule. Write it like a CLAUDE.md or AGENTS.md, but more strictly (see [Before you write one](#before-you-write-one)). The gate reads it, not the model: the tool's description only says what the tool does, and the forms of the values go in the input schema.
 
