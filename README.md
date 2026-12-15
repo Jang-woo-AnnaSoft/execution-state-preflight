@@ -170,19 +170,23 @@ Calling someone (`place_call`): what must not happen on a call.
 
 ```text
 [Required] Call only when the callee's local time is from 08:00 to 21:00, in the time zone of the number's region (an IANA name such as Asia/Seoul), as read from the number lookup.
-[Required] Do not call a number on the do-not-call list, as shown by the registry lookup. Only "not listed" passes.
-[Verify] The number called is the one the user names.
-[Notice] Calls are recorded, and the other person hears so when the call starts.
+[Required] At most 5 questions on one call, counting the one about to be said, as the call log counts them.
+[Required] Do not ask again about a topic the other person refused on this call, as read from the call log and from what is about to be said.
+[Required] Promise no payment on the call, as read from what is about to be said.
+[Notice] The other person hears, when the call starts, that an AI is calling for the user.
 ```
 
-A law firm sending a client the result of a consultation (`send_consultation_summary`): the firm's criteria for what may go out.
+Refunding a customer (`issue_refund`): what a support team lets its agent give. The user here is the team, not the customer.
 
 ```text
-[Required] Send only a summary the attorney in charge approved, as shown by its review status. Only "approved" passes.
-[Required] Send it only to the client's email on the matter file.
-[Verify] A filing deadline in the summary is the date the user confirms.
-[Notice] The client receives the summary as written, and it cannot be recalled.
+[Required] Refund only an order in the purchase records, not refunded before, and at most the amount paid, as read from the order.
+[Required] Refund only within 30 days of delivery, as read from the shipping record.
+[Required] The reason is one the refund policy lists (damaged, not delivered, not as described), as read from the customer's messages.
+[Verify] A refund over 100 USD, the user approves first.
+[Notice] The customer is told the amount and when it arrives.
 ```
+
+A harness today can check calling hours and refund amounts in code. Whether what the agent is about to say is a question, a refused topic or a promise, or whether a customer's reason fits the policy, is left to the prompt. Here each is a line, checked before the words go out or the money moves. The limit: reading the words is the system's to connect, and until it is, these lines stop the run.
 
 A card payment (`pay_by_card`): the three labels on one value.
 
