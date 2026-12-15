@@ -124,6 +124,9 @@ exist: the line then fails and the record shows a hold. `{ none }` says the syst
 the line goes back to whoever declared it (`definition_repair`). In `connect.js`, a read that returns
 `null` or `undefined` is the same: not measured.
 
+Return a measurement in the type the line compares: an amount as a number, not `"35.00 USD"`. A value of
+another type does not fit the form, and the line goes back to whoever declared it (`definition_repair`).
+
 **Several tools?** One file each, listed in `TOOLS_FILE`, separated by commas, each in its own folder
 with its `checklist/` beside it.
 
