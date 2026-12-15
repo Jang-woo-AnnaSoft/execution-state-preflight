@@ -32,6 +32,8 @@ So the rules of alignment and governance can be written the same way: in plain l
 
 The **[specification](./spec.en.md)** sets out how an agent should handle the model and the tools before an execution, and the **[library](./execution-state-preflight.js)** is the implementation that enforces that way of working deterministically.
 
+The **checklists** are where what a prompt could only ask for becomes a line that code checks before execution ([how](#writing-the-providers-checklist)).
+
 ---
 
 ## Approved, and still not run
