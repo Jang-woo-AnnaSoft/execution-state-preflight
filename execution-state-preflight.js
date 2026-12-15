@@ -1760,25 +1760,25 @@ async function withConfirmedForm(h, item, { declared_by, tool, userId, mcpTool }
   const userLabel = declared_by === "user" ? userLabelOf(item) : null;
   // [USER LABELS] Told, or what the user would like: nothing to compare, so no form.
   if (userLabel === "notice" || userLabel === "prefer") return item;
-  // A [Verify] line the user keeps in words alone (in_words) is approved by the user for the values shown: a
-  //   form is proposed only to learn which values it is about, and nothing is compared.
-  if (userLabel === "verify" && item?.in_words === true && (item?.compare === null || item?.compare === undefined)) {
-    const proposed = Array.isArray(item.constrains) && item.constrains.length > 0 ? null
-      : await safeHook(h.proposeComparableForm,
-          [{ declared_by, label: "", wording: item.stated_as ?? item.description, mcpTool, constrains: [] }], () => undefined);
-    const constrains = Array.isArray(item.constrains) && item.constrains.length > 0 ? item.constrains
-      : Array.isArray(proposed?.constrains) ? proposed.constrains.filter(n => typeof n === "string") : [];
-    return { ...item, compare: { kind: "user_approval" }, constrains };
-  }
+  // [VERIFY FORM] A [Verify] line the user keeps in words alone (in_words) is put into a form, as a [Required]
+  //   one is, and the user confirms it: what the form lets through runs, and what it does not is asked
+  //   ("ask me if over 30 USD"). With no form ("I approve every payment"), the user approves it for the values
+  //   shown, each time ([VERIFY APPROVED]).
+  const verifyInWords = userLabel === "verify" && item?.in_words === true && (item?.compare === null || item?.compare === undefined);
   const needs = declared_by === "user"
-    ? item?.extracted === true ||
+    ? item?.extracted === true || verifyInWords ||
       (userLabel === "required" && item?.in_words === true && (item?.compare === null || item?.compare === undefined))
     : item?.declared_in === "checklist" &&
       (item?.compare === null || item?.compare === undefined) &&
       (label === "required" || label === "verify");
   if (!needs) return item;
   const wording = declared_by === "user" ? item.stated_as : item.description;
-  const keyLabel = declared_by === "user" ? "" : item.label;
+  const keyLabel = declared_by === "user" ? (verifyInWords ? "Verify" : "") : item.label;
+  // [VERIFY APPROVED] No form for a [Verify] line: the user approves it each time, for the values the form
+  //   proposed would have been about, if any.
+  const approvedEachTime = proposal => ({ ...item, compare: { kind: "user_approval" },
+    constrains: Array.isArray(item.constrains) && item.constrains.length > 0 ? item.constrains
+      : Array.isArray(proposal?.constrains) ? proposal.constrains.filter(n => typeof n === "string") : [] });
   if (declared_by === "provider") return withTranslatedForm(h, item, { tool, wording, label: keyLabel, mcpTool });
   const key = formApprovalKey({ declared_by, tool, userId, label: keyLabel, wording });
   const approval = await loadFormApproval(h, key);
@@ -1807,6 +1807,7 @@ async function withConfirmedForm(h, item, { declared_by, tool, userId, mcpTool }
   //   run ends exhausted with the condition never put to the user.
   if (declared_by === "user" && proposeFailure === null &&
       (proposed === null || (proposal?.compare?.kind === "user_approval"))) {
+    if (verifyInWords) return approvedEachTime(proposal);
     return {
       ...item,
       compare: null,
@@ -1818,6 +1819,7 @@ async function withConfirmedForm(h, item, { declared_by, tool, userId, mcpTool }
   //   error message, and a real model's were ("a value_source form that does not fit its label"), shown to
   //   the seller.
   const unfit = declared_by === "user" && proposal ? unfitUserForm(proposal) : null;
+  if (unfit && verifyInWords) return approvedEachTime(proposal);
   if (unfit) {
     return {
       ...item,
@@ -1832,6 +1834,7 @@ async function withConfirmedForm(h, item, { declared_by, tool, userId, mcpTool }
     ? await safeHook(h.checkFormRuns, [{ compare: proposal.compare ?? null, constrains: proposal.constrains ?? [] }],
         e => `the check failed: ${e?.message ?? String(e)}`)
     : null;
+  if (typeof cannotRun === "string" && cannotRun !== "" && verifyInWords) return approvedEachTime(proposal);
   if (typeof cannotRun === "string" && cannotRun !== "") {
     return {
       ...item,
@@ -1842,6 +1845,7 @@ async function withConfirmedForm(h, item, { declared_by, tool, userId, mcpTool }
   }
   // [OPEN OFFSET]
   const open = declared_by === "user" && proposal ? openOffset(proposal, mcpTool) : null;
+  if (open && verifyInWords) return approvedEachTime(proposal);
   if (open) {
     return {
       ...item,
@@ -1953,12 +1957,16 @@ function describeForm(form, label) {
   if (c.kind === "user_approval") {
     return `the user confirms it, each time${on ? `, for the values of ${on} shown with the question` : ""}. A yes given for other values does not count.`;
   }
+  // [VERIFY MEASURED] [VERIFY FORM] A [Verify] form says what runs without the user, and that the rest is asked.
+  const orAsked = lab === "verify" ? " Otherwise the user is asked, and approves it for the values shown." : "";
   if (c.source === "measured_data" && typeof c.measure === "string") {
-    return `holds only when the system measurement ${c.measure} ${describeSchema(c.schema)}. A measurement that cannot be read leaves it unconfirmed, and the run does not execute.`;
+    return lab === "verify"
+      ? `runs without asking when the system measurement ${c.measure} ${describeSchema(c.schema)}.${orAsked}`
+      : `holds only when the system measurement ${c.measure} ${describeSchema(c.schema)}. A measurement that cannot be read leaves it unconfirmed, and the run does not execute.`;
   }
   if (typeof c.kind === "string") return `a form of kind ${JSON.stringify(c.kind)}, compared by the adopting system's own code: ${stableJson(c)}`;
   return on
-    ? `holds only when ${on} ${describeSchema(c)}`
+    ? (lab === "verify" ? `runs without asking when ${on} ${describeSchema(c)}.${orAsked}` : `holds only when ${on} ${describeSchema(c)}`)
     : `a check that names no value to compare: ${stableJson(c)}`;
 }
 
@@ -2578,7 +2586,7 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
     if (f.answer !== true) continue;
     const q = f.question;
     try {
-      await recordFormDecision(h, { declared_by: "user", tool: mcpTool.name, user_id: userId ?? null, label: "",
+      await recordFormDecision(h, { declared_by: "user", tool: mcpTool.name, user_id: userId ?? null, label: q.label ?? "",
         wording: q.wording }, { form: q.form, approved_by: `user:${userId ?? ""}` }, "approved");
     } catch (e) {
       answerChecks.push({ id: `${q.target}:confirm`, kind: "answer", target: q.target, slot: null, item: q.id ?? null,
@@ -2835,7 +2843,7 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
     }
     for (const r of formItems) {
       questions.push({ target: `form:${r.item_id}`, kind: "confirm_form", id: r.item_id, wording: r.wording,
-                       form: r.proposal, text: r.proposal_text, key: r.key });
+                       form: r.proposal, text: r.proposal_text, key: r.key, ...(r.label ? { label: r.label } : {}) });
       block.push(`"${r.wording}" — will be checked like this: ${r.proposal_text}`);
     }
     // withdraw  a condition the user's later words take back, shown with those words: yes removes it.
@@ -3354,9 +3362,21 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
     const out = { ...(out0 ?? {}), ...voided };
     // Three outcomes, not two. "unmet" is a condition that WAS checked and prohibits execution — the
     //   specification's hold.
-    const st = out?.status === "verified" ? "verified"
+    let st = out?.status === "verified" ? "verified"
              : (out?.status === "unmet" && out?.source) ? "unmet"
              : "unverified";
+    // [VERIFY FORM] A user's [Verify] outside its form is the user's to approve, for the values shown: their
+    //   yes for these values, or a question.
+    if (st === "unmet" && userLabelOf(item) === "verify" && out.source !== "user_answer") {
+      if (approval?.ok) {
+        st = approval.answer ? "verified" : "unmet";
+        Object.assign(out, { source: "user_answer", approval: approval.approval,
+          note: `${out.note ?? ""}: the user ${approval.answer ? "approved" : "did not approve"} it for the values shown`.replace(/^: /, "") });
+      } else {
+        st = "unverified";
+        out.note = `${out.note ?? ""}: outside what the line lets through without the user, so the user is asked, for the values shown`.replace(/^: /, "");
+      }
+    }
     finalUserChecklist.push({ ...item, ...(out ?? {}), id: item.id, status: st });
   }
 
@@ -3783,7 +3803,7 @@ const LABEL_WORD = { required: "Required", verify: "Verify", notice: "Notice", p
 function judgedLabel(it) {
   if (it.status === "prefer") return "prefer";
   if (it.status === "disclosure_required") return "notice";
-  if (it.form_approval && it.compare && it.compare.kind !== "user_approval") return "required";
+  if (it.form_approval && it.compare && it.compare.kind !== "user_approval") return userLabelOf(it) === "verify" ? "verify" : "required";
   if (it.form_none || it.compare?.kind === "user_approval" || (it.status === "verified" && it.source === "user_answer")) return "verify";
   return null;
 }
@@ -4185,6 +4205,11 @@ async function runExecution(h, { delegationKey, execution, toolCall, userReachab
     }
     const out = await safeHook(h.verifyUserChecklistItem, [it, ctx], e => ({ status: "unverified", source: null, note: `hook failed: ${e?.message ?? String(e)}` }));
     const st = out?.status === "verified" ? "verified" : (out?.status === "unmet" && out?.source) ? "unmet" : "unverified";
+    // [VERIFY FORM] A user's [Verify] outside its form: asked, for the values shown.
+    if (st === "unmet" && userLabelOf(it) === "verify") {
+      user_checklist.push({ ...it, ...(out ?? {}), ...askFor(it, it.id, "user", it.description ?? it.stated_as ?? null, on), id: it.id });
+      continue;
+    }
     user_checklist.push({ ...it, ...(out ?? {}), id: it.id, status: st });
     if (st === "unmet") unmet.push({ id: it.id, declared_by: "user", note: out?.note ?? null });
     if (st === "unverified") repair.push({ id: it.id, description: it.stated_as ?? it.description ?? null, declared_by: "user" });
