@@ -162,3 +162,10 @@
 - Haiku 3번은 "Yes, 2pm is right"를 답 없음으로 읽어 시간을 다시 묻다가 상한에 걸렸고, 4번은 승인에 붙인 "it is a public place"를 새 조건으로 뽑았다. 둘 다 바꾸지 않은 프롬프트에서 난 모델 쪽 흔들림.
 - Sonnet이 "[Verify] The item is the listing the seller names."를 7번 중 2번 측정 형태(listing_owned_by_seller)로 옮겼다. 품목을 누가 말했는지가 빠지고 소유만 본다. 측정 형태 설명에 넣은 [Verify] 문장이 끌었을 수 있어, 같은 설명에 "Not for a line that says who gives a value."를 붙였다(매번 승인 종류에 있던 말과 같음).
 
+
+## 2026-12-16
+
+**카드 결제 줄을 실제 모델로 확인** (레포 밖 스크립트 trial-card.js)
+- README의 세 줄([Required] 50 USD 미만, [Verify] 30 USD 이상은 승인, [Notice])을 모델마다 형태로 옮기게 하고, 10·30·35·60 USD를 라이브러리로 돌렸다. 번역만 모델, 나머지는 코드.
+- 8개 모델(Claude 4, OpenAI 4)이 모두 같은 형태를 썼다: [Required] `exclusiveMaximum: 50`, [Verify] `exclusiveMaximum: 30`. "30 이상이면 승인"을 "30 미만은 묻지 않고 통과"로 뒤집어 적었고, 거꾸로 옮긴 모델은 없었다(Haiku·Luna 포함). 32/32 기대대로: 10 실행, 30·35 질문 후 예면 실행, 60 묻지 않고 보류. 잘못된 실행 0.
+- 금액을 문자열("35.00 USD")로 돌려주면 숫자 형태와 맞지 않아 네 금액 모두 정의 보완으로 멈춘다. 측정은 줄이 비교하는 타입으로 돌려줘야 한다.
