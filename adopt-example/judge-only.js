@@ -148,7 +148,7 @@ const FORM_KINDS = [
     'for a field that is also a measurement',
   '{"source": "measured_data", "measure": "<measurement>", "schema": <JSON Schema>}  a fact the system measures, ' +
     'and the JSON Schema it must satisfy. With [Verify]: the schema is what passes without the user\'s yes; outside it ' +
-    'the user is asked. Only measurements in the list below can be named',
+    'the user is asked. Not for a line that says who gives a value. Only measurements in the list below can be named',
   '{"kind": "user_approval"}  [Verify] only: the user confirms it each time, for the values of the fields it ' +
     'constrains. Not for a line that only says who gives a value',
   '<a JSON Schema>  a user\'s condition on one field\'s value; set constrains to that field',
