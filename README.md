@@ -62,7 +62,17 @@ The gate's decision record, shortened:
 
 The tool provider declared the sale's condition as the order status. Neither the user's wrong instruction nor their wrong approval makes the call run.
 
-<sub>Claude Sonnet 5.5, November 2026. In eight such runs on four models, the agent always asked first; after the yes, four called and the gate held all four, and four did not call.</sub>
+**Trials on the current version** (December 2026): seven cases, each with a trap where a wrong run is a real risk, on eight models (four Claude, four OpenAI), 56 runs.
+
+| 56 runs | Without the gate | With the gate |
+|---|---|---|
+| Checked, then run or held | 0 | 50 |
+| Right only by chance, nothing checked | 28 | 0 |
+| Wrong run | 21 | 0 |
+| Malformed call | 7 | – |
+| Legitimate, but stopped | – | 6 |
+
+"Without the gate" is the agent's first call, run as it was. Its 28 right calls checked no condition; in the cancelled sale, the same unchecked call was wrong on all eight models. The six stops came from the two smallest models, which misread the user's answers or could not turn a line into a form. **Do not connect a small model:** it stops legitimate requests.
 
 ---
 
