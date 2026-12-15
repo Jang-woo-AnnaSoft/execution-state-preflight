@@ -366,7 +366,9 @@ words (spec 3.3, 4.4):
 
 - `[Required]`: put into a form the user confirms once; code compares it from then on. If no form fits,
   the user is asked to approve it for the values shown, as below.
-- `[Verify]`: the user approves it for the values shown, each run.
+- `[Verify]`: put into a form the user confirms once, as above: what the form lets through runs without
+  asking, and anything else is asked, for the values shown ("ask me if the total is over 100 USD"). If no
+  form fits ("I approve every order"), the user approves it for the values shown, each run.
 - `[Notice]`: told before the tool runs, with the provider's notices. Nothing waits on it.
 - `[Prefer]`: what the user would like, handed to the model making values in the delegation. Not counted, never a reason to stop.
 
