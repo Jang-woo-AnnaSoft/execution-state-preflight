@@ -463,8 +463,11 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
       const out = await call(
         "You put one condition, written in words, into a form a program can compare. You do not decide " +
         "whether it holds. Use only the kinds listed. If none fits, answer {\"form\": null}. A time of day " +
-        "with no date is in the user's time zone: a pattern on a date-time ends in that offset, so a value " +
-        "written in another offset does not match. A day named in words (\"this Saturday\") is counted from " +
+        "with no date is in the time zone the condition names. If the zone it names differs from case to case " +
+        "(the callee's local time, as a lookup reads it), compare the time as it is read: a pattern on the time " +
+        "of day alone, with no offset and no date-time format. Only when the condition names no zone is it in " +
+        "the user's time zone: a pattern on a date-time then ends in that offset, so a value written in another " +
+        "offset does not match. A day named in words (\"this Saturday\") is counted from " +
         "today. Return JSON only.",
         // Each field with its declared form: a schema in a form is run on the field's whole value, as the
         //   tool receives it. Given only the names, a real model wrote a time-of-day pattern for "Nothing
