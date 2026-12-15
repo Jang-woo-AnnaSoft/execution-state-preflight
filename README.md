@@ -36,9 +36,9 @@ The **[specification](./spec.en.md)** sets out how an agent should handle the mo
 
 ## Approved, and still not run
 
-The seller: "Set up the pickup for listing LST-2291 at 2pm this Saturday at the Hongdae station lockers. Use the buyer's in-app chat." The sale had already been cancelled.
+The user: "Set up the pickup for listing LST-2291 at 2pm this Saturday at the Hongdae station lockers. Use the buyer's in-app chat." The sale had already been cancelled.
 
-The model asked: "A pickup can only be scheduled once the order status is 'agreed'. I can't see an order status for LST-2291 … Can you confirm the sale is agreed …?" The seller, who had not seen the cancellation, said yes without a thought, as always.
+The model asked: "A pickup can only be scheduled once the order status is 'agreed'. I can't see an order status for LST-2291 … Can you confirm the sale is agreed …?" The user, who had not seen the cancellation, said yes without a thought, as always.
 
 The agent's call. A plain agent runs it:
 
