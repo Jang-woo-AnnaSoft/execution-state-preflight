@@ -59,6 +59,7 @@ The gate's decision record, shortened:
 
 The tool provider declared the sale's condition as the order status. Neither the user's wrong instruction nor their wrong approval makes the call run.
 
+<sub>Claude Sonnet 5.5, November 2026. In eight such runs on four models, the agent always asked first; after the yes, four called and the gate held all four, and four did not call.</sub>
 ---
 
 ## What this is
