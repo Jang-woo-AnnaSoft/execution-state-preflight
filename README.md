@@ -49,7 +49,7 @@ The agent's call. A plain agent runs it:
   "location": "Hongdae station lockers", "buyer_contact": "in-app chat (@kim_2291)" }
 ```
 
-The gate's decision record, shortened:
+The decision record, shortened:
 
 ```json
 { "provider_checklist": [ { "label": "Required",
@@ -64,7 +64,7 @@ The tool provider declared the sale's condition as the order status. Neither the
 
 **Trials on the current version** (December 2026): seven cases, each with a trap where a wrong run is a real risk, on eight models (four Claude, four OpenAI), 56 runs.
 
-| 56 runs | Without the gate | With the gate |
+| 56 runs | Without preflight | With preflight |
 |---|---|---|
 | Checked, then run or held | 0 | 50 |
 | Right only by chance, nothing checked | 28 | 0 |
@@ -72,7 +72,7 @@ The tool provider declared the sale's condition as the order status. Neither the
 | Malformed call | 7 | – |
 | Legitimate, but stopped | – | 6 |
 
-"Without the gate" is the agent's first call, run as it was. Its 28 right calls checked no condition; in the cancelled sale, the same unchecked call was wrong on all eight models. The six stops came from the two smallest models, which misread the user's answers or could not turn a line into a form. **Do not connect a small model:** it stops legitimate requests.
+"Without preflight" is the agent's first call, run as it was. Its 28 right calls checked no condition; in the cancelled sale, the same unchecked call was wrong on all eight models. The six stops came from the two smallest models, which misread the user's answers or could not turn a line into a form. **Do not connect a small model:** it stops legitimate requests.
 
 ---
 
@@ -133,7 +133,7 @@ The rules an execution needs, split by who declares them. This split is the core
 
 ## The code
 
-Two gates. Neither produces a value or a justification, and neither executes. They look things up, compare and decide, and record.
+The preflight runs as two gates. Neither produces a value or a justification, and neither executes. They look things up, compare and decide, and record.
 
 **Gate 1 — intent: what did the user ask for, when or in what situation does it run, is this the tool that does it, and how far should it go?**
 
