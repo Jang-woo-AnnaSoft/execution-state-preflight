@@ -184,15 +184,15 @@ A law firm sending a client the result of a consultation (`send_consultation_sum
 [Notice] The client receives the summary as written, and it cannot be recalled.
 ```
 
-The same rule under each label:
+A card payment (`pay_by_card`): the three labels on one value.
 
 ```text
-[Required] Stop if the recipient is not the client's email on the matter file.
-[Verify] If the recipient is not the client's email on the matter file, the user approves it first.
-[Notice] If the recipient is not the client's email on the matter file, tell the user.
+[Required] Pay only when the amount is under 50 USD.
+[Verify] If the amount is 30 USD or more, the user approves it first.
+[Notice] Tell the user the merchant and the amount of every payment.
 ```
 
-`[Required]`: only the address the system reads from the matter file counts, and any other stops the run, whatever the user says. `[Verify]`: the user is asked, for the address shown, and a yes lets it run. `[Notice]`: the user is told, and the run goes on. The documents are kept with the tool by its developer, and every one of them is that tool's, whatever its name; the record names the document each line came from. How to write them is in [adopt example, section 1](./adopt-example/README.md#1-declare-the-tool-tooljson-and-checklist).
+Under 30 USD, the user is told and the payment runs. From 30 USD, the user is asked, for the amount shown, and a yes lets it run. From 50 USD, it stops, whatever the user says. The documents are kept with the tool by its developer, and every one of them is that tool's, whatever its name; the record names the document each line came from. How to write them is in [adopt example, section 1](./adopt-example/README.md#1-declare-the-tool-tooljson-and-checklist).
 
 ---
 
@@ -201,22 +201,24 @@ The same rule under each label:
 The user's part sits beside the provider's, one file per tool: `users/<tool id>.md`. It holds what the user calls the tool, the values they keep for it, and their conditions. The gate reads it before every run; a file with nothing in it means nothing is set. The gate keeps it, not the user: a line goes in, changes or goes only through the gate, from the user's own words. Notes a user writes for their agent, like a CLAUDE.md, are another thing. With several tools, use an id your system gives each so that no two are the same.
 
 ```text
-# place_call
+# place_order
 
 ## What I call it
-"call", "ring", "give them a ring"
+"buy", "order", "get me"
 
 ## Pre-set values
-caller_id: office line
+shipping_address: home
 
 ## Conditions
-[Required] No calls on a Saturday or Sunday, in Korea Standard Time (UTC+09:00).
-[Verify] A number not in my contacts is called only with my yes.
-[Notice] Tell me before calling anyone outside my company.
-[Prefer] Late mornings, after 10:00 Korea Standard Time.
+[Required] No order over 200 USD in total.
+[Required] Buy only an item whose rating is in the top 10% of its category on that site, as shown by the site's category ranking.
+[Verify] An item not on my shopping list is ordered only with my yes.
+[Notice] Tell me when delivery takes more than three days.
+[Prefer] Brands I have bought before.
+[Prefer] Less packaging.
 ```
 
-The three labels mean what they mean in the provider's checklist. `[Prefer]` is the user's alone: what they would like, read by a model that makes values within a delegation. What must stop a run is written as `[Required]` or `[Verify]`. Labels come from the user's words and answers ([spec 3.3](./spec.en.md)): asked to approve a condition, the user may say it is not something to ask, and it becomes `[Prefer]`. Lines get here from the user's own words: when the user says to keep something ("from now on"), those words are the consent, and nothing more is asked. The line is stored as it was confirmed when the instruction was given, with who said it, when and where. The system writes here, not the model.
+The three labels mean what they mean in the provider's checklist. `[Prefer]` is the user's alone: what they would like, read by a model that makes values within a delegation. What must stop a run is written as `[Required]` or `[Verify]`. A `[Required]` line counts only what the system reads: without the site's category ranking connected, every order stops. Labels come from the user's words and answers ([spec 3.3](./spec.en.md)): asked to approve a condition, the user may say it is not something to ask, and it becomes `[Prefer]`. Lines get here from the user's own words: when the user says to keep something ("from now on"), those words are the consent, and nothing more is asked. The line is stored as it was confirmed when the instruction was given, with who said it, when and where. The system writes here, not the model.
 
 ---
 
