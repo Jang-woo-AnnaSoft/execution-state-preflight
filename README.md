@@ -183,7 +183,7 @@ Refunding a customer (`issue_refund`): what a support team lets its agent give. 
 ```text
 [Required] Refund only an order whose status is "paid", as read from the order. A refunded or missing order does not pass.
 [Required] The refund is at most the amount paid for the order, as the payment system compares them.
-[Required] Refund only within 30 days of delivery, as read from the shipping record.
+[Required] Refund only within 30 days of delivery, as the shipping record counts the days since it.
 [Required] The reason is one the refund policy lists (damaged, not delivered, not as described), as read from the customer's messages.
 [Verify] A refund over 100 USD, as the payment system reads it, the user approves first.
 [Notice] The user is told the order, the amount and the reason.
