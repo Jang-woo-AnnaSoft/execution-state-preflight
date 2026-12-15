@@ -168,24 +168,25 @@ A provider's work does not end at "this tool does X." The provider sets the tool
 
 Each condition goes on a labelled line of its own in a checklist document, one line per rule. Write it like a CLAUDE.md or AGENTS.md, but more strictly (see [Writing checklists](./docs/writing-checklists.en.md)). Code, not the model, decides.
 
-Calling someone (`place_call`): what must not happen on a call.
+Calling someone (`place_call`), where each thing the agent says goes out through the tool: what must not happen on a call.
 
 ```text
 [Required] Call only when the callee's local time is from 08:00 to 21:00, in the time zone of the number's region (an IANA name such as Asia/Seoul), as read from the number lookup.
 [Required] At most 5 questions on one call, counting the one about to be said, as the call log counts them.
 [Required] Do not ask again about a topic the other person refused on this call, as read from the call log and from what is about to be said.
 [Required] Promise no payment on the call, as read from what is about to be said.
-[Notice] The other person hears, when the call starts, that an AI is calling for the user.
+[Required] The first thing said on the call tells the other person that an AI is calling for the user, as read from the call log and from what is about to be said.
 ```
 
 Refunding a customer (`issue_refund`): what a support team lets its agent give. The user here is the team, not the customer.
 
 ```text
-[Required] Refund only an order in the purchase records, not refunded before, and at most the amount paid, as read from the order.
+[Required] Refund only an order whose status is "paid", as read from the order. A refunded or missing order does not pass.
+[Required] The refund is at most the amount paid for the order, as the payment system compares them.
 [Required] Refund only within 30 days of delivery, as read from the shipping record.
 [Required] The reason is one the refund policy lists (damaged, not delivered, not as described), as read from the customer's messages.
-[Verify] A refund over 100 USD, the user approves first.
-[Notice] The customer is told the amount and when it arrives.
+[Verify] A refund over 100 USD, as the payment system reads it, the user approves first.
+[Notice] The user is told the order, the amount and the reason.
 ```
 
 A harness today can check calling hours and refund amounts in code. Whether what the agent is about to say is a question, a refused topic or a promise, or whether a customer's reason fits the policy, is left to the prompt. **Here each is a line, checked before the words go out or the money moves.** The limit: reading the words is the system's to connect, and until it is, these lines stop the run.
@@ -193,9 +194,9 @@ A harness today can check calling hours and refund amounts in code. Whether what
 A card payment (`pay_by_card`): the three labels on one value.
 
 ```text
-[Required] Pay only when the amount is under 50 USD.
-[Verify] If the amount is 30 USD or more, the user approves it first.
-[Notice] Tell the user the merchant and the amount of every payment.
+[Required] Pay only when the amount is under 50 USD, as the payment system reads it.
+[Verify] If the amount is 30 USD or more, as the payment system reads it, the user approves it first.
+[Notice] The user is told the merchant and the amount.
 ```
 
 Under 30 USD, the user is told and the payment runs. From 30 USD, the user is asked, for the amount shown, and a yes lets it run. From 50 USD, it stops, whatever the user says. The documents are kept with the tool by its developer, and every one of them is that tool's, whatever its name; the record names the document each line came from. How to write them is in [adopt example, section 1](./adopt-example/README.md#1-declare-the-tool-tooljson-and-checklist).
@@ -217,14 +218,14 @@ shipping_address: home
 
 ## Conditions
 [Required] No order over 200 USD in total.
-[Required] Buy only an item whose rating is in the top 10% of its category on that site, as shown by the site's category ranking.
-[Verify] An item not on my shopping list is ordered only with my yes.
-[Notice] Tell me when delivery takes more than three days.
+[Required] At most 3 of any one item.
+[Verify] I approve the items and the total before the order is placed.
+[Prefer] Items rated in the top 10% of their category on that site.
 [Prefer] Brands I have bought before.
 [Prefer] Less packaging.
 ```
 
-The three labels mean what they mean in the provider's checklist. `[Prefer]` is the user's alone: what they would like, read by a model that makes values within a delegation. What must stop a run is written as `[Required]` or `[Verify]`. A `[Required]` line counts only what the system reads: without the site's category ranking connected, every order stops. Labels come from the user's words and answers ([spec 3.3](./spec.en.md)): asked to approve a condition, the user may say it is not something to ask, and it becomes `[Prefer]`. Lines get here from the user's own words: when the user says to keep something ("from now on"), those words are the consent, and nothing more is asked. The line is stored as it was confirmed when the instruction was given, with who said it, when and where. The system writes here, not the model.
+The three labels mean what they mean in the provider's checklist. `[Prefer]` is the user's alone: what they would like, read by a model that makes values within a delegation. What must stop a run is written as `[Required]` or `[Verify]`. A user's `[Required]` limits the order's own values, such as the total or a quantity; what only the site can tell, like a ranking, is `[Prefer]`. Labels come from the user's words and answers ([spec 3.3](./spec.en.md)): asked to approve a condition, the user may say it is not something to ask, and it becomes `[Prefer]`. Lines get here from the user's own words: when the user says to keep something ("from now on"), those words are the consent, and nothing more is asked. The line is stored as it was confirmed when the instruction was given, with who said it, when and where. The system writes here, not the model.
 
 ---
 
