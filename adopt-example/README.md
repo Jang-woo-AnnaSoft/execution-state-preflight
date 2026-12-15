@@ -150,6 +150,10 @@ compares the line in it on every run. Nobody approves it. Every decision record 
   form: {"compare":{"source":"measured_data","measure":"order_status","schema":{"const":"agreed"}},"constrains":[]}
 ```
 
+A `[Verify]` line in a measured form ("if the amount is 30 USD or more, the user approves it first")
+lets through what fits without asking; outside it the user is asked, for the value measured, and a yes
+holds for that value only. The same form on a `[Required]` line holds.
+
 A line the model cannot put into a form that fits its label is not compared, and the run does not
 execute. A reworded line is translated again. If an audit finds a form wrong, drop it
 (`preflight.revokeForm`) and the next run translates the line again. The record also keeps a hash of
