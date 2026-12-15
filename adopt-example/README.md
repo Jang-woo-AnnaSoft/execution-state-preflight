@@ -121,7 +121,8 @@ Until they are connected, the `[Required]` lines are unverified and nothing runs
 
 When what is measured is not there, return that as a value, such as `"missing"` for an order that does not
 exist: the line then fails and the record shows a hold. `{ none }` says the system cannot answer, and
-the line goes back to whoever declared it (`definition_repair`).
+the line goes back to whoever declared it (`definition_repair`). In `connect.js`, a read that returns
+`null` or `undefined` is the same: not measured.
 
 **Several tools?** One file each, listed in `TOOLS_FILE`, separated by commas, each in its own folder
 with its `checklist/` beside it.
