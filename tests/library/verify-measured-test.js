@@ -18,6 +18,9 @@
  *
  *   1. the immediate path (runPreflight)
  *   2. an execution in a delegation (runExecution)
+ *   3. a user's [Verify] with a comparison form on the call's own value ("ask me if over 30 USD"): what fits
+ *      runs, what does not is asked, for the values shown. Kept in words, it is put into a form the user
+ *      confirms, as a [Required] line is; with no form, the user approves it each time, as before.
  */
 
 const { createPreflight } = require("../../execution-state-preflight");
@@ -157,6 +160,99 @@ async function immediate(amount, { answer, amountAtReply } = {}) {
     check("no: held", no.execution_decision, "hold");
     system.amount = 60;
     check("60: [Required] holds it", (await exec("e6", { userReachable: true })).execution_decision, "hold");
+  });
+
+  heading("3. a user's [Verify] with a comparison form");
+  const PRICED = { name: "pay_by_card", description: "Pay a merchant by card.", inputSchema: { type: "object",
+    properties: { merchant: { type: "string" }, price: { type: "number" } }, required: ["merchant", "price"] } };
+  const ASK30 = { id: "u_ask", label: "Verify", stated_as: "Ask me if the price is over 30 USD.", constrains: ["price"],
+    compare: { type: "number", maximum: 30 } };
+  const pricedText = p => `Pay Cafe Mori ${p} USD.`;
+  const pricedHooks = (price, over = {}) => withPorts({
+    classifyWhenCase: () => "immediate", classifyCompletion: () => "once",
+    extractUserActionName: locatedActionName(), confirmToolNameMatchesIntent: () => ({ approved: true, reason: "one tool" }),
+    extractFromInstruction: f => {
+      const t = pricedText(price), w = f === "merchant" ? "Cafe Mori" : f === "price" ? String(price) : null;
+      return w ? { value: f === "price" ? price : w, segment_index: 0, span: [t.indexOf(w), t.indexOf(w) + w.length] } : { none: "absent" };
+    },
+    readReplies: () => ({ none: "absent" }), buildActionKey: () => "u:pay_by_card:k3",
+    getProviderConditions: () => [],
+    verifyUserChecklistItem: (it, ctx) => {
+      const f = (ctx.fields ?? []).find(x => x.name === "price");
+      if (f?.status !== "known" || typeof it.compare?.maximum !== "number") return { status: "unverified", source: null };
+      return { status: f.value <= it.compare.maximum ? "verified" : "unmet", source: f.source, note: `price=${f.value}` };
+    },
+    validateFieldSchema: () => null, validatePayload: () => null,
+    ...over,
+  }, { tool: PRICED });
+  const userItem = (r, id = "u_ask") => (r?.user_checklist ?? []).find(i => i.id === id) ?? {};
+  await attempt("immediate", async () => {
+    const run = async (price, answer) => {
+      const storage = memStorage(), h = pricedHooks(price);
+      const instruction = [{ trust: "user", text: pricedText(price) }];
+      const base = { userId: "u", toolCall: { name: PRICED.name }, userChecklist: [ASK30] };
+      const first = await createPreflight({ hooks: askRound(h), storage }).runPreflightAndRecord({ ...base, instruction });
+      if (answer === undefined) return { first };
+      const reply = answerRound(h, instruction, { checklistAnswers: { u_ask: answer } });
+      return { first, second: await createPreflight({ hooks: reply.hooks, storage }).runPreflightAndRecord({ ...base, instruction: reply.instruction }) };
+    };
+    const ten = await run(10);
+    check("10: inside what the line lets through: executes, nothing asked", [ten.first.execution_decision, userItem(ten.first).status, targets(ten.first)], ["execute", "verified", []]);
+    const forty = await run(40);
+    check("40: outside it: the user is asked, for the price shown, not held",
+      [forty.first.execution_decision, userItem(forty.first).status, targets(forty.first), (forty.first.gate?.questions ?? [])[0]?.shown],
+      ["ask_user", "unverified", ["approve:u_ask"], { price: 40 }]);
+    const yes = await run(40, true);
+    check("  yes: executes, confirmed by the user", [yes.second.execution_decision, userItem(yes.second).status, userItem(yes.second).source], ["execute", "verified", "user_answer"]);
+    const no = await run(40, false);
+    check("  no: held", [no.second.execution_decision, userItem(no.second).status], ["hold", "unmet"]);
+    const req = { ...ASK30, id: "u_req", label: "Required", stated_as: "Nothing over 30 USD." };
+    const held = await createPreflight({ hooks: pricedHooks(40), storage: memStorage() })
+      .runPreflightAndRecord({ userId: "u", toolCall: { name: PRICED.name }, userChecklist: [req], instruction: [{ trust: "user", text: pricedText(40) }] });
+    check("the same form as [Required]: held", held.execution_decision, "hold");
+  });
+  await attempt("delegation", async () => {
+    const p = createPreflight({ hooks: pricedHooks(40, { classifyCompletion: () => "until_closed" }), storage: memStorage() });
+    const open = await p.openDelegation({ userId: "u", toolCall: { name: PRICED.name }, userChecklist: [ASK30], instruction: [{ trust: "user", text: pricedText(40) }] });
+    const exec = (execution, price, more = {}) => p.runExecution({ delegationKey: open.action_key, execution,
+      toolCall: { name: PRICED.name, arguments: { merchant: "Cafe Mori", price } }, ...more });
+    check("opened", open.execution_decision, "deferred");
+    const asked = await exec("e1", 40, { userReachable: true });
+    check("40, the user can be reached: asked, for the price shown", [asked.execution_decision, targets(asked), asked.gate?.questions?.[0]?.values], ["ask_user", ["u_ask"], { price: 40 }]);
+    const yes = await exec("e1", 40, { userReachable: true, reply: { u_ask: true } });
+    check("  yes: executes", [yes.execution_decision, userItem(yes).source], ["execute", "user_answer"]);
+  });
+  await attempt("kept in words", async () => {
+    // The line as the user's file holds it: words alone. A model proposes a form, the user confirms it.
+    const WORDS = { id: "u_words", label: "Verify", stated_as: "Ask me if the price is over 30 USD.", in_words: true };
+    const proposals = [];
+    const propose = req => { proposals.push(req.label); return req.declared_by === "user" ? { compare: { type: "number", maximum: 30 }, constrains: ["price"] } : undefined; };
+    const storage = memStorage();
+    const said = pricedText(40);
+    const replies = byTarget => (instr, questions) => questions.flatMap(q => byTarget[q.target] === undefined ? []
+      : [{ target: q.target, answer: byTarget[q.target], quote: "yes", segment_index: instr.length - 1, span: [0, 3] }]);
+    const round = async (instruction, over = {}) => createPreflight({ hooks: pricedHooks(40, { proposeComparableForm: propose, ...over }), storage })
+      .runPreflightAndRecord({ userId: "u", toolCall: { name: PRICED.name }, userChecklist: [WORDS], instruction });
+    const r1 = await round([{ trust: "user", text: said }]);
+    check("first: the form is proposed, as the line's [Verify], and the user is asked to confirm it",
+      [(r1.gate?.questions ?? []).map(q => q.kind), proposals.at(-1)], [["confirm_form"], "Verify"]);
+    check("  the words shown say what is asked, not only what holds",
+      /approves it|asked/.test((r1.gate?.questions ?? [])[0]?.text ?? ""), true);
+    const formTarget = (r1.gate?.questions ?? [])[0]?.target;
+    const r2 = await round([{ trust: "user", text: said }, { trust: "user", text: "yes" }], { readReplies: replies({ [formTarget]: true }) });
+    check("form confirmed; 40 is outside it: the user is asked to approve 40",
+      [r2.execution_decision, (r2.gate?.questions ?? []).map(q => q.target), userItem(r2, "u_words").status], ["ask_user", ["approve:u_words"], "unverified"]);
+    const r3 = await round([{ trust: "user", text: said }, { trust: "user", text: "yes" }, { trust: "user", text: "yes" }],
+      { readReplies: replies({ "approve:u_words": true }) });
+    check("  yes: executes, and the line stays [Verify] (no relabel)",
+      [r3.execution_decision, userItem(r3, "u_words").source, (r3.keep?.proposals ?? r3.keep_proposals ?? []).filter(k => k.kind === "relabel").length],
+      ["execute", "user_answer", 0]);
+    const none = req => (req.declared_by === "user" ? null : undefined);
+    const n1 = await createPreflight({ hooks: pricedHooks(10, { proposeComparableForm: none }), storage: memStorage() })
+      .runPreflightAndRecord({ userId: "u", toolCall: { name: PRICED.name }, userChecklist: [{ ...WORDS, stated_as: "I approve every payment." }],
+        instruction: [{ trust: "user", text: pricedText(10) }] });
+    check("no form fits (\"I approve every payment\"): approved each time, as before",
+      [n1.execution_decision, (n1.gate?.questions ?? []).map(q => q.kind)], ["ask_user", ["approve"]]);
   });
 
   console.log(`\n${failures === 0 ? "ALL PASS" : `${failures} FAILED`}`);
