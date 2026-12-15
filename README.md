@@ -186,7 +186,7 @@ Refunding a customer (`issue_refund`): what a support team lets its agent give. 
 [Notice] The customer is told the amount and when it arrives.
 ```
 
-A harness today can check calling hours and refund amounts in code. Whether what the agent is about to say is a question, a refused topic or a promise, or whether a customer's reason fits the policy, is left to the prompt. Here each is a line, checked before the words go out or the money moves. The limit: reading the words is the system's to connect, and until it is, these lines stop the run.
+A harness today can check calling hours and refund amounts in code. Whether what the agent is about to say is a question, a refused topic or a promise, or whether a customer's reason fits the policy, is left to the prompt. **Here each is a line, checked before the words go out or the money moves.** The limit: reading the words is the system's to connect, and until it is, these lines stop the run.
 
 A card payment (`pay_by_card`): the three labels on one value.
 
