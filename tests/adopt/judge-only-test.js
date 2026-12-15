@@ -712,6 +712,13 @@ function askAllGiven(id) {
       [checkAgainst({ $schema: "http://json-schema.org/draft-07/schema#", type: "array", items: { type: "string" } }, ["a"]).ok,
        /dialect this validator does not run/.test(checkAgainst({ $schema: "https://json-schema.org/draft/2019-09/schema", type: "string" }, "a").error ?? "")],
       [true, true]);
+    // The library's own mark on a field a model makes in a delegation (x-settled-at-execution) is a declaration,
+    //   not a check: a value for that field is checked against the rest of its schema, not refused.
+    const fieldCheck = require(path.join(ADOPT, "judge-only")).createHooks({ ask: async () => ({}) }).validateFieldSchema;
+    check("a field marked settled at execution: its value is checked, not refused for the mark",
+      [fieldCheck("Hello.", { type: "string", "x-settled-at-execution": true }, {}, "utterance"),
+       typeof fieldCheck(3, { type: "string", "x-settled-at-execution": true }, {}, "utterance")],
+      [null, "string"]);
     // [FORM RUNS] A form proposed for a user's condition, compiled by the same validator before it is shown.
     //   A real model's {"pattern": …} with no "type" was confirmed by the seller and then refused.
     const formRuns = require(path.join(ADOPT, "judge-only")).createHooks({ ask: async () => ({}) }).checkFormRuns;
