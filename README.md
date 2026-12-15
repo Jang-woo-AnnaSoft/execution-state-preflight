@@ -148,7 +148,7 @@ This file is the overview. **The specification is the standard; the adopt exampl
 | | |
 |---|---|
 | **The standard** | |
-| [**The specification**](./spec.en.md) · [ko](./spec.ko.md) | What counts as confirmed, who judges, what is recorded. |
+| [**The specification**](./spec.en.md) · [ko](./spec.ko.md) | What counts as confirmed, who judges, what is recorded.<br>If the English and Korean versions differ, the Korean version takes precedence. |
 | **Applying it** | |
 | [**Adopt example**](./adopt-example/) | **Start here.** Your declaration of each tool and the rules in its checklist documents, the connections to your own model, tools and data, and the gate as middleware. |
 | **[The library](./execution-state-preflight.js)** execution-state-preflight.js | The one file the adopt example runs. **Pre-release:** being tested against real models; the API may still change. |
