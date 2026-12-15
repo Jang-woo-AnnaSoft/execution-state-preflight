@@ -74,6 +74,8 @@ The tool provider declared the sale's condition as the order status. Neither the
 
 "Without preflight" is the agent's first call, run as it was. Its 28 right calls checked no condition; in the cancelled sale, the same unchecked call was wrong on all eight models. The six stops came from the two smallest models, which misread the user's answers or could not turn a line into a form. **Do not connect a small model:** it stops legitimate requests.
 
+The card payment example further down ([Writing the provider's checklist](#writing-the-providers-checklist)) ran as written on the same eight models, at 10, 30, 35 and 60 USD: 32 runs, all as written.
+
 ---
 
 ## What this is
