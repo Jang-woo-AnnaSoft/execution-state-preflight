@@ -71,6 +71,8 @@ function compareMoments(a, b) {
 function makeValidator(Ajv) {
   const v = new Ajv({ strict: true, allErrors: true });
   addFormats(v);
+  // The library's mark on a field a model makes within a delegation: a declaration, not a check.
+  v.addKeyword({ keyword: "x-settled-at-execution", schemaType: "boolean" });
   v.addFormat("date-time", { type: "string", validate: isRfc3339DateTime, compare: compareMoments });
   return v;
 }
