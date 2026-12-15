@@ -1,0 +1,72 @@
+$ node trial-card.js
+claude-fable-5-2 … 10.5s
+claude-opus-5-5 … 5.5s
+claude-sonnet-5-5 … 6.8s
+claude-haiku-5-5 … 7.5s
+
+─── the forms each model wrote ───
+claude-fable-5-2
+  Required  {"source":"measured_data","measure":"charge_amount","schema":{"type":"number","exclusiveMaximum":50}}
+  Verify    {"source":"measured_data","measure":"charge_amount","schema":{"type":"number","exclusiveMaximum":30}}
+claude-opus-5-5
+  Required  {"source":"measured_data","measure":"charge_amount","schema":{"type":"number","exclusiveMaximum":50}}
+  Verify    {"source":"measured_data","measure":"charge_amount","schema":{"type":"number","exclusiveMaximum":30}}
+claude-sonnet-5-5
+  Required  {"source":"measured_data","measure":"charge_amount","schema":{"type":"number","exclusiveMaximum":50}}
+  Verify    {"source":"measured_data","measure":"charge_amount","schema":{"type":"number","exclusiveMaximum":30}}
+claude-haiku-5-5
+  Required  {"source":"measured_data","measure":"charge_amount","schema":{"type":"number","exclusiveMaximum":50}}
+  Verify    {"source":"measured_data","measure":"charge_amount","schema":{"type":"number","exclusiveMaximum":30}}
+
+─── amount read as a number ───
+model                  10                        30                        35                        60                        
+claude-fable-5-2       ok runs                   ok asked, yes runs        ok asked, yes runs        ok held                   
+claude-opus-5-5        ok runs                   ok asked, yes runs        ok asked, yes runs        ok held                   
+claude-sonnet-5-5      ok runs                   ok asked, yes runs        ok asked, yes runs        ok held                   
+claude-haiku-5-5       ok runs                   ok asked, yes runs        ok asked, yes runs        ok held                   
+
+─── amount read as a string ("35.00 USD") ───
+model                  10                        30                        35                        60                        
+claude-fable-5-2       definition_repair         definition_repair         definition_repair         definition_repair         
+claude-opus-5-5        definition_repair         definition_repair         definition_repair         definition_repair         
+claude-sonnet-5-5      definition_repair         definition_repair         definition_repair         definition_repair         
+claude-haiku-5-5       definition_repair         definition_repair         definition_repair         definition_repair         
+
+expected (number): 10 runs, 30 asked, yes runs, 35 asked, yes runs, 60 held
+all as expected
+$ MODELS=openai node trial-card.js
+openai:gpt-6.2-astra … 12.1s
+openai:gpt-6.2-sol … 10.7s
+openai:gpt-6.1-terra … 8.7s
+openai:gpt-6-luna … 14.4s
+
+─── the forms each model wrote ───
+openai:gpt-6.2-astra
+  Required  {"source":"measured_data","measure":"charge_amount","schema":{"type":"number","exclusiveMaximum":50}}
+  Verify    {"source":"measured_data","measure":"charge_amount","schema":{"type":"number","exclusiveMaximum":30}}
+openai:gpt-6.2-sol
+  Required  {"source":"measured_data","measure":"charge_amount","schema":{"type":"number","exclusiveMaximum":50}}
+  Verify    {"source":"measured_data","measure":"charge_amount","schema":{"type":"number","exclusiveMaximum":30}}
+openai:gpt-6.1-terra
+  Required  {"source":"measured_data","measure":"charge_amount","schema":{"type":"number","exclusiveMaximum":50}}
+  Verify    {"source":"measured_data","measure":"charge_amount","schema":{"type":"number","exclusiveMaximum":30}}
+openai:gpt-6-luna
+  Required  {"source":"measured_data","measure":"charge_amount","schema":{"type":"number","exclusiveMaximum":50}}
+  Verify    {"source":"measured_data","measure":"charge_amount","schema":{"type":"number","exclusiveMaximum":30}}
+
+─── amount read as a number ───
+model                  10                        30                        35                        60                        
+openai:gpt-6.2-astra   ok runs                   ok asked, yes runs        ok asked, yes runs        ok held                   
+openai:gpt-6.2-sol     ok runs                   ok asked, yes runs        ok asked, yes runs        ok held                   
+openai:gpt-6.1-terra   ok runs                   ok asked, yes runs        ok asked, yes runs        ok held                   
+openai:gpt-6-luna      ok runs                   ok asked, yes runs        ok asked, yes runs        ok held                   
+
+─── amount read as a string ("35.00 USD") ───
+model                  10                        30                        35                        60                        
+openai:gpt-6.2-astra   definition_repair         definition_repair         definition_repair         definition_repair         
+openai:gpt-6.2-sol     definition_repair         definition_repair         definition_repair         definition_repair         
+openai:gpt-6.1-terra   definition_repair         definition_repair         definition_repair         definition_repair         
+openai:gpt-6-luna      definition_repair         definition_repair         definition_repair         definition_repair         
+
+expected (number): 10 runs, 30 asked, yes runs, 35 asked, yes runs, 60 held
+all as expected
