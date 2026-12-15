@@ -126,7 +126,7 @@ const COMPLETION_CASES = ["once", "until_closed"];
 // The sources of 5.2, in search order. Not a trust ranking. derived_data is last: a value a model made
 //   within a delegation already opened (read by runExecution).
 const SOURCES = ["user_answer", "instruction", "pre_set_data", "measured_data", "prior_state", "derived_data"];
-const SCHEMA_VERSION = "1.56";
+const SCHEMA_VERSION = "1.57";
 
 // [MOMENT] A date-time as RFC 3339 writes it (5.6), the form JSON Schema's "date-time" names: a "T", seconds,
 //   and an offset, "Z" or "+hh:mm" / "-hh:mm". → milliseconds since 1970-01-01T00:00:00Z, or null when the text
@@ -2266,7 +2266,27 @@ function approvalPrompt(item, fieldsByName) {
     const f = fieldsByName.get(n);
     if (f?.status === "known") shown[n] = f.value;
   }
+  // [VERIFY MEASURED] The measurement a [Verify] line is asked for is shown with it.
+  if (item?.measured_shown && typeof item.measured_shown === "object") Object.assign(shown, item.measured_shown);
   return { rule_hash: item?.rule_hash ?? null, shown };
+}
+
+// [VERIFY MEASURED] A [Verify] line compared in a measured form that does not fit is the user's to approve
+//   (3.3; 4.5: what the user can answer goes to the user), for the measurement shown, not held: holding it
+//   would make it a [Required]. The key the measurement is shown under: its name, unless a value the line
+//   constrains has that name.
+function measuredShownKey(cond, measure) {
+  return (Array.isArray(cond?.constrains) ? cond.constrains : []).includes(measure) ? `${measure} (measured)` : measure;
+}
+// An approval holds for a measurement only when it names it, with the value measured now (6.3).
+function approvedMeasurement(raw, shown) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || !raw.shown || typeof raw.shown !== "object") {
+    return { ok: false, why: "it does not say which measurement it approved (6.3)" };
+  }
+  for (const [k, v] of Object.entries(shown)) {
+    if (!(k in raw.shown) || stableJson(raw.shown[k]) !== stableJson(v)) return { ok: false, why: `${k} is not the value it approved (6.3)` };
+  }
+  return { ok: true };
 }
 
 // [OPTIONAL] ({ declared_by, label, wording, mcpTool, constrains }) → { compare, constrains, description? },
@@ -3448,6 +3468,18 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
           ? unfitMeasurement(cond.compare.schema, condCtx.measurements[measureName]) : null;
         if (unfit) out = { status: "unverified", source: null, unfit_measurement: unfit,
           note: `the form does not fit what was measured, so it was not compared (${unfit.why})` };
+        // [VERIFY MEASURED] Not what the line lets through without the user: the user's yes, for this
+        //   measurement, or a question.
+        if (label === "verify" && !unfit && out?.status === "unmet" && out?.source === "measured_data") {
+          const shownNow = { [measuredShownKey(cond, measureName)]: condCtx.measurements[measureName]?.value };
+          const held = approval?.ok ? approvedMeasurement(checklistAnswers?.[cond.id], shownNow) : null;
+          if (held && !held.ok) voidedApprovals.push({ id: cond.id, why: held.why });
+          out = held?.ok
+            ? { status: approval.answer ? "checked" : "unmet", source: "user_answer", approval: approval.approval,
+                note: `${out.note ?? measureName}: the user ${approval.answer ? "approved" : "did not approve"} it for the measurement shown` }
+            : { status: "unverified", source: null, measured_shown: shownNow,
+                note: `${out.note ?? measureName}: outside what the line lets through without the user, so the user is asked, for the measurement shown` };
+        }
         if (approval && !approval.ok) out = { ...(out ?? {}), approval_voided: approval.why };
       }
     }
@@ -4113,18 +4145,21 @@ async function runExecution(h, { delegationKey, execution, toolCall, userReachab
   // The conditions, in the forms confirmed when the delegation opened. [Notice] was told then.
   const unmet = [...formatUnmet], repair = [], questions = [];
   const shownOf = names => Object.fromEntries((names ?? []).map(n => [n, renderValue(byName.get(n)?.value, props[n])]));
-  const askFor = (item, target, declared_by, description, constrains) => {
-    const values = valuesOf(constrains);
+  // measured: { key: value } of a [Verify] line's measurement ([VERIFY MEASURED]), shown and bound with it.
+  const askFor = (item, target, declared_by, description, constrains, measured = {}) => {
+    const values = { ...valuesOf(constrains), ...measured };
     // An approval given when the delegation opened, bound to the values shown then (6.3), holds for the same
     //   values.
     const given = item?.approval && item.approved_at === "at_instruction" && typeof item.approval.answer === "boolean" &&
-      (constrains ?? []).every(n => stableJson(item.approval.shown?.[n]) === stableJson(byName.get(n)?.value)) ? item.approval : null;
+      (constrains ?? []).every(n => stableJson(item.approval.shown?.[n]) === stableJson(byName.get(n)?.value)) &&
+      Object.entries(measured).every(([k, v]) => stableJson(item.approval.shown?.[k]) === stableJson(v)) ? item.approval : null;
     if (given?.answer === true) return { status: "verified", source: "user_answer", approval: given };
     if (given?.answer === false) { unmet.push({ id: target, declared_by, note: "the user said no for these values when the delegation opened" }); return { status: "unmet", source: "user_answer" }; }
     const a = answerFor(target, values);
     if (a === true) return { status: "verified", source: "user_answer", approval: { values, at: now } };
     if (a === false) { unmet.push({ id: target, declared_by, note: "the user said no for the values shown" }); return { status: "unmet", source: "user_answer" }; }
-    questions.push({ target, kind: "approve", id: target, declared_by, description, values, shown_text: shownOf(constrains) });
+    questions.push({ target, kind: "approve", id: target, declared_by, description, values,
+                     shown_text: { ...shownOf(constrains), ...Object.fromEntries(Object.entries(measured).map(([k, v]) => [k, renderValue(v)])) } });
     return { status: "unverified", source: null };
   };
   const user_checklist = [];
@@ -4187,6 +4222,12 @@ async function runExecution(h, { delegationKey, execution, toolCall, userReachab
       out = { status: "unverified", source: null, note: `[Required] is confirmed only from a system source; the hook said ${JSON.stringify(out?.source ?? null)}` };
     }
     if (out?.status === "checked" && out?.source) { provider_checklist.push({ ...c, ...out, status: "checked" }); continue; }
+    // [VERIFY MEASURED] Not what the line lets through without the user: asked, for the measurement shown.
+    if (l === "verify" && measureName && out?.status === "unmet" && out?.source === "measured_data") {
+      const shownNow = { [measuredShownKey(c, measureName)]: condCtx.measurements[measureName]?.value };
+      provider_checklist.push({ ...c, ...out, ...askFor(c, c.id, "provider", c.description ?? null, on, shownNow), measured_shown: shownNow });
+      continue;
+    }
     if (out?.status === "unmet" && out?.source) {
       provider_checklist.push({ ...c, ...out, status: "unmet" });
       unmet.push({ id: c.id ?? null, declared_by: "provider", note: out.note ?? null });
