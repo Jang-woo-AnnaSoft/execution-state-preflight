@@ -111,7 +111,7 @@ This repository does not claim to judge everything on anyone's behalf. What it d
 
 An unconfirmed item does not run, and where it goes is settled: to the user if the user can answer it, to the system if the system can look it up, and to whoever declares it if nobody has.
 
-After an incident the question changes. Not "is this value right?" but **"from which source was this slot of the record settled, or was it empty?"**
+Today, after an incident, no one can tell whether the model, the user or the tool's provider was wrong, so the model takes the blame. Here the question changes. Not "is this value right?" but **"from which source was this slot of the record settled, or was it empty?"** Each answer names a party: the user who said it, the system that read it, the model that made it within a delegation, or whoever left it undeclared.
 
 ---
 
