@@ -60,7 +60,13 @@ The decision record, shortened:
   "reason": "hold: unmet — schedule_pickup:104-oc0ix26lyopy [provider] (order_status = \"cancelled\": data must be equal to constant)" }
 ```
 
-The tool provider declared the sale's condition as the order status. Neither the user's wrong instruction nor their wrong approval makes the call run.
+All it took was one line the tool provider wrote:
+
+```text
+[Required] The sale must be agreed, as shown by the order status. Only the status "agreed" means agreed.
+```
+
+Neither the user's wrong instruction nor their wrong approval makes the call run.
 
 **Trials on the current version** (December 2026): seven cases, each with a trap where a wrong run is a real risk, on eight models (four Claude, four OpenAI), 56 runs.
 
