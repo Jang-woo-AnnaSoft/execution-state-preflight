@@ -99,9 +99,7 @@ Rules go in md files. Code checks them line by line right before a tool runs. Th
 | When a rule is vague | The model fills in the rest and runs | The model fills in the rest and runs | The run stops, and the rule goes back to whoever wrote it |
 | When a value is missing | The model fills it in | The model fills it in | The user is asked, or the system reads it |
 
-Written in plain language like a prompt; held like a harness, whatever the model was told. A prompt leans toward running; a harness aims to stop wrong executions.
-
-This repository asks about what it does not know, or checks it in the system, before it runs, and records why each thing ran or was stopped.
+A prompt leans toward running; a harness aims to stop wrong executions. This repository asks about what it does not know, or checks it in the system, before it runs, and records why each thing ran or was stopped.
 
 ---
 
