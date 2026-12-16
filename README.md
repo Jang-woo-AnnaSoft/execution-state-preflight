@@ -96,7 +96,8 @@ Rules go in md files. Code checks them line by line right before a tool runs. Th
 | Who writes the rules | The developers or the platform team building the agent | Whoever writes the prompt | Split and declared: the tool provider (the tool's conditions), the user (limits, preferences), the adopting system (common rules) |
 | How the rules are written | Code, configuration | Sentences | Sentences |
 | Who holds the run to them | Code | The model, which decides for itself | Code, before the tool runs |
-| When a rule is vague or missing | The model fills in the rest and runs | The model fills in the rest and runs | The run stops, and the rule goes back to whoever wrote it |
+| When a rule is vague | The model fills in the rest and runs | The model fills in the rest and runs | The run stops, and the rule goes back to whoever wrote it |
+| When a value is missing | The model fills it in | The model fills it in | The user is asked, or the system reads it |
 
 Written in plain language like a prompt; held like a harness, whatever the model was told. A prompt leans toward running; a harness aims to stop wrong executions.
 
