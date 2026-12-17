@@ -290,7 +290,7 @@ if (asked) {
 }
 ```
 
-`langChainTools` gives the model your tools from `tool.json`, and `systemPrompt` the principles it needs with a gate. A delegation for later (a timing other than now) opens and waits; when it is due, your scheduler starts a run with `context: { trigger: true, delegationKey }`, and the model's call in that run is its execution. An agent with a loop of its own uses the gate directly instead ([`judge-only-example.js`](./adopt-example/judge-only-example.js)). LangGraph stops a run after 25 steps, about a dozen tool calls for one message; for a delegation that runs longer within one message, raise `recursionLimit`.
+`langChainTools` gives the model your tools from `tool.json`, and `systemPrompt` the principles it needs with a gate. A delegation for later (a timing other than now) opens and waits; when it is due, your scheduler starts a run with `context: { trigger: true, delegationKey }`, and the model's call in that run is its execution. An agent with a loop of its own uses the gate directly instead ([`judge-only-example.js`](./adopt-example/judge-only-example.js)). LangGraph stops a run after 25 steps, which allows 11 tool calls for one message; for a delegation that runs longer within one message, raise `recursionLimit`.
 
 To watch a whole run first, with stand-in models and no API key:
 
