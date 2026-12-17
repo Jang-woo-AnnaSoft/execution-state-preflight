@@ -175,7 +175,7 @@ A search order, not a ranking by trustworthiness. Text the user did not write ca
 
 **Apply it only to irreversible executions, and only the parts your agent needs (spec 1.2).**
 
-There is no limit on checklist lines. Each one costs a model call the first time it is translated, and while a delegation is open every line goes with every tool result ([Writing checklists](./docs/writing-checklists.en.md)).
+There is no limit on checklist lines. Each one costs a model call the first time it is translated; after that, every check is a comparison in code, with no model call. While a delegation is open, every line goes with every tool result ([Writing checklists](./docs/writing-checklists.en.md)).
 
 ---
 
@@ -234,7 +234,11 @@ A card payment (`pay_by_card`): the three labels on one value.
 [Notice] The user is told the merchant and the amount.
 ```
 
-Under 30 USD, the user is told and the payment runs. From 30 USD, the user is asked, for the amount shown, and a yes lets it run. From 50 USD, it stops, whatever the user says. The documents are kept with the tool by its developer, and every one of them is that tool's, whatever its name; the record names the document each line came from. How to write them is in [adopt example, section 1](./adopt-example/README.md#1-declare-the-tool-tooljson-and-checklist).
+Under 30 USD, the user is told and the payment runs. From 30 USD, the user is asked, for the amount shown, and a yes lets it run. From 50 USD, it stops, whatever the user says.
+
+The first line becomes, once, a form like `{"measure": "charge_amount", "schema": {"type": "number", "exclusiveMaximum": 50}}`. From then on, code compares the amount the payment system reads with that form; no model is asked.
+
+The documents are kept with the tool by its developer, and every one of them is that tool's, whatever its name; the record names the document each line came from. How to write them is in [adopt example, section 1](./adopt-example/README.md#1-declare-the-tool-tooljson-and-checklist).
 
 ---
 
