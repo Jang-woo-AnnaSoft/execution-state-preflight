@@ -108,18 +108,22 @@ A prompt leans toward running; a harness aims to stop wrong executions. This rep
 
 ## Where the gaps show
 
-Filling in blanks, finding another way and forgetting are not three abilities but one computation, seen at three moments. Facing a blank, the model writes the most plausible value. Blocked, it computes again and gets another result, which looks like finding another way. When the context overflows, it lets some go. Each result is another plausible answer, not the right one. Computing again, taking a vote among models, or checking with another model all assume the answer is somewhere to be found.
+Filling in blanks, finding another way and forgetting are all ways a model makes a result in the face of uncertainty. Facing a blank, the model writes the most plausible value. Blocked, it computes again and gets another result, which looks like finding another way. When the context overflows, it lets some go. Being plausible does not make any of these results right. Computing again, taking a vote among models, or checking with another model all assume the answer is somewhere to be found.
 
 It is not in the model. The date is in the user's head; whether the order was cancelled is in the order system; when the tool must not run is known to whoever made it. What is missing is not a value but its source, and that cannot be seen by looking at the value. Most wrong actions come from four gaps:
 
-1. The user's instruction left a value out. (the user)
-2. A value came from a source that is not the user. (a system that doesn't tell sources apart)
-3. A condition was never written down. (the user, the tool's provider and the adopting system)
-4. The model misread or forgot what it was told. (the model)
+1. An intent or a value the user should give was left out. (the user)
+2. The system did not supply the real state, or passed information on without telling its source and kind apart. (the system)
+3. A standard the execution needs was never defined. (the user, the tool's provider and the adopting system)
+4. The model misread or forgot what it was given. (the model)
 
-Three of the four are people's. Today no one can tell which, so the model takes the blame.
+Who owns the information and who has the authority to decide must be kept apart. Today no one can tell whose part it was, so the model takes the blame.
 
-So the question here is not "is the answer right?" but **"who has the answer?"** Before the model works, each slot gets an owner: this value the user gives, this one the system reads, this condition the provider writes. A slot with an owner is not a blank, even while it is empty: it is asked or read, never guessed, and what nobody owns goes back to whoever sets it. The model computes freely; just before its result becomes a tool call, the only way it acts on the world, the record shows where each value came from and who wrote each condition.
+So the question here is not "is the answer right?" but **"who has the answer?"** Before the model works, each slot gets an owner: this value the user gives, this one the system reads, this condition the provider writes. A slot with an owner is not a blank, even while it is empty. The model does not fill it; it goes back to whoever has the authority to decide.
+
+For AI to work the way people do, it follows this order. This is not only a check right before execution; it changes how work is taken on and done.
+
+Take on the work → name the owner of each piece of information → bring each value from its source → confirm the conditions → the model judges and makes values within what was delegated → compare what it made with the conditions again → the tool runs → record the result.
 
 **Don't ask a fortune teller. Ask the ones who know: the user, the system, the tool's developer.**
 
