@@ -110,7 +110,7 @@ A prompt leans toward running; a harness aims to stop wrong executions. This rep
 
 Filling in blanks, finding another way and forgetting are all ways a model makes a result in the face of uncertainty. Facing a blank, the model writes the most plausible value. Blocked, it computes again and gets another result, which looks like finding another way. When the context overflows, it lets some go. Being plausible does not make any of these results right. Computing again, taking a vote among models, or checking with another model all assume the answer is somewhere to be found.
 
-It is not in the model. The date is in the user's head; whether the order was cancelled is in the order system; when the tool must not run is known to whoever made it. What is missing is not a value but its source, and that cannot be seen by looking at the value. Most wrong actions come from four gaps:
+It is not in the model. The date is in the user's head; whether the order was cancelled is in the order system; when the tool must not run is known to whoever made it. **What is missing is not a value but its source, and that cannot be seen by looking at the value.** Most wrong actions come from four gaps:
 
 1. An intent or a value the user should give was left out. (the user)
 2. The system did not supply the real state, or passed information on without telling its source and kind apart. (the system)
