@@ -22,8 +22,8 @@ record why each run happened, and why anything not run or failed did not.
 **This is how people have always worked.**\
 Know what you do not know, ask about it, do only your own work, do not check your own work, and keep the rules.\
 It does not reduce what the model can do; it makes the model work the way people work.\
-Software used to stop at a single blank, and halt when blocked.\
-Filling in blanks and finding another way when blocked are not a model's weaknesses but its strengths. They only need to be governed.
+Software used to stop at a single blank, halt when blocked, and keep everything until it was overloaded.\
+Filling in blanks, finding another way when blocked, and forgetting are not a model's weaknesses but its strengths. They only need to be governed.
 
 Not a new technology, but a change in how the work is done.\
 When people hand over work, they give the date, or say to ask if it is missing. They don't build a system to catch the date an employee guessed.\
