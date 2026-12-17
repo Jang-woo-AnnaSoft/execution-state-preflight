@@ -175,6 +175,8 @@ A search order, not a ranking by trustworthiness. Text the user did not write ca
 
 **Apply it only to irreversible executions, and only the parts your agent needs (spec 1.2).**
 
+There is no limit on checklist lines. Each one costs a model call the first time it is translated, and while a delegation is open every line goes with every tool result ([Writing checklists](./docs/writing-checklists.en.md)).
+
 ---
 
 ## Where to read what
@@ -288,7 +290,7 @@ if (asked) {
 }
 ```
 
-`langChainTools` gives the model your tools from `tool.json`, and `systemPrompt` the principles it needs with a gate. A delegation for later (a timing other than now) opens and waits; when it is due, your scheduler starts a run with `context: { trigger: true, delegationKey }`, and the model's call in that run is its execution. An agent with a loop of its own uses the gate directly instead ([`judge-only-example.js`](./adopt-example/judge-only-example.js)).
+`langChainTools` gives the model your tools from `tool.json`, and `systemPrompt` the principles it needs with a gate. A delegation for later (a timing other than now) opens and waits; when it is due, your scheduler starts a run with `context: { trigger: true, delegationKey }`, and the model's call in that run is its execution. An agent with a loop of its own uses the gate directly instead ([`judge-only-example.js`](./adopt-example/judge-only-example.js)). LangGraph stops a run after 25 steps, about a dozen tool calls for one message; for a delegation that runs longer within one message, raise `recursionLimit`.
 
 To watch a whole run first, with stand-in models and no API key:
 
