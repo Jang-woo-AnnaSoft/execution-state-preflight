@@ -130,6 +130,13 @@ another type does not fit the form, and the line goes back to whoever declared i
 **Several tools?** One file each, listed in `TOOLS_FILE`, separated by commas, each in its own folder
 with its `checklist/` beside it.
 
+**Many lines?** There is no limit on their number, but each one costs something. Each line is put into a
+form by its own model call; the calls for a checklist go out at once, and a provider that limits parallel
+requests is met by the model's own setting (`maxConcurrency` in `MODEL_OPTIONS`). While a delegation is
+open, its lines are added to the result of every call in it and stay in the conversation: a long
+checklist over many calls fills the model's context. Keep a tool's checklist to the lines that bind that
+tool.
+
 **A tool on someone else's MCP server?** How a server hands over its checklist documents is not set
 yet (spec 4.2.1). Until it is, write the rules for that tool in a checklist folder you keep for it
 (`CHECKLIST_DIR`). That is a stopgap: you are doing the provider's part. MCP needs a way for a server
@@ -481,6 +488,10 @@ runs with the record's arguments; what the model put in its own tool call is rec
 A declined or cancelled answer runs nothing and leaves the question open. A `HumanMessage` is the
 user's, another tool's result is not; label someone else's words inside a `HumanMessage` yourself
 (`labelMessage`). When nothing runs, the user is told why.
+
+One message runs at most 11 tool calls under LangGraph's default `recursionLimit` (25 steps); the
+middleware adds no steps of its own. A delegation that may call its tool more often in one message ("answer
+every buyer") needs a higher `recursionLimit` in the config.
 
 **The gate and the executing side are apart, as spec 3.5 has them.** The gate ends with the record, and
 the middleware's own code reads the record and decides from it alone, never from what judging returned.
