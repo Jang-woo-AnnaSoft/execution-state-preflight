@@ -119,7 +119,7 @@ It is not in the model. The date is in the user's head; whether the order was ca
 
 Who owns the information and who has the authority to decide must be kept apart. Today no one can tell whose part it was, so the model takes the blame.
 
-So the question here is not "is the answer right?" but **"who has the answer?"** Before the model works, each slot gets an owner: this value the user gives, this one the system reads, this condition the provider writes. A slot with an owner is not a blank, even while it is empty. The model does not fill it; it goes back to whoever has the authority to decide.
+So the question here is not "is the answer right?" but **"who has the answer?"** Before the model works, each slot gets an owner: this value the user gives, this one the system reads, this condition the provider writes. A slot with an owner is not a blank, even while it is empty. The model does not fill it; it goes back to whoever has the authority to decide. Whether a slot is settled is not a score: it was read from its declared source, or it was not. That is a fact, not a probability.
 
 For AI to work the way people do, it follows this order. This is not only a check right before execution; it changes how work is taken on and done.
 
