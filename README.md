@@ -26,13 +26,16 @@ Software used to stop at a single blank, and halt when blocked.\
 Filling in blanks and finding another way when blocked are not a model's weaknesses but its strengths. They only need to be governed.
 
 Not a new technology, but a change in how the work is done.\
-Alignment sets what a model follows; governance sets what must be kept.\
-This is a different layer: it makes the rules already set be checked, one by one, before execution.\
-So the rules of alignment and governance can be written the same way: in plain language, not code.
+When people hand over work, they give the date, or say to ask if it is missing. They don't build a system to catch the date an employee guessed.\
+What this repository offers is that: settling it beforehand.
+
+Connect this library to your agent ([adopt example](./adopt-example/)), and write the list to check before execution ([Writing the provider's checklist](#writing-the-providers-checklist)).\
+After that, coding and deploying a rule becomes writing it. But who writes it and how still matter: the party responsible for a rule writes it, following [Writing checklists](./docs/writing-checklists.en.md).\
+The rules of alignment and governance can be written the same way: in plain language, not code.
 
 The **[specification](./spec.en.md)** sets out how an agent should handle the model and the tools before an execution, and the **[library](./execution-state-preflight.js)** is the implementation that enforces that way of working deterministically.
 
-The **checklists** are where what a prompt could only ask for becomes a line that code checks before execution ([how](#writing-the-providers-checklist)).
+**Not catching a blank after it is filled, but leaving none to fill.**
 
 ---
 
