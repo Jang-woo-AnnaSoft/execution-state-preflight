@@ -201,7 +201,7 @@ This file is the overview. **The specification is the standard; the adopt exampl
 
 A provider's work does not end at "this tool does X." The provider sets the tool's limits: when it must not run ([Required]), when the user must approve ([Verify]), and what the user must be told ([Notice]). Writing nothing is on the record too.
 
-Each condition goes on a labelled line of its own in a checklist document, one line per rule. Write it like a CLAUDE.md or AGENTS.md, but more strictly (see [Writing checklists](./docs/writing-checklists.en.md)). Code, not the model, decides.
+Each condition goes on a labelled line of its own in a checklist document, one line per rule. Write it like a CLAUDE.md or AGENTS.md, but more strictly (see [Writing checklists](./docs/writing-checklists.en.md)). Code, not the model, decides: each line is turned into a form once, and from then on every check is a comparison in code, with no model called.
 
 Calling someone (`place_call`), where each thing the agent says goes out through the tool: what must not happen on a call.
 
