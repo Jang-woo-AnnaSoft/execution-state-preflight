@@ -162,6 +162,12 @@ The preflight runs as two gates. Neither produces a value or a justification, an
 
 **Gate 2 — values and conditions: where did each value come from, and were the conditions confirmed?**
 
+### Deterministic slot counter
+
+Every value and every condition is a slot, in one of three states: KNOWN, confirmed from a declared source; NULL, checked and nothing there; UNKNOWN, a required check not yet done. A model does not know what it does not know, so it is never asked for UNKNOWN. It reports where it looked and what came back, and code counts what is still unconfirmed. Only when that count is zero is the check complete, and then the conditions decide. NULL is its own state so that "nothing there" is a normal answer, not a gap to invent around.
+
+### Whitelist search pipeline
+
 | # | source | meaning |
 |---|--------|---------|
 | 0 | `user_answer` | answered by the user after an `ask_user` |
@@ -176,6 +182,8 @@ A search order, not a ranking by trustworthiness. Text the user did not write ca
 **Apply it only to irreversible executions, and only the parts your agent needs (spec 1.2).**
 
 There is no limit on checklist lines. Each one costs a model call the first time it is translated; after that, every check is a comparison in code, with no model call. While a delegation is open, every line goes with every tool result ([Writing checklists](./docs/writing-checklists.en.md)).
+
+**A verdict here is a fact, not a probability.**
 
 ---
 
