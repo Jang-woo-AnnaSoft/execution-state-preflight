@@ -29,7 +29,7 @@ Not a new technology, but a change in how the work is done.\
 When people hand over work, they give the date, or say to ask if it is missing. They don't build a system to catch the date an employee guessed.\
 What this repository offers is that: settling it beforehand.
 
-Connect this library to your agent ([adopt example](./adopt-example/)), and write the list to check before execution ([Writing the provider's checklist](#writing-the-providers-checklist)).\
+Connect this library to your agent ([adopt example](./adopt-example/README.md)), and write the list to check before execution ([Writing the provider's checklist](#writing-the-providers-checklist)).\
 After that, coding and deploying a rule becomes writing it. But who writes it and how still matter: the party responsible for a rule writes it.\
 The rules of alignment and governance can be written the same way: in plain language, not code.
 
