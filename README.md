@@ -30,7 +30,7 @@ When people hand over work, they give the date, or say to ask if it is missing. 
 What this repository offers is that: settling it beforehand.
 
 Connect this library to your agent ([adopt example](./adopt-example/)), and write the list to check before execution ([Writing the provider's checklist](#writing-the-providers-checklist)).\
-After that, coding and deploying a rule becomes writing it. But who writes it and how still matter.
+After that, coding and deploying a rule becomes writing it. But who writes it and how still matter: the party responsible for a rule writes it.\
 The rules of alignment and governance can be written the same way: in plain language, not code.
 
 The **[specification](./spec.en.md)** sets out how an agent should handle the model and the tools before an execution, and the **[library](./execution-state-preflight.js)** is the implementation that enforces that way of working deterministically.
