@@ -108,13 +108,20 @@ A prompt leans toward running; a harness aims to stop wrong executions. This rep
 
 ## Where the gaps show
 
-This repository does not claim to judge everything on anyone's behalf. What it does is **ask "whose judgment is this?" and make the slots with no owner visible.**
+Filling in blanks, finding another way and forgetting are not three abilities but one computation, seen at three moments. Facing a blank, the model writes the most plausible value. Blocked, it computes again and gets another result, which looks like finding another way. When the context overflows, it lets some go. Each result is another plausible answer, not the right one. Computing again, taking a vote among models, or checking with another model all assume the answer is somewhere to be found.
 
-An unconfirmed item does not run, and where it goes is settled: to the user if the user can answer it, to the system if the system can look it up, and to whoever declares it if nobody has.
+It is not in the model. The date is in the user's head; whether the order was cancelled is in the order system; when the tool must not run is known to whoever made it. What is missing is not a value but its source, and that cannot be seen by looking at the value. Most wrong actions come from four gaps:
 
-Today, after an incident, no one can tell whether the model, the user or the tool's provider was wrong, so the model takes the blame. Here the question changes. Not "is this value right?" but **"from which source was this slot of the record settled, or was it empty?"** Each answer names a party: the user who said it, the system that read it, the model that made it within a delegation, or whoever left it undeclared.
+1. The user's instruction left a value out. (the user)
+2. A value came from a source that is not the user. (a system that doesn't tell sources apart)
+3. A condition was never written down. (the user, the tool's provider and the adopting system)
+4. The model misread or forgot what it was told. (the model)
 
-**Whatever a model writes, it acts on the world only through a tool call.**
+Three of the four are people's. Today no one can tell which, so the model takes the blame.
+
+So the question here is not "is the answer right?" but **"who has the answer?"** Before the model works, each slot gets an owner: this value the user gives, this one the system reads, this condition the provider writes. A slot with an owner is not a blank, even while it is empty: it is asked or read, never guessed, and what nobody owns goes back to whoever sets it. The model computes freely; just before its result becomes a tool call, the only way it acts on the world, the record shows where each value came from and who wrote each condition.
+
+**Don't ask a fortune teller. Ask the ones who know: the user, the system, the tool's developer.**
 
 ---
 
