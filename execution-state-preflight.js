@@ -1755,6 +1755,17 @@ async function loadFormApproval(h, key) {
 }
 
 // Which items need a confirmed form, and the form they are compared in.
+// [FORMS AT ONCE] Each line is its own call to proposeComparableForm, and the calls for a checklist go out
+//   together: a checklist of many lines does not keep the instruction waiting for each answer in turn. The
+//   items, and the questions about their forms, keep the checklist's order. How many calls a provider takes
+//   at once is the model client's to set (its concurrency and retries), not the gate's.
+async function formsAtOnce(items, one, formRequests) {
+  const each = items.map(() => []);
+  const out = await Promise.all(items.map((it, i) => one(it, each[i])));
+  for (const requests of each) formRequests.push(...requests);
+  return out;
+}
+
 async function withConfirmedForm(h, item, { declared_by, tool, userId, mcpTool }, formRequests) {
   const label = normalizeProviderLabel(item?.label);
   const userLabel = declared_by === "user" ? userLabelOf(item) : null;
@@ -2658,22 +2669,18 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
   //   that returns a non-array would otherwise put null in provider_checklist, which already means "no
   //   decision made".
   const formRequests = [];
-  const providerConditions = [];
-  for (const c of (Array.isArray(rawProviderConditions) ? rawProviderConditions : [])) {
-    providerConditions.push(c && typeof c === "object" && !Array.isArray(c)
-      ? await withConfirmedForm(h, c, { declared_by: "provider", tool: mcpTool?.name ?? null, userId, mcpTool }, formRequests)
-      : c);
-  }
+  const providerConditions = await formsAtOnce(Array.isArray(rawProviderConditions) ? rawProviderConditions : [],
+    (c, requests) => (c && typeof c === "object" && !Array.isArray(c)
+      ? withConfirmedForm(h, c, { declared_by: "provider", tool: mcpTool?.name ?? null, userId, mcpTool }, requests)
+      : c), formRequests);
 
   // [USER CONDITIONS] The conditions the user stated in this instruction join the user checklist (4.4: made
   //   at instruction time, from the trusted part of the instruction).
   const extraction = await userConditionsFromInstruction(h, wordsOnly(instruction), mcpTool, checklist, history.conditions,
     { withdrawals: replies.withdrawals, declinedForms });
   const extractionChecks = extraction.checks;
-  const extractedItems = [];
-  for (const it of extraction.items) {
-    extractedItems.push(await withConfirmedForm(h, it, { declared_by: "user", tool: mcpTool?.name ?? null, userId, mcpTool }, formRequests));
-  }
+  const extractedItems = await formsAtOnce(extraction.items,
+    (it, requests) => withConfirmedForm(h, it, { declared_by: "user", tool: mcpTool?.name ?? null, userId, mcpTool }, requests), formRequests);
   // [USER LABELS] A labelled line the user keeps in words alone (in_words: true, as in their file for the
   //   tool, 4.4): a [Required] one with no form yet is put into one as a condition stated now would be; a
   //   [Verify] one is the user's to approve. A standing item without in_words is compared as before: by its
@@ -2691,12 +2698,10 @@ async function runPreflightInner(h, { userId, instruction, toolCall, mcpTool: mc
     if (w && answeredIn(it) !== null && answeredIn(it) === w.located_at?.segment_index) return it;
     return w && !it.withdrawal ? { ...it, withdrawal: w } : it;
   }), { withdrawals: replies.withdrawals });
-  const standingItems = [];
-  for (const it of checklist) {
-    standingItems.push(it && typeof it === "object" && !Array.isArray(it) && userLabelOf(it)
-      ? await withConfirmedForm(h, it, { declared_by: "user", tool: mcpTool?.name ?? null, userId, mcpTool }, formRequests)
-      : it);
-  }
+  const standingItems = await formsAtOnce(checklist,
+    (it, requests) => (it && typeof it === "object" && !Array.isArray(it) && userLabelOf(it)
+      ? withConfirmedForm(h, it, { declared_by: "user", tool: mcpTool?.name ?? null, userId, mcpTool }, requests)
+      : it), formRequests);
   checklist = withUserHash([...standingItems, ...extractedItems]);
   // [NOT TO ASK] The user's answer that an item they were asked to approve is not something to ask: bound to
   //   the item's version (6.1), it makes the item what they would like ([Prefer], 3.3).
