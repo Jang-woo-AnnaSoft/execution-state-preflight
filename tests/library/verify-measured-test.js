@@ -21,6 +21,9 @@
  *   3. a user's [Verify] with a comparison form on the call's own value ("ask me if over 30 USD"): what fits
  *      runs, what does not is asked, for the values shown. Kept in words, it is put into a form the user
  *      confirms, as a [Required] line is; with no form, the user approves it each time, as before.
+ *   4. the same said in the instruction: "ask me if over 30 USD" is a [Verify] (asked later, outside its
+ *      form), "don't if over 30 USD" stays a [Required], "ask me before paying" is approved each time, and a
+ *      yes given now ("this one for 40, I approve it") is no condition at all: nothing is asked again.
  */
 
 const { createPreflight } = require("../../execution-state-preflight");
@@ -254,6 +257,49 @@ async function immediate(amount, { answer, amountAtReply } = {}) {
     check("no form fits (\"I approve every payment\"): approved each time, as before",
       [n1.execution_decision, (n1.gate?.questions ?? []).map(q => q.kind)], ["ask_user", ["approve"]]);
   });
+
+  heading("4. said in the instruction");
+  {
+    // What the model reading the user's conditions returns, by phrase (kind from the user's words), and the
+    //   form a model proposes for it. Every question is answered yes, round after round.
+    const said = async (price, phrase, kind) => {
+      const text = `${pricedText(price)}${phrase ? " " + phrase : ""}`;
+      const labels = [];
+      const propose = req => { labels.push(req.label); return /over 30/.test(req.wording) ? { compare: { type: "number", maximum: 30 }, constrains: ["price"] } : null; };
+      const extract = () => (phrase && kind ? [{ quote: phrase, segment_index: 0, span: [text.indexOf(phrase), text.indexOf(phrase) + phrase.length], constrains: ["price"], kind }] : { none: "absent" });
+      const storage = memStorage();
+      const instruction = [{ trust: "user", text }];
+      const asked = [];
+      let r;
+      for (let round = 0; round < 4; round++) {
+        const prior = asked.at(-1) ?? [];
+        r = await createPreflight({ hooks: pricedHooks(price, { extractUserConditions: extract, proposeComparableForm: propose,
+          readReplies: (instr, questions) => questions.flatMap(q => prior.some(p => p.target === q.target)
+            ? [{ target: q.target, answer: true, quote: "yes", segment_index: instr.length - 1, span: [0, 3] }] : []) }), storage })
+          .runPreflightAndRecord({ userId: "u", toolCall: { name: PRICED.name }, userChecklist: [], instruction });
+        if (r.execution_decision !== "ask_user") break;
+        asked.push((r.gate?.questions ?? []).map(q => ({ target: q.target, kind: q.kind })));
+        instruction.push({ trust: "user", text: "yes" });
+      }
+      return { decision: r.execution_decision, asked: asked.map(qs => qs.map(q => q.kind)), labels,
+               item: (r.user_checklist ?? []).find(i => i.stated_as === phrase) ?? {} };
+    };
+    const ASK = "Ask me if it is over 30 USD.";
+    const a25 = await said(25, ASK, "verify");
+    check("\"ask me if over 30\", 25: the form confirmed, then runs without asking",
+      [a25.decision, a25.asked, a25.labels.at(-1)], ["execute", [["confirm_form"]], "Verify"]);
+    const a40 = await said(40, ASK, "verify");
+    check("\"ask me if over 30\", 40: the form confirmed, then asked to approve 40; yes runs",
+      [a40.decision, a40.asked, a40.item.source], ["execute", [["confirm_form"], ["approve"]], "user_answer"]);
+    const d40 = await said(40, "Don't do it if it is over 30 USD.", "condition");
+    check("\"don't if over 30\", 40: a [Required]: the form confirmed, then held, nothing more asked",
+      [d40.decision, d40.asked], ["hold", [["confirm_form"]]]);
+    const b40 = await said(40, "Ask me before paying.", "verify");
+    check("\"ask me before paying\": no form, approved for the values shown",
+      [b40.decision, b40.asked, b40.item.source], ["execute", [["approve"]], "user_answer"]);
+    const y40 = await said(40, "Take this one, I approve it.", null);
+    check("\"this one, I approve it\": no condition read, so nothing is asked again", [y40.decision, y40.asked], ["execute", []]);
+  }
 
   console.log(`\n${failures === 0 ? "ALL PASS" : `${failures} FAILED`}`);
   process.exit(failures === 0 ? 0 : 1);
