@@ -158,7 +158,7 @@ The rules an execution needs, split by who declares them. This split is the core
 
 ## The code
 
-In code, the procedure runs as two gates. Neither produces a value or a justification, and neither executes. They look things up, compare and decide, and record.
+In code, the procedure runs as two gates, in the library [`execution-state-preflight.js`](./execution-state-preflight.js). Neither produces a value or a justification, and neither executes. They look things up, compare and decide, and record.
 
 **Gate 1 — intent: what did the user ask for, when or in what situation does it run, is this the tool that does it, and how far should it go?**
 
