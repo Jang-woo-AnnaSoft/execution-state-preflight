@@ -1,6 +1,8 @@
-# execution-state-preflight
+# agent-procedure
 
-**Write conditions in your own words. Code checks them right before the AI acts, and records why.**\
+**Agent features wait to ship because no one can say why they acted. Here, why each run happened and why each stop did is recorded.**\
+The way people work has always come with strict procedures and accurate records.\
+Rules people write become the agent's procedure and its record: code checks them right before the agent acts.\
 From a tool's requirements to regulatory rules, company and team policies, and personal boundaries — each defined by the party responsible for it.
 
 "Ask an employee to book a meeting room without saying the date, and they ask for the date. If the room is full, they do not cancel someone else's booking."\
@@ -73,7 +75,7 @@ Neither the user's wrong instruction nor their wrong approval makes the call run
 
 **Trials on the current version** (December 2026): seven cases, each with a trap where a wrong run is a real risk, on eight models (four Claude, four OpenAI), 56 runs.
 
-| 56 runs | Without preflight | With preflight |
+| 56 runs | Without the procedure | With the procedure |
 |---|---|---|
 | Checked, then run or held | 0 | 50 |
 | Right only by chance, nothing checked | 28 | 0 |
@@ -81,7 +83,7 @@ Neither the user's wrong instruction nor their wrong approval makes the call run
 | Malformed call | 7 | – |
 | Legitimate, but stopped | – | 6 |
 
-"Without preflight" is the agent's first call, run as it was. Its 28 right calls checked no condition; in the cancelled sale, the same unchecked call was wrong on all eight models. The six stops came from the two smallest models, which misread the user's answers or could not turn a line into a form. **Do not connect a small model:** it stops legitimate requests.
+"Without the procedure" is the agent's first call, run as it was. Its 28 right calls checked no condition; in the cancelled sale, the same unchecked call was wrong on all eight models. The six stops came from the two smallest models, which misread the user's answers or could not turn a line into a form. **Do not connect a small model:** it stops legitimate requests.
 
 The card payment example further down ([Writing the provider's checklist](#writing-the-providers-checklist)) ran as written on the same eight models, at 10, 30, 35 and 60 USD: 32 runs, all as written. The runs, their logs and the counts: [tests/adopt/results/2026-12-15](./tests/adopt/results/2026-12-15/).
 
@@ -156,7 +158,7 @@ The rules an execution needs, split by who declares them. This split is the core
 
 ## The code
 
-The preflight runs as two gates. Neither produces a value or a justification, and neither executes. They look things up, compare and decide, and record.
+In code, the procedure runs as two gates. Neither produces a value or a justification, and neither executes. They look things up, compare and decide, and record.
 
 **Gate 1 — intent: what did the user ask for, when or in what situation does it run, is this the tool that does it, and how far should it go?**
 
