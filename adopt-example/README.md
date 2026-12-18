@@ -383,8 +383,9 @@ words (spec 3.3, 4.4):
 - `[Prefer]`: what the user would like, handed to the model making values in the delegation. Not counted, never a reason to stop.
 
 A condition said in a request takes its label the same way, from the user's words and answers: words
-asking to be told make it `[Notice]`, "if possible" makes it `[Prefer]`, a confirmed form makes it
-`[Required]`. Asked to approve one, the user may say yes, no, or that it is not something to ask. For a
+asking to be told make it `[Notice]`, "if possible" makes it `[Prefer]`, words asking to be asked first
+("ask me if it is over 30 USD") make it `[Verify]`, and any other confirmed form makes it `[Required]`. A
+yes the user gives now ("this one, I approve it") is no condition: nothing is asked again for it. Asked to approve one, the user may say yes, no, or that it is not something to ask. For a
 `[Required]` line no form compares, yes makes it `[Verify]`: approved for the values shown, each run.
 No leaves its label as it is, and that run does not execute. Not something to ask makes it `[Prefer]`,
 and the run goes on. Your model writes that question in its own words; the

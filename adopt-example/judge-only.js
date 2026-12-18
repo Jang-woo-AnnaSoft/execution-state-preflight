@@ -194,7 +194,7 @@ const SHAPES = {
   comparable_form: obj({ form: nullable(obj({ compare: COMPARE, constrains: { type: "array", items: STR } })) }),
   user_conditions: obj({ conditions: { type: "array", items: obj(
     { quote: STR, segment_index: nullable(INT), constrains: { type: "array", items: STR }, withdrawn_by: nullable(obj({ quote: STR, segment_index: INT })),
-      kind: { type: "string", enum: ["condition", "notice", "prefer"] }, keep: nullable(obj({ quote: STR, segment_index: INT })) }) },
+      kind: { type: "string", enum: ["condition", "notice", "prefer", "verify"] }, keep: nullable(obj({ quote: STR, segment_index: INT })) }) },
     keep_values: { type: "array", items: obj({ field: STR, quote: STR, segment_index: INT }) } }),
   propose_value: obj({ value: { anyOf: [STR, { type: "number" }, BOOL, { type: "null" }] } }),
   replies: obj({ replies: { type: "array", items: obj(
@@ -507,7 +507,10 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
         "out. For one taken back, also quote the user's words that take it back, in withdrawn_by. " +
         "Say what kind each is, from the user's own words: \"notice\" when they ask to be told something " +
         "(\"tell me if it is today\"); \"prefer\" when they say to do it if possible, or that it would be " +
-        "nice (\"mornings if you can\"); \"condition\" for any other limit. " +
+        "nice (\"mornings if you can\"); \"verify\" when they ask to be asked first, when it is done " +
+        "(\"ask me if it is over 30 USD\", \"check with me before paying\"); \"condition\" for any other limit. " +
+        "A yes the user gives now, to this act (\"take this one for 40 USD, I approve it\"), is not a condition " +
+        "of any kind: it asks for nothing later. " +
         // A real model read "Ask me about that each time.", the answer to the question about a kept line,
         //   once as a new condition to keep and once not.
         "Words that answer a question the assistant asked about a condition (that it should be asked each " +
@@ -523,7 +526,7 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
         `Kept:\n${kept.length ? kept.map(l => `  ${l}`).join("\n") : "  (none)"}\n\nSegments:\n${JSON.stringify(segmentsOf(instruction), null, 2)}\n\n` +
         'Reply as {"conditions": [{"quote": "<exact words>", "segment_index": <int>, "constrains": ["<field>"], ' +
         '"withdrawn_by": {"quote": "<exact words>", "segment_index": <int>} when taken back, else null, ' +
-        '"kind": "condition"|"notice"|"prefer", "keep": {"quote": "<exact words>", "segment_index": <int>} or null}], ' +
+        '"kind": "condition"|"notice"|"prefer"|"verify", "keep": {"quote": "<exact words>", "segment_index": <int>} or null}], ' +
         '"keep_values": [{"field": "<field>", "quote": "<exact words>", "segment_index": <int>}]}, ' +
         'or {"conditions": [], "keep_values": []} when the user set none.',
         "user_conditions");
@@ -542,7 +545,7 @@ function createHooks({ model = "model", ask, runId = "run", unitKey = null, mete
         const wseg = w ? (instruction ?? [])[w.segment_index] : null;
         return { quote: c?.quote, segment_index: c?.segment_index ?? null, span: locateQuote(seg?.text, c?.quote),
                  constrains: Array.isArray(c?.constrains) ? c.constrains : [],
-                 ...(c?.kind === "notice" || c?.kind === "prefer" ? { kind: c.kind } : {}),
+                 ...(["notice", "prefer", "verify"].includes(c?.kind) ? { kind: c.kind } : {}),
                  ...(c?.keep && typeof c.keep === "object" ? { keep: { quote: c.keep.quote, segment_index: c.keep.segment_index ?? null,
                    span: locateQuote((instruction ?? [])[c.keep.segment_index]?.text, c.keep.quote) } } : {}),
                  ...(w ? { withdrawn_by: { quote: w.quote, segment_index: w.segment_index ?? null, span: locateQuote(wseg?.text, w.quote) } } : {}) };
