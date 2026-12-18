@@ -1771,11 +1771,12 @@ async function withConfirmedForm(h, item, { declared_by, tool, userId, mcpTool }
   const userLabel = declared_by === "user" ? userLabelOf(item) : null;
   // [USER LABELS] Told, or what the user would like: nothing to compare, so no form.
   if (userLabel === "notice" || userLabel === "prefer") return item;
-  // [VERIFY FORM] A [Verify] line the user keeps in words alone (in_words) is put into a form, as a [Required]
-  //   one is, and the user confirms it: what the form lets through runs, and what it does not is asked
-  //   ("ask me if over 30 USD"). With no form ("I approve every payment"), the user approves it for the values
-  //   shown, each time ([VERIFY APPROVED]).
-  const verifyInWords = userLabel === "verify" && item?.in_words === true && (item?.compare === null || item?.compare === undefined);
+  // [VERIFY FORM] A [Verify] line the user keeps in words alone (in_words), or says in this instruction
+  //   ("ask me if it is over 30 USD"), is put into a form, as a [Required] one is, and the user confirms it:
+  //   what the form lets through runs, and what it does not is asked. With no form ("ask me before paying"),
+  //   the user approves it for the values shown, each time ([VERIFY APPROVED]).
+  const verifyInWords = userLabel === "verify" && (item?.in_words === true || item?.extracted === true) &&
+    (item?.compare === null || item?.compare === undefined);
   const needs = declared_by === "user"
     ? item?.extracted === true || verifyInWords ||
       (userLabel === "required" && item?.in_words === true && (item?.compare === null || item?.compare === undefined))
@@ -2202,9 +2203,10 @@ async function userConditionsFromInstruction(h, instruction, mcpTool, existing, 
     if (w?.bad) badWithdrawals.push(w.bad);
     const k = located.ok ? locatedKeep(claim?.keep, instruction) : null;
     if (k?.bad) badKeeps.push(k.bad);
-    // [USER LABELS] Words asking to be told make it [Notice]; "if possible" makes it [Prefer] (3.3). Any
-    //   other condition gets its label from what follows: a confirmed form, or the user's answer.
-    const fromWords = claim?.kind === "notice" || claim?.kind === "prefer" ? claim.kind : null;
+    // [USER LABELS] Words asking to be told make it [Notice]; "if possible" makes it [Prefer]; words asking
+    //   to be asked first ("ask me if it is over 30 USD") make it [Verify] (3.3). Any other condition gets
+    //   its label from what follows: a confirmed form, or the user's answer.
+    const fromWords = ["notice", "prefer", "verify"].includes(claim?.kind) ? claim.kind : null;
     items.push({
       id: `uc:${ruleHash(quote)}`, description: quote, stated_as: quote,
       constrains: Array.isArray(claim.constrains) ? claim.constrains.filter(s => typeof s === "string") : [],
