@@ -146,7 +146,7 @@ The rules an execution needs, split by who declares them. This split is the core
 
 ## The code
 
-In code, the procedure runs as two gates, in the library [`execution-state-preflight.js`](./execution-state-preflight.js). Neither produces a value or a justification, and neither executes. They retrieve values, compare them against declared conditions, determine whether execution is permitted, and record the result.
+In code, the procedure runs as two gates, in the library [`execution-state-preflight.js`](./execution-state-preflight.js). Neither produces a value or a justification, and neither executes. They retrieve values, compare them against declared conditions, determine whether execution is permitted, and record why.
 
 **Gate 1 — intent: what did the user ask for, when or in what situation does it run, is this the tool that does it, and how far should it go?**
 
@@ -245,7 +245,7 @@ The documents are kept with the tool by its developer, and every one of them is 
 
 ## The user's checklist
 
-The user's part sits beside the provider's, one file per tool: users/<tool id>.md. It holds what the user calls the tool, the values they keep for it, and their conditions. The gate reads it before every run; a file with nothing in it means nothing is set. The gate keeps it, not the user: a line goes in, changes or goes only through the gate, from the user's own words. **This is not a storage choice.** Each line ends with who approved it, when and where, so every line the gate holds a run to traces back to something the user said. A line typed in by hand, by the user or by the agent, has no such source. Notes a user writes for their agent, like a CLAUDE.md, are another thing. With several tools, use an id your system gives each so that no two are the same.
+The user's part sits beside the provider's, one file per tool: `users/<tool id>.md`. It holds what the user calls the tool, the values they keep for it, and their conditions. The gate reads it before every run; a file with nothing in it means nothing is set. The gate keeps it, not the user: a line goes in, changes or goes only through the gate, from the user's own words. **This is not a storage choice.** Each line ends with who approved it, when and where, so every line the gate holds a run to traces back to something the user said. A line typed in by hand, by the user or by the agent, has no such source. Notes a user writes for their agent, like a CLAUDE.md, are another thing. With several tools, use an id your system gives each so that no two are the same.
 
 ```text
 # place_order
@@ -339,7 +339,7 @@ To call the library without `judge-only.js`, see [the adopt example](./adopt-exa
 | Malformed call | 7 | – |
 | Legitimate, but stopped | – | 6 |
 
-"Without the procedure" is the agent's first call, run as it was. Its 28 right calls checked no condition; in the cancelled sale, the same unchecked call was wrong on all eight models. The six stops came from the two smallest models, which misread the user's answers or could not turn a line into a form. **Model capability matters:** a model that cannot reliably interpret the user's answers or translate rules into forms will stop legitimate requests.
+"Without the procedure" is the agent's first call, run as it was. Its 28 right calls checked no condition; in the cancelled sale, the same unchecked call was wrong on all eight models. The six stops came from the two smallest models, which misread the user's answers or could not turn a line into a form. **Model capability matters:** a model that cannot do these stops legitimate requests.
 
 The card payment example above ([Writing the provider's checklist](#writing-the-providers-checklist)) ran as written on the same eight models, at 10, 30, 35 and 60 USD: 32 runs, all as written. The runs, their logs and the counts: [tests/adopt/results/2026-12-15](./tests/adopt/results/2026-12-15/).
 
