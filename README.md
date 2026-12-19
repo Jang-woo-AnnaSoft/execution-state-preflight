@@ -91,20 +91,17 @@ The card payment example further down ([Writing the provider's checklist](#writi
 
 ## What this is
 
-**Written like a prompt. Enforced like a harness.**
+When people write rules, the rules become the procedure, the procedure controls the run, and every judgment is recorded.
 
-Rules go in md files. Code checks them line by line right before a tool runs. The agent's model is given the tool as it always was.
+| Stage | Role |
+|---|---|
+| 1. Before the model | Turns the rules into the procedure and sets the scope of the run |
+| 2. Up to the decision | Checks where each value came from, and whether the conditions are confirmed |
+| 3. Correcting course | Gets a missing value from the user or the system, and a vague rule back from whoever wrote it |
+| 4. Stopping | Does not run unless the conditions are confirmed |
+| 5. Recording | Records the grounds and the result of each stage |
 
-| | Harness code today (usually) | A prompt | This repository |
-|---|---|---|---|
-| What is checked | Tools, data access, formats, conditions written as code (approval steps, policy hooks) | Nothing: the model reads it | This call's intent, each value (per slot), each condition (per line) |
-| Who writes the rules | The developers or the platform team building the agent | Whoever writes the prompt | Split and declared: the tool provider (the tool's conditions), the user (limits, preferences), the adopting system (common rules) |
-| How the rules are written | Code, configuration | Sentences | Sentences |
-| Who holds the run to them | Code | The model, which decides for itself | Code, before the tool runs |
-| When a rule is vague | The model fills in the rest and runs | The model fills in the rest and runs | The run stops, and the rule goes back to whoever wrote it |
-| When a value is missing | The model fills it in | The model fills it in | The user is asked, or the system reads it |
-
-A prompt leans toward running; a harness aims to stop wrong executions. This repository asks about what it does not know, or checks it in the system, before it runs, and records why each thing ran or was stopped.
+The five stages are not separate features. It is one structure: the procedure is built from the rules, it controls the run, and it records every judgment.
 
 ---
 
@@ -167,6 +164,9 @@ In code, the procedure runs as two gates, in the library [`execution-state-prefl
 ### Deterministic slot counter
 
 Every value and every condition is a slot, in one of three states: KNOWN, confirmed from a declared source; NULL, checked and nothing there; UNKNOWN, a required check not yet done. A model does not know what it does not know, so it is never asked for UNKNOWN. It reports where it looked and what came back, and code counts what is still unconfirmed. Only when that count is zero is the check complete, and then the conditions decide. NULL is its own state so that "nothing there" is a normal answer, not a gap to invent around.
+
+With these slots, a rule written in plain language, as in a prompt, stops a run the way a harness does.\
+Rules go in md files, and code checks them line by line right before a tool runs. What is not known is asked of the user or read from the system, and why each thing ran or stopped is recorded ([how this compares with a harness and a prompt](./model-reasons-agent-executes.en.md#written-like-a-prompt-enforced-like-a-harness)).
 
 ### Whitelist search pipeline
 
