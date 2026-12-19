@@ -101,6 +101,21 @@ Current practice checks what the agent can reach and the form of its arguments, 
 
 Unchanged: schema validation, tool-server checks, permission layers, prompts.
 
+### Written like a prompt. Enforced like a harness.
+
+Rules go in md files. Code checks them line by line right before a tool runs. The agent's model is given the tool as it always was.
+
+| | Harness code today (usually) | A prompt | This repository |
+|---|---|---|---|
+| What is checked | Tools, data access, formats, conditions written as code (approval steps, policy hooks) | Nothing: the model reads it | This call's intent, each value (per slot), each condition (per line) |
+| Who writes the rules | The developers or the platform team building the agent | Whoever writes the prompt | Split and declared: the tool provider (the tool's conditions), the user (limits, preferences), the adopting system (common rules) |
+| How the rules are written | Code, configuration | Sentences | Sentences |
+| Who holds the run to them | Code | The model, which decides for itself | Code, before the tool runs |
+| When a rule is vague | The model fills in the rest and runs | The model fills in the rest and runs | The run stops, and the rule goes back to whoever wrote it |
+| When a value is missing | The model fills it in | The model fills it in | The user is asked, or the system reads it |
+
+A prompt leans toward running; a harness aims to stop wrong executions. This repository asks about what it does not know, or checks it in the system, before it runs, and records why each thing ran or was stopped.
+
 ### The broken premise
 
 Before, a person logged in and typed the values, so the input path itself was the proof of where a value came from. Now the audit log still says the user executed, but the model wrote the value.
