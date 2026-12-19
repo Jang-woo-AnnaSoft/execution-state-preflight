@@ -5,7 +5,7 @@
 When an agent fails, teams ask, "Why did the model do that?"\
 **The model made the decision because no one had defined who should make it, or how.**
 
-The way people work has always come with strict procedures and accurate records.\
+People have always relied on procedures and records to carry out work responsibly.\
 From a tool's requirements to regulatory rules, company and team policies, and personal boundaries — each defined by the party responsible for it.
 
 ---
@@ -24,7 +24,7 @@ list the conditions and rules of the user and of the tool and service providers;
 check each one by the standard of whoever set it, not of whoever does the work;\
 do not act on what is not confirmed, and send a rule that cannot be checked back to whoever set it;\
 make and run only what the user instructed, and stop when the instruction is done;\
-record why each run happened, and why anything not run or failed did not.
+record why each run happened, and why each action ran, was held, or failed.
 
 **This is how people have always worked.**\
 Know what you do not know, ask about it, do only your own work, do not check your own work, and keep the rules.\
@@ -34,7 +34,7 @@ Filling in blanks, finding another way when blocked, and forgetting are not a mo
 
 Not a new technology, but a change in how the work is done.\
 When people hand over work, they say, "Ask if you don't know." The one doing it does not guess, and checks each item against the rules.\
-What this repository offers is that: **settling it beforehand**.
+This repository makes that possible by defining the procedure in advance.
 
 Connect this library to your agent ([adopt example](./adopt-example/README.md)), and write the list to check before execution ([Writing the provider's checklist](#writing-the-providers-checklist)).\
 After that, coding and deploying a rule becomes writing it. But who writes it and how still matter: the party responsible for a rule writes it.\
