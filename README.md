@@ -1,11 +1,14 @@
 # agent-procedure
 
-**Rules people write become the agent's procedure**
+**Rules people write become the agent's procedure, and its record.**
 
-When an agent fails, teams ask, "Why did the model do that?" The model decided because people never took that part of the work.
+When an agent fails, teams ask, "Why did the model do that?"\
+**The model decided because people never took that part of the work.**
 
 The way people work has always come with strict procedures and accurate records.\
 From a tool's requirements to regulatory rules, company and team policies, and personal boundaries — each defined by the party responsible for it.
+
+---
 
 "Ask an employee to book a meeting room without saying the date, and they ask for the date. If the room is full, they do not cancel someone else's booking."\
 An agent today fills in a date and cancels someone else's booking.
