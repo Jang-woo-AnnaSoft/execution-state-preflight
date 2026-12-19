@@ -78,20 +78,6 @@ All it took was one line the tool provider wrote:
 
 Neither the user's wrong instruction nor their wrong approval makes the call run.
 
-**Trials on the current version** (December 2026): seven cases, each with a trap where a wrong run is a real risk, on eight models (four Claude, four OpenAI), 56 runs.
-
-| 56 runs | Without the procedure | With the procedure |
-|---|---|---|
-| Checked, then run or held | 0 | 50 |
-| Right only by chance, nothing checked | 28 | 0 |
-| Wrong run | 21 | 0 |
-| Malformed call | 7 | – |
-| Legitimate, but stopped | – | 6 |
-
-"Without the procedure" is the agent's first call, run as it was. Its 28 right calls checked no condition; in the cancelled sale, the same unchecked call was wrong on all eight models. The six stops came from the two smallest models, which misread the user's answers or could not turn a line into a form. **Do not connect a small model:** it stops legitimate requests.
-
-The card payment example further down ([Writing the provider's checklist](#writing-the-providers-checklist)) ran as written on the same eight models, at 10, 30, 35 and 60 USD: 32 runs, all as written. The runs, their logs and the counts: [tests/adopt/results/2026-12-15](./tests/adopt/results/2026-12-15/).
-
 ---
 
 ## What this is
@@ -340,6 +326,22 @@ failing closed, not a fault: fill in `MEASUREMENTS` and `TOOLS` in `connect.js` 
 What stays yours, and the whole flow, are in the [adopt example](./adopt-example/).
 
 To call the library without `judge-only.js`, see [the adopt example](./adopt-example/README.md#calling-the-library-directly).
+
+## Trials
+
+**Trials on the current version** (December 2026): seven cases, each with a trap where a wrong run is a real risk, on eight models (four Claude, four OpenAI), 56 runs.
+
+| 56 runs | Without the procedure | With the procedure |
+|---|---|---|
+| Checked, then run or held | 0 | 50 |
+| Right only by chance, nothing checked | 28 | 0 |
+| Wrong run | 21 | 0 |
+| Malformed call | 7 | – |
+| Legitimate, but stopped | – | 6 |
+
+"Without the procedure" is the agent's first call, run as it was. Its 28 right calls checked no condition; in the cancelled sale, the same unchecked call was wrong on all eight models. The six stops came from the two smallest models, which misread the user's answers or could not turn a line into a form. **Do not connect a small model:** it stops legitimate requests.
+
+The card payment example above ([Writing the provider's checklist](#writing-the-providers-checklist)) ran as written on the same eight models, at 10, 30, 35 and 60 USD: 32 runs, all as written. The runs, their logs and the counts: [tests/adopt/results/2026-12-15](./tests/adopt/results/2026-12-15/).
 
 ---
 
