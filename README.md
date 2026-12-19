@@ -80,22 +80,6 @@ Neither the user's wrong instruction nor their wrong approval makes the call run
 
 ---
 
-## What this is
-
-When people write rules, the rules become the procedure, the procedure controls the run, and every judgment is recorded.
-
-| Stage | Role |
-|---|---|
-| 1. Before the model | Turns the rules into the procedure and sets the scope of the run |
-| 2. Up to the decision | Checks where each value came from, and whether the conditions are confirmed |
-| 3. Correcting course | Gets a missing value from the user or the system, and a vague rule back from whoever wrote it |
-| 4. Stopping | Does not run unless the conditions are confirmed |
-| 5. Recording | Records the grounds and the result of each stage |
-
-The five stages are not separate features. It is one structure: the procedure is built from the rules, it controls the run, and it records every judgment.
-
----
-
 ## Where the gaps show
 
 Filling in blanks, finding another way and forgetting are all ways a model makes a result in the face of uncertainty. Facing a blank, the model writes the most plausible value. Blocked, it computes again and gets another result, which looks like finding another way. When the context overflows, it lets some go. Being plausible does not make any of these results right. Computing again, taking a vote among models, or checking with another model all assume the answer is somewhere to be found.
@@ -116,6 +100,22 @@ For AI to work the way people do, it follows this order. This is not only a chec
 Take on the work → name the owner of each piece of information → bring each value from its source → confirm the conditions → the model judges and makes values within what was delegated → compare what it made with the conditions again → the tool runs → record the result.
 
 **Don't ask a fortune teller. Ask the ones who know: the user, the system, the tool's developer.**
+
+---
+
+## What this is
+
+When people write rules, the rules become the procedure, the procedure controls the run, and every judgment is recorded.
+
+| Stage | Role |
+|---|---|
+| 1. Before the model | Turns the rules into the procedure and sets the scope of the run |
+| 2. Up to the decision | Checks where each value came from, and whether the conditions are confirmed |
+| 3. Correcting course | Gets a missing value from the user or the system, and a vague rule back from whoever wrote it |
+| 4. Stopping | Does not run unless the conditions are confirmed |
+| 5. Recording | Records the grounds and the result of each stage |
+
+The five stages are not separate features. It is one structure: the procedure is built from the rules, it controls the run, and it records every judgment.
 
 ---
 
