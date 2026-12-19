@@ -33,7 +33,7 @@ Software used to stop at a single blank, halt when blocked, and keep everything 
 Filling in blanks, finding another way when blocked, and forgetting are not a model's weaknesses but its strengths. They only need to be governed.
 
 Not a new technology, but a change in how the work is done.\
-When people hand over work, they say, "Ask if you don't know." The one doing it does not guess, and gets approval for what needs it. No one builds a system to catch what an employee guessed.\
+When people hand over work, they say, "Ask if you don't know." The one doing it does not guess, and checks each item against the rules. No one builds a system to catch what an employee guessed.\
 What this repository offers is that: **settling it beforehand**.
 
 Connect this library to your agent ([adopt example](./adopt-example/README.md)), and write the list to check before execution ([Writing the provider's checklist](#writing-the-providers-checklist)).\
